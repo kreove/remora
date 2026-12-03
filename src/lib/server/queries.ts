@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { DATASET_FIELDS, JOB_FIELDS, POOL_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -60,5 +60,31 @@ export function allDatasetsQuery(): Params<'pool.dataset.query'> {
 	return [[], { select: [...DATASET_FIELDS], order_by: ['name'], extra: datasetExtra }];
 }
 
+export function smbSharesQuery(): Params<'sharing.smb.query'> {
+	return [[], { select: [...SMB_FIELDS], order_by: ['name'] }];
+}
+
+export function nfsSharesQuery(): Params<'sharing.nfs.query'> {
+	return [[], { select: [...NFS_FIELDS], order_by: ['path'] }];
+}
+
+/** Never `config` or `notes` (see APP_FIELDS). */
+export function appsQuery(): Params<'app.query'> {
+	return [[], { select: [...APP_FIELDS], order_by: ['name'] }];
+}
+
+export function upgradeSummaryQuery(appName: string): Params<'app.upgrade_summary'> {
+	return [appName, { app_version: 'latest' }];
+}
+
 /** Push events the hub keeps a subscription to. */
-export const LIVE_EVENTS = ['alert.list', 'core.get_jobs', 'pool.query', 'pool.dataset.query', 'reporting.realtime'] as const;
+export const LIVE_EVENTS = [
+	'alert.list',
+	'core.get_jobs',
+	'pool.query',
+	'pool.dataset.query',
+	'reporting.realtime',
+	'sharing.smb.query',
+	'sharing.nfs.query',
+	'app.query'
+] as const;

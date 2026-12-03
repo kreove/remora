@@ -51,6 +51,8 @@ export function rankCommands(query: string, commands: Command[], limit = 12): Co
 export const PAGES: Command[] = [
 	{ id: 'page:overview', title: 'Overview', group: 'Page', keywords: 'dashboard home health pools', href: '/' },
 	{ id: 'page:datasets', title: 'Datasets', group: 'Page', keywords: 'zfs filesystems volumes storage', href: '/datasets' },
+	{ id: 'page:shares', title: 'Shares', group: 'Page', keywords: 'smb nfs cifs exports', href: '/shares' },
+	{ id: 'page:apps', title: 'Apps', group: 'Page', keywords: 'applications containers docker upgrades', href: '/apps' },
 	{ id: 'page:alerts', title: 'Alerts', group: 'Page', keywords: 'warnings errors notifications', href: '/alerts' },
 	{ id: 'page:jobs', title: 'Jobs', group: 'Page', keywords: 'tasks running progress', href: '/jobs' }
 ];

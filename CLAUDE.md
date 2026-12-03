@@ -13,11 +13,17 @@ phases: `docs/spec.md`. Read it before starting work. How to run it: `README.md`
 Scope decided with the user: **shares and apps first**. Snapshots, replication and the dataset editor come later.
 
 - [x] Groundwork: read/write allowlists, a separate write connection with a scoped key, audit log
-- [ ] Entra ID sign-in (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only
-      (built and tested against a fake OIDC provider; waiting for the Entra app registration to verify for real.
-      Local dev: `REMORA_DEV_USER=<name>` in `.env` acts as a signed-in admin on the dev server only)
+- [x] Entra ID sign-in (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only
+      (verified with Entra on 2026-12-04 on the dev server. App registration "Remora": client id
+      1755b555-c4ba-4d13-92c9-508f0cbd7e29, tenant 4e3c0409-c42b-4a76-b3d0-39efc865cc6f, admin group "Remora Admins"
+      9fad0600-dd2f-4517-a8c1-fa136155eef3; redirect URIs https://remora.doman.dk/auth/callback and
+      http://localhost:5173 + 5174/auth/callback. The dev server runs on 5174 because the user's switchboard dev server
+      holds 5173. `REMORA_DEV_USER=<name>` in `.env` bypasses sign-in on the dev server only)
 - [ ] Shares page: SMB and NFS shares, live; enable/disable, edit basic settings, create, delete
+      (read-only part done and verified on file03: 18 SMB, 26 NFS shares; writes still to do)
 - [ ] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
+      (read-only part done and verified on file03, including upgrade details; writes still to do.
+      `app.query` never selects `config` or `notes`: they can hold credentials)
 - [ ] Release 0.2.0 to cluster-management (new Secret keys, `tools/remora-secrets.sh` extended)
 
 ### Phase 2 safety rules

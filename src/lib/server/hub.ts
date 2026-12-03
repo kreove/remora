@@ -3,11 +3,14 @@
  * the latest pools, alerts, jobs and realtime stats in memory, updates them from push events,
  * and fans changes out to SSE listeners. A new browser gets the full state immediately.
  */
-import { JOB_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, JOB_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
 import { toEpochMs } from '../format.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
 	Alert,
+	App,
+	NfsShare,
+	SmbShare,
 	ConnectionStatus,
 	DatasetPageResponse,
 	Job,
@@ -19,7 +22,19 @@ import type {
 	SystemSummary
 } from '../live.ts';
 import { REALTIME_HISTORY } from '../live.ts';
-import { alertsQuery, datasetCountQuery, datasetPageQuery, LIVE_EVENTS, poolQuery, recentJobsQuery, type DatasetPage } from './queries.ts';
+import {
+	alertsQuery,
+	appsQuery,
+	datasetCountQuery,
+	datasetPageQuery,
+	LIVE_EVENTS,
+	nfsSharesQuery,
+	poolQuery,
+	recentJobsQuery,
+	smbSharesQuery,
+	upgradeSummaryQuery,
+	type DatasetPage
+} from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
@@ -76,6 +91,9 @@ export class Hub {
 	#system: SystemSummary | null = null;
 	#pinWarning: string | null = null;
 	#pools: Pool[] = [];
+	#smbShares: SmbShare[] = [];
+	#nfsShares: NfsShare[] = [];
+	#apps: App[] = [];
 	#alerts: Alert[] = [];
 	#jobs = new Map<number, Job & { seenAt: number }>();
 	#realtime: RealtimeSample[] = [];
@@ -103,6 +121,8 @@ export class Hub {
 
 		const refreshPools = throttle(() => void this.#loadPools(), 1000);
 		const refreshAlerts = throttle(() => void this.#loadAlerts(), 300);
+		const refreshShares = throttle(() => void this.#loadShares(), 500);
+		const refreshApps = throttle(() => void this.#loadApps(), 500);
 		const emitJobs = throttle(() => this.#broadcast({ type: 'jobs', data: this.#jobList() }), 250);
 		const datasetsChanged = throttle(() => {
 			this.#datasetsVersion++;
@@ -114,6 +134,10 @@ export class Hub {
 			// Alerts and pools are small: re-query instead of patching from partial events.
 			'alert.list': refreshAlerts,
 			'pool.query': refreshPools,
+			// Shares and apps are re-queried too: app events carry the app's config, which never leaves the server.
+			'sharing.smb.query': refreshShares,
+			'sharing.nfs.query': refreshShares,
+			'app.query': refreshApps,
 			'pool.dataset.query': datasetsChanged,
 			'core.get_jobs': (u) => {
 				this.#applyJobUpdate(u);
@@ -159,7 +183,10 @@ export class Hub {
 			alerts: this.#alerts,
 			jobs: this.#jobList(),
 			realtime: this.#realtime,
-			datasetsVersion: this.#datasetsVersion
+			datasetsVersion: this.#datasetsVersion,
+			smbShares: this.#smbShares,
+			nfsShares: this.#nfsShares,
+			apps: this.#apps
 		};
 	}
 
@@ -205,7 +232,14 @@ export class Hub {
 	}
 
 	async #loadAll(): Promise<void> {
-		await Promise.allSettled([this.#loadSystem(), this.#loadPools(), this.#loadAlerts(), this.#loadJobs()]);
+		await Promise.allSettled([
+			this.#loadSystem(),
+			this.#loadPools(),
+			this.#loadAlerts(),
+			this.#loadJobs(),
+			this.#loadShares(),
+			this.#loadApps()
+		]);
 		this.#broadcast({ type: 'snapshot', data: this.snapshot() });
 	}
 
@@ -245,6 +279,31 @@ export class Hub {
 			this.#pools = (await rpc(this.#requireClient(), 'pool.query', poolQuery())) as Pool[];
 			this.#broadcast({ type: 'pools', data: this.#pools });
 		});
+	}
+
+	#loadShares(): Promise<void> {
+		return this.#guard('shares', async () => {
+			const client = this.#requireClient();
+			const [smb, nfs] = await Promise.all([rpc(client, 'sharing.smb.query', smbSharesQuery()), rpc(client, 'sharing.nfs.query', nfsSharesQuery())]);
+			this.#smbShares = smb as SmbShare[];
+			this.#nfsShares = nfs as NfsShare[];
+			this.#broadcast({ type: 'shares', data: { smb: this.#smbShares, nfs: this.#nfsShares } });
+		});
+	}
+
+	#loadApps(): Promise<void> {
+		return this.#guard('apps', async () => {
+			const apps = (await rpc(this.#requireClient(), 'app.query', appsQuery())) as App[];
+			// Project again in case a fixture or a future API version returns more than was selected.
+			this.#apps = apps.map((a) => project<App>(a, APP_FIELDS));
+			this.#broadcast({ type: 'apps', data: this.#apps });
+		});
+	}
+
+	/** Details of an app's pending upgrade (versions, changelog), on demand. */
+	async upgradeSummary(appName: string) {
+		if (!this.#apps.some((a) => a.name === appName)) throw new Error(`No app named ${appName}`);
+		return rpc(this.#requireClient(), 'app.upgrade_summary', upgradeSummaryQuery(appName));
 	}
 
 	#loadAlerts(): Promise<void> {

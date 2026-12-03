@@ -26,6 +26,24 @@
 				href: `/#pool-${encodeURIComponent(String(pool.name))}`
 			});
 		}
+		for (const app of live.apps) {
+			list.push({
+				id: `app:${app.name}`,
+				title: `App ${app.name}`,
+				group: 'App',
+				keywords: `${String(app.state)} ${app.upgrade_available ? 'upgrade' : ''}`,
+				href: `/apps#app-${encodeURIComponent(String(app.name))}`
+			});
+		}
+		for (const share of live.smbShares) {
+			list.push({
+				id: `smb:${share.id}`,
+				title: `SMB share ${share.name}`,
+				group: 'Share',
+				keywords: String(share.path),
+				href: `/shares?type=smb&q=${encodeURIComponent(String(share.name))}`
+			});
+		}
 		const host = live.connection.state === 'ready' ? live.connection.host : null;
 		if (host) {
 			list.push({

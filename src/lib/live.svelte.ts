@@ -21,6 +21,9 @@ export class LiveStore {
 	jobs = $state.raw<LiveSnapshot['jobs']>([]);
 	realtime = $state.raw<RealtimeSample[]>([]);
 	datasetsVersion = $state(0);
+	smbShares = $state.raw<LiveSnapshot['smbShares']>([]);
+	nfsShares = $state.raw<LiveSnapshot['nfsShares']>([]);
+	apps = $state.raw<LiveSnapshot['apps']>([]);
 	/** Whether the event stream from Remora's own server is open; null until the browser has tried. */
 	streaming = $state<boolean | null>(null);
 
@@ -44,6 +47,9 @@ export class LiveStore {
 		this.jobs = s.jobs;
 		this.realtime = s.realtime;
 		this.datasetsVersion = s.datasetsVersion;
+		this.smbShares = s.smbShares;
+		this.nfsShares = s.nfsShares;
+		this.apps = s.apps;
 	}
 
 	/** Opens the event stream. Returns a function that closes it. */
@@ -59,6 +65,11 @@ export class LiveStore {
 		on<LiveSnapshot['alerts']>('alerts', (a) => (this.alerts = a));
 		on<LiveSnapshot['jobs']>('jobs', (j) => (this.jobs = j));
 		on<number>('datasets-changed', (v) => (this.datasetsVersion = v));
+		on<{ smb: LiveSnapshot['smbShares']; nfs: LiveSnapshot['nfsShares'] }>('shares', (s) => {
+			this.smbShares = s.smb;
+			this.nfsShares = s.nfs;
+		});
+		on<LiveSnapshot['apps']>('apps', (a) => (this.apps = a));
 		on<RealtimeSample>('realtime', (sample) => {
 			const next = [...this.realtime, sample];
 			this.realtime = next.length > REALTIME_HISTORY ? next.slice(-REALTIME_HISTORY) : next;

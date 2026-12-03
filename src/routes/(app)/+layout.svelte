@@ -32,6 +32,8 @@
 	const nav = $derived([
 		{ href: '/', label: 'Overview', badge: 0 },
 		{ href: '/datasets', label: 'Datasets', badge: 0 },
+		{ href: '/shares', label: 'Shares', badge: 0 },
+		{ href: '/apps', label: 'Apps', badge: live.apps.filter((a) => a.upgrade_available).length },
 		{ href: '/alerts', label: 'Alerts', badge: live.activeAlerts.length },
 		{ href: '/jobs', label: 'Jobs', badge: live.activeJobs.length }
 	]);

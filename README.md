@@ -104,15 +104,26 @@ meets the `restricted` Pod Security level.
 | `TRUENAS_TLS_INSECURE` | no | `true` skips certificate checks. Only for throwaway test boxes. |
 | `TRUENAS_API_VERSION` | no | API version for `api:generate` and `api:fixtures`, e.g. `v25.10.5`. |
 | `REMORA_FIXTURES` | no | Serve recorded fixtures from this directory instead of a live box. |
+| `TRUENAS_WRITE_API_KEY` | no | Key for changes: a TrueNAS user with only `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE`, `APPS_WRITE`. Without it Remora is read-only. |
+| `OIDC_ISSUER` | for sign-in | e.g. `https://login.microsoftonline.com/<tenant-id>/v2.0`. Setting any `OIDC_*` turns sign-in on. |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | for sign-in | The Entra app registration (redirect URI `<your URL>/auth/callback`, groups claim "Groups assigned to the application"). |
+| `REMORA_ADMIN_GROUP` | for sign-in | Object id of the Entra group whose members may make changes. |
+| `SESSION_SECRET` | for sign-in | At least 32 random characters; encrypts the session cookie (`openssl rand -base64 48`). |
+| `REMORA_DEV_USER` | no | Dev server only: act as a signed-in admin without an identity provider. |
 | `PORT`, `HOST` | no | Listen address of the production server (default `0.0.0.0:3000`). |
 
 ## Security notes
 
-- Remora has **no login of its own in phase 1**. Anyone who can reach it can see the
-  dashboard (read-only). Keep it on your LAN or behind an authenticating proxy. Write
-  operations will not ship without authentication.
-- The proxy only forwards methods on a read-only allowlist
-  (`src/lib/server/truenas/allowlist.ts`), checked before anything is sent to TrueNAS.
+- **Sign-in (Entra ID / OIDC).** Once configured, every page requires it; members of
+  `REMORA_ADMIN_GROUP` may make changes, everyone else is read-only. If sign-in is only
+  partly configured, Remora locks everything instead of opening up. Without sign-in
+  configured, anyone who can reach Remora can see the dashboard, and **changes are
+  impossible**.
+- Reads and writes use **separate API keys and connections**. Each connection may only
+  call the methods on its own allowlist (`src/lib/server/truenas/allowlist.ts`), checked
+  before anything is sent to TrueNAS. Write methods are listed one by one.
+- Every change is written to the log as an `[audit]` line: who, what, which object, outcome.
+- An app's `config` and `notes` (which can hold passwords) are never fetched.
 - Job arguments (which can contain credentials) are never forwarded to the browser, and
   alerts are rendered as plain text.
 

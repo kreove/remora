@@ -2,7 +2,7 @@
  * Messages the server pushes to the browser over Server-Sent Events (/api/live).
  * Item types are derived from the generated API types, narrowed to the selected fields.
  */
-import type { DATASET_FIELDS, JOB_FIELDS, POOL_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
+import type { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
 import type { QueryItem, Result, Selected } from './api/types.ts';
 
 export type Pool = Selected<'pool.query', (typeof POOL_FIELDS)[number]>;
@@ -10,6 +10,10 @@ export type Job = Selected<'core.get_jobs', (typeof JOB_FIELDS)[number]>;
 export type Alert = QueryItem<'alert.list'>;
 export type Dataset = Selected<'pool.dataset.query', (typeof DATASET_FIELDS)[number]>;
 export type SystemSummary = Pick<Result<'system.info'>, (typeof SYSTEM_FIELDS)[number]>;
+export type SmbShare = Selected<'sharing.smb.query', (typeof SMB_FIELDS)[number]>;
+export type NfsShare = Selected<'sharing.nfs.query', (typeof NFS_FIELDS)[number]>;
+export type App = Selected<'app.query', (typeof APP_FIELDS)[number]>;
+export type UpgradeSummary = Result<'app.upgrade_summary'>;
 
 export type LinkState = 'unconfigured' | 'fixtures' | 'idle' | 'connecting' | 'authenticating' | 'ready' | 'backoff' | 'stopped';
 
@@ -48,6 +52,9 @@ export interface LiveSnapshot {
 	jobs: Job[];
 	realtime: RealtimeSample[];
 	datasetsVersion: number;
+	smbShares: SmbShare[];
+	nfsShares: NfsShare[];
+	apps: App[];
 }
 
 export type LiveMessage =
@@ -58,7 +65,9 @@ export type LiveMessage =
 	| { type: 'alerts'; data: Alert[] }
 	| { type: 'jobs'; data: Job[] }
 	| { type: 'realtime'; data: RealtimeSample }
-	| { type: 'datasets-changed'; data: number };
+	| { type: 'datasets-changed'; data: number }
+	| { type: 'shares'; data: { smb: SmbShare[]; nfs: NfsShare[] } }
+	| { type: 'apps'; data: App[] };
 
 export interface DatasetPageResponse {
 	total: number;

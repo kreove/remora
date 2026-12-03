@@ -27,5 +27,7 @@ export const GET: RequestHandler = async ({ url, cookies, locals }) => {
 		consoleLogger.error(`sign-in: could not reach the identity provider: ${(err as Error).message}`);
 		redirect(303, '/auth/error?code=provider');
 	}
-	redirect(303, target.toString());
+	// SvelteKit refuses redirects to other sites by default; allow exactly the identity
+	// provider's origin (taken from the configured issuer), nothing else.
+	redirect(303, target.toString(), { external: [auth.config.settings.issuer.origin] });
 };
