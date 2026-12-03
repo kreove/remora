@@ -1,0 +1,68 @@
+/**
+ * Messages the server pushes to the browser over Server-Sent Events (/api/live).
+ * Item types are derived from the generated API types, narrowed to the selected fields.
+ */
+import type { DATASET_FIELDS, JOB_FIELDS, POOL_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
+import type { QueryItem, Result, Selected } from './api/types.ts';
+
+export type Pool = Selected<'pool.query', (typeof POOL_FIELDS)[number]>;
+export type Job = Selected<'core.get_jobs', (typeof JOB_FIELDS)[number]>;
+export type Alert = QueryItem<'alert.list'>;
+export type Dataset = Selected<'pool.dataset.query', (typeof DATASET_FIELDS)[number]>;
+export type SystemSummary = Pick<Result<'system.info'>, (typeof SYSTEM_FIELDS)[number]>;
+
+export type LinkState = 'unconfigured' | 'fixtures' | 'idle' | 'connecting' | 'authenticating' | 'ready' | 'backoff' | 'stopped';
+
+export interface ConnectionStatus {
+	state: LinkState;
+	host: string | null;
+	/** API version Remora is pinned to (from the generated types). */
+	apiVersion: string;
+	typesGenerated: boolean;
+	error: { kind: string; message: string; at: number } | null;
+	/** Set when the box runs a different release than the pinned API version. */
+	pinWarning: string | null;
+}
+
+/** Derived from the reporting.realtime event. Fields are null when the box didn't report them. */
+export interface RealtimeSample {
+	at: number;
+	netRxBps: number | null;
+	netTxBps: number | null;
+	diskReadBps: number | null;
+	diskWriteBps: number | null;
+	arcHitPct: number | null;
+	arcSize: number | null;
+	memTotal: number | null;
+	memAvailable: number | null;
+	cpuPct: number | null;
+}
+
+export interface LiveSnapshot {
+	connection: ConnectionStatus;
+	system: SystemSummary | null;
+	pools: Pool[];
+	alerts: Alert[];
+	jobs: Job[];
+	realtime: RealtimeSample[];
+	datasetsVersion: number;
+}
+
+export type LiveMessage =
+	| { type: 'snapshot'; data: LiveSnapshot }
+	| { type: 'connection'; data: ConnectionStatus }
+	| { type: 'system'; data: SystemSummary | null }
+	| { type: 'pools'; data: Pool[] }
+	| { type: 'alerts'; data: Alert[] }
+	| { type: 'jobs'; data: Job[] }
+	| { type: 'realtime'; data: RealtimeSample }
+	| { type: 'datasets-changed'; data: number };
+
+export interface DatasetPageResponse {
+	total: number;
+	offset: number;
+	rows: Dataset[];
+}
+
+/** Number of realtime samples kept for sparklines (about 3 minutes at the default 2 s interval). */
+export const REALTIME_HISTORY = 90;

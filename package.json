@@ -1,0 +1,44 @@
+{
+	"name": "remora",
+	"version": "0.1.0",
+	"description": "A fast, self-hosted companion UI for TrueNAS SCALE",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
+	"imports": {
+		"#lib": "./src/lib/index.js",
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"start": "node build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "vitest --run",
+		"test:watch": "vitest",
+		"api:generate": "node --env-file-if-exists=.env scripts/api-generate.ts",
+		"api:fixtures": "node --env-file-if-exists=.env scripts/record-fixtures.ts",
+		"tls:fingerprint": "node --env-file-if-exists=.env scripts/tls-fingerprint.ts"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-node": "^6.0.6",
+		"@sveltejs/kit": "^3.4.1",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/node": "^26.6.11",
+		"@types/ws": "^8.18.2",
+		"json-schema-to-typescript": "^16.0.0",
+		"svelte": "^5.60.0",
+		"svelte-check": "^4.7.9",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
+	},
+	"dependencies": {
+		"ws": "^8.23.1"
+	}
+}

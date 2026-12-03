@@ -1,0 +1,64 @@
+/**
+ * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
+ * recorder all use these, so recorded fixtures match what the app asks for.
+ */
+import { DATASET_FIELDS, JOB_FIELDS, POOL_FIELDS } from '../api/fields.ts';
+import type { Params } from '../api/types.ts';
+
+export function poolQuery(): Params<'pool.query'> {
+	return [[], { select: [...POOL_FIELDS], order_by: ['name'] }];
+}
+
+/** Running and waiting jobs plus the most recent finished ones, for the job tray. */
+export function recentJobsQuery(): Params<'core.get_jobs'> {
+	return [[], { select: [...JOB_FIELDS], order_by: ['-id'], limit: 50 }];
+}
+
+export function alertsQuery(): Params<'alert.list'> {
+	return [];
+}
+
+/**
+ * ZFS properties the middleware reads per dataset. Limiting these is what makes
+ * pool.dataset.query fast: by default it reads every property of every dataset.
+ */
+export const DATASET_PROPERTIES = ['type', 'used', 'available', 'usedbysnapshots', 'compressratio', 'mountpoint', 'encryption'];
+
+export interface DatasetPage {
+	offset: number;
+	limit: number;
+	/** Case-insensitive substring match on the dataset name. */
+	search?: string | undefined;
+}
+
+export const MAX_DATASET_PAGE = 500;
+
+function escapeRegex(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** TrueNAS filters use Python regexes; `(?i)` makes the match case-insensitive. */
+export function datasetFilters(search?: string): unknown[] {
+	return search?.trim() ? [['name', '~', `(?i)${escapeRegex(search.trim())}`]] : [];
+}
+
+const datasetExtra = { flat: true, retrieve_user_props: false, properties: DATASET_PROPERTIES };
+
+export function datasetPageQuery(page: DatasetPage): Params<'pool.dataset.query'> {
+	return [
+		datasetFilters(page.search),
+		{ select: [...DATASET_FIELDS], order_by: ['name'], offset: page.offset, limit: page.limit, extra: datasetExtra }
+	];
+}
+
+export function datasetCountQuery(search?: string): Params<'pool.dataset.query'> {
+	return [datasetFilters(search), { count: true, extra: datasetExtra }];
+}
+
+/** Every dataset with the table's fields, for recording fixtures. */
+export function allDatasetsQuery(): Params<'pool.dataset.query'> {
+	return [[], { select: [...DATASET_FIELDS], order_by: ['name'], extra: datasetExtra }];
+}
+
+/** Push events the hub keeps a subscription to. */
+export const LIVE_EVENTS = ['alert.list', 'core.get_jobs', 'pool.query', 'pool.dataset.query', 'reporting.realtime'] as const;

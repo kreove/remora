@@ -1,0 +1,299 @@
+/**
+ * Server-side live state. One TrueNAS connection is shared by every browser: the hub keeps
+ * the latest pools, alerts, jobs and realtime stats in memory, updates them from push events,
+ * and fans changes out to SSE listeners. A new browser gets the full state immediately.
+ */
+import { JOB_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
+import { toEpochMs } from '../format.ts';
+import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
+import type {
+	Alert,
+	ConnectionStatus,
+	DatasetPageResponse,
+	Job,
+	LinkState,
+	LiveMessage,
+	LiveSnapshot,
+	Pool,
+	RealtimeSample,
+	SystemSummary
+} from '../live.ts';
+import { REALTIME_HISTORY } from '../live.ts';
+import { alertsQuery, datasetCountQuery, datasetPageQuery, LIVE_EVENTS, poolQuery, recentJobsQuery, type DatasetPage } from './queries.ts';
+import { summarizeRealtime } from './realtime.ts';
+import { rpc, type RpcClient } from './truenas/client.ts';
+import type { CollectionUpdate } from './truenas/connection.ts';
+import { checkPin } from './truenas/version.ts';
+
+export type Listener = (message: LiveMessage) => void;
+
+export interface HubOptions {
+	client: RpcClient | null;
+	mode: 'live' | 'fixtures' | 'unconfigured';
+	host: string | null;
+	/** Shown in the UI when mode is "unconfigured". */
+	configError?: string;
+	/** Newest API version the box serves, to tell whether regenerating types would change anything. */
+	currentApiVersion?: () => Promise<string>;
+	log?: (message: string) => void;
+}
+
+/** Finished jobs stay in the tray this long. */
+const FINISHED_JOB_TTL_MS = 10 * 60_000;
+const MAX_JOBS = 50;
+const DATASET_CACHE_TTL_MS = 10_000;
+
+export function isActiveJob(state: unknown): boolean {
+	return state === 'RUNNING' || state === 'WAITING';
+}
+
+function project<T>(source: object, fields: readonly string[]): T {
+	const record = source as Record<string, unknown>;
+	return Object.fromEntries(fields.filter((f) => f in record).map((f) => [f, record[f]])) as T;
+}
+
+/** Calls `fn` at most once per `ms`, always delivering the latest call. */
+function throttle(fn: () => void, ms: number): () => void {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let last = 0;
+	return () => {
+		if (timer) return;
+		const wait = Math.max(0, last + ms - Date.now());
+		timer = setTimeout(() => {
+			timer = null;
+			last = Date.now();
+			fn();
+		}, wait);
+	};
+}
+
+export class Hub {
+	readonly #opts: HubOptions;
+	readonly #listeners = new Set<Listener>();
+	readonly #unsubscribes: Array<() => void> = [];
+	#system: SystemSummary | null = null;
+	#pinWarning: string | null = null;
+	#pools: Pool[] = [];
+	#alerts: Alert[] = [];
+	#jobs = new Map<number, Job & { seenAt: number }>();
+	#realtime: RealtimeSample[] = [];
+	#datasetsVersion = 0;
+	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
+	#started = false;
+
+	constructor(options: HubOptions) {
+		this.#opts = options;
+	}
+
+	get client(): RpcClient | null {
+		return this.#opts.client;
+	}
+
+	start(): void {
+		if (this.#started) return;
+		this.#started = true;
+		const client = this.#opts.client;
+		if (!client) return;
+
+		client.on('state', () => this.#broadcast({ type: 'connection', data: this.connectionStatus() }));
+		client.on('problem', () => this.#broadcast({ type: 'connection', data: this.connectionStatus() }));
+		client.on('ready', () => void this.#loadAll());
+
+		const refreshPools = throttle(() => void this.#loadPools(), 1000);
+		const refreshAlerts = throttle(() => void this.#loadAlerts(), 300);
+		const emitJobs = throttle(() => this.#broadcast({ type: 'jobs', data: this.#jobList() }), 250);
+		const datasetsChanged = throttle(() => {
+			this.#datasetsVersion++;
+			this.#datasetCache.clear();
+			this.#broadcast({ type: 'datasets-changed', data: this.#datasetsVersion });
+		}, 1000);
+
+		const handlers: Record<(typeof LIVE_EVENTS)[number], (u: CollectionUpdate) => void> = {
+			// Alerts and pools are small: re-query instead of patching from partial events.
+			'alert.list': refreshAlerts,
+			'pool.query': refreshPools,
+			'pool.dataset.query': datasetsChanged,
+			'core.get_jobs': (u) => {
+				this.#applyJobUpdate(u);
+				emitJobs();
+			},
+			'reporting.realtime': (u) => {
+				const sample = summarizeRealtime(u.fields);
+				this.#realtime.push(sample);
+				if (this.#realtime.length > REALTIME_HISTORY) this.#realtime.shift();
+				this.#broadcast({ type: 'realtime', data: sample });
+			}
+		};
+		for (const event of LIVE_EVENTS) this.#unsubscribes.push(client.subscribe(event, handlers[event]));
+		client.start();
+	}
+
+	async stop(): Promise<void> {
+		for (const off of this.#unsubscribes.splice(0)) off();
+		await this.#opts.client?.stop();
+	}
+
+	/** Registers an SSE listener and returns a function that removes it. */
+	listen(listener: Listener): () => void {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	snapshot(): LiveSnapshot {
+		return {
+			connection: this.connectionStatus(),
+			system: this.#system,
+			pools: this.#pools,
+			alerts: this.#alerts,
+			jobs: this.#jobList(),
+			realtime: this.#realtime,
+			datasetsVersion: this.#datasetsVersion
+		};
+	}
+
+	connectionStatus(): ConnectionStatus {
+		const { client, mode, host, configError } = this.#opts;
+		const state: LinkState = mode === 'unconfigured' ? 'unconfigured' : mode === 'fixtures' ? 'fixtures' : (client?.state ?? 'idle');
+		const lastError = client?.lastError ?? null;
+		return {
+			state,
+			host,
+			apiVersion: API_VERSION,
+			typesGenerated: API_TYPES_GENERATED,
+			error: configError ? { kind: 'config', message: configError, at: Date.now() } : lastError,
+			pinWarning: this.#pinWarning
+		};
+	}
+
+	/** One page of the dataset table. Cached briefly and invalidated by dataset change events. */
+	datasets(page: DatasetPage): Promise<DatasetPageResponse> {
+		const client = this.#requireClient();
+		const key = JSON.stringify([page.offset, page.limit, page.search ?? '']);
+		const cached = this.#datasetCache.get(key);
+		if (cached && Date.now() - cached.at < DATASET_CACHE_TTL_MS) return cached.value;
+		const value = (async () => {
+			const [rows, total] = await Promise.all([
+				rpc(client, 'pool.dataset.query', datasetPageQuery(page)),
+				rpc(client, 'pool.dataset.query', datasetCountQuery(page.search))
+			]);
+			return { total: Number(total) || 0, offset: page.offset, rows: rows as DatasetPageResponse['rows'] };
+		})();
+		this.#datasetCache.set(key, { at: Date.now(), value });
+		value.catch(() => this.#datasetCache.delete(key));
+		return value;
+	}
+
+	// --- loading ------------------------------------------------------------------------------
+
+	#requireClient(): RpcClient {
+		const client = this.#opts.client;
+		if (!client) throw new Error(this.#opts.configError ?? 'Remora is not connected to a TrueNAS box');
+		return client;
+	}
+
+	async #loadAll(): Promise<void> {
+		await Promise.allSettled([this.#loadSystem(), this.#loadPools(), this.#loadAlerts(), this.#loadJobs()]);
+		this.#broadcast({ type: 'snapshot', data: this.snapshot() });
+	}
+
+	async #guard(what: string, fn: () => Promise<void>): Promise<void> {
+		try {
+			await fn();
+		} catch (err) {
+			this.#opts.log?.(`loading ${what} failed: ${(err as Error).message}`);
+		}
+	}
+
+	#loadSystem(): Promise<void> {
+		return this.#guard('system info', async () => {
+			const info = await rpc(this.#requireClient(), 'system.info', []);
+			this.#system = project<SystemSummary>(info, SYSTEM_FIELDS);
+			this.#broadcast({ type: 'system', data: this.#system });
+			await this.#checkPin();
+		});
+	}
+
+	/** Warns only when the box serves a newer API version than the pinned one. */
+	async #checkPin(): Promise<void> {
+		const discover = this.#opts.currentApiVersion;
+		if (!discover) return;
+		try {
+			const pin = checkPin(await discover(), API_VERSION);
+			this.#pinWarning = pin.status === 'match' ? null : pin.message;
+			if (this.#pinWarning) this.#opts.log?.(this.#pinWarning);
+		} catch (err) {
+			this.#opts.log?.(`could not read the box's API versions: ${(err as Error).message}`);
+		}
+		this.#broadcast({ type: 'connection', data: this.connectionStatus() });
+	}
+
+	#loadPools(): Promise<void> {
+		return this.#guard('pools', async () => {
+			this.#pools = (await rpc(this.#requireClient(), 'pool.query', poolQuery())) as Pool[];
+			this.#broadcast({ type: 'pools', data: this.#pools });
+		});
+	}
+
+	#loadAlerts(): Promise<void> {
+		return this.#guard('alerts', async () => {
+			this.#alerts = (await rpc(this.#requireClient(), 'alert.list', alertsQuery())) as Alert[];
+			this.#broadcast({ type: 'alerts', data: this.#alerts });
+		});
+	}
+
+	#loadJobs(): Promise<void> {
+		return this.#guard('jobs', async () => {
+			const jobs = (await rpc(this.#requireClient(), 'core.get_jobs', recentJobsQuery())) as Job[];
+			this.#jobs.clear();
+			const now = Date.now();
+			for (const job of jobs) {
+				if (job.transient) continue;
+				// Finished jobs age from when they finished, so old ones don't fill the tray.
+				const seenAt = isActiveJob(job.state) ? now : (toEpochMs(job.time_finished) ?? 0);
+				this.#jobs.set(Number(job.id), { ...job, seenAt });
+			}
+			this.#broadcast({ type: 'jobs', data: this.#jobList() });
+		});
+	}
+
+	#applyJobUpdate(update: CollectionUpdate): void {
+		const id = Number(update.id ?? (update.fields as { id?: unknown } | undefined)?.id);
+		if (!Number.isFinite(id)) return;
+		if (update.msg === 'removed') {
+			this.#jobs.delete(id);
+			return;
+		}
+		const previous = this.#jobs.get(id) ?? {};
+		// Project to JOB_FIELDS: job arguments can contain credentials and never go to the browser.
+		const merged = project<Job>({ ...previous, ...((update.fields as Record<string, unknown>) ?? {}), id }, JOB_FIELDS);
+		// Internal housekeeping jobs (alert.process_alerts every minute, kerberos renewal, ...).
+		if (merged.transient) {
+			this.#jobs.delete(id);
+			return;
+		}
+		this.#jobs.set(id, { ...merged, seenAt: Date.now() });
+	}
+
+	/** Active jobs first, then recently finished ones, newest first. */
+	#jobList(): Job[] {
+		const now = Date.now();
+		const active = isActiveJob;
+		for (const [id, job] of this.#jobs) {
+			if (!active(job.state) && now - job.seenAt > FINISHED_JOB_TTL_MS) this.#jobs.delete(id);
+		}
+		return [...this.#jobs.values()]
+			.sort((a, b) => Number(active(b.state)) - Number(active(a.state)) || Number(b.id) - Number(a.id))
+			.slice(0, MAX_JOBS)
+			.map(({ seenAt: _seenAt, ...job }) => job as Job);
+	}
+
+	#broadcast(message: LiveMessage): void {
+		for (const listener of this.#listeners) {
+			try {
+				listener(message);
+			} catch {
+				this.#listeners.delete(listener);
+			}
+		}
+	}
+}

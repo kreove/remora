@@ -1,0 +1,56 @@
+/** Command palette entries and matching. Phase 1 only navigates; actions come in phase 2. */
+
+export interface Command {
+	id: string;
+	title: string;
+	/** Shown dimmed on the right, e.g. "Page" or "Pool". */
+	group: string;
+	/** Extra words to match on. */
+	keywords?: string;
+	href: string;
+	external?: boolean;
+}
+
+/**
+ * Subsequence match with a score: higher for matches at word starts and for consecutive
+ * characters, so "ds" ranks "Datasets" above "Disks".
+ */
+export function fuzzyScore(query: string, text: string): number | null {
+	const q = query.toLowerCase().replace(/\s+/g, '');
+	if (!q) return 0;
+	const t = text.toLowerCase();
+	let score = 0;
+	let ti = 0;
+	let streak = 0;
+	for (const ch of q) {
+		const found = t.indexOf(ch, ti);
+		if (found === -1) return null;
+		const wordStart = found === 0 || /[\s/._-]/.test(t[found - 1]!);
+		streak = found === ti ? streak + 1 : 0;
+		score += 1 + (wordStart ? 3 : 0) + streak * 2 - Math.min(found - ti, 5) * 0.2;
+		ti = found + 1;
+	}
+	return score - t.length * 0.01;
+}
+
+export function rankCommands(query: string, commands: Command[], limit = 12): Command[] {
+	if (!query.trim()) return commands.slice(0, limit);
+	return commands
+		.map((c) => {
+			const title = fuzzyScore(query, c.title);
+			const keywords = c.keywords ? fuzzyScore(query, c.keywords) : null;
+			const best = Math.max(title ?? -Infinity, keywords === null ? -Infinity : keywords - 1);
+			return { c, score: best };
+		})
+		.filter((r) => r.score > -Infinity)
+		.sort((a, b) => b.score - a.score)
+		.slice(0, limit)
+		.map((r) => r.c);
+}
+
+export const PAGES: Command[] = [
+	{ id: 'page:overview', title: 'Overview', group: 'Page', keywords: 'dashboard home health pools', href: '/' },
+	{ id: 'page:datasets', title: 'Datasets', group: 'Page', keywords: 'zfs filesystems volumes storage', href: '/datasets' },
+	{ id: 'page:alerts', title: 'Alerts', group: 'Page', keywords: 'warnings errors notifications', href: '/alerts' },
+	{ id: 'page:jobs', title: 'Jobs', group: 'Page', keywords: 'tasks running progress', href: '/jobs' }
+];
