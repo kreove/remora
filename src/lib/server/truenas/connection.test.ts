@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TrueNASConnection, TrueNASError, CallTimeoutError, type CollectionUpdate, type Logger } from './connection.ts';
-import { ReadOnlyViolation } from './readonly.ts';
+import { MethodNotAllowed } from './allowlist.ts';
 import { FakeTrueNAS, NO_REPLY } from './testing/fake-truenas.ts';
 
 function captureLogger(): Logger & { lines: string[] } {
@@ -82,7 +82,7 @@ describe('TrueNASConnection', () => {
 	it('blocks methods outside the read-only allowlist before they reach the server', async () => {
 		connect();
 		await conn.waitUntilReady();
-		await expect(conn.call('pool.dataset.create', [{ name: 'vault/x' }])).rejects.toBeInstanceOf(ReadOnlyViolation);
+		await expect(conn.call('pool.dataset.create', [{ name: 'vault/x' }])).rejects.toBeInstanceOf(MethodNotAllowed);
 		expect(server.calls.map((c) => c.method)).not.toContain('pool.dataset.create');
 	});
 

@@ -8,7 +8,34 @@ It talks to the TrueNAS middleware over the
 versioned JSON-RPC 2.0 WebSocket API, through a small backend proxy. Full background, architecture and
 phases: `docs/spec.md`. Read it before starting work. How to run it: `README.md`.
 
-## Goal right now: phase 1, a read-only live dashboard
+## Goal right now: phase 2, write operations (started 2026-12-03)
+
+Scope decided with the user: **shares and apps first**. Snapshots, replication and the dataset editor come later.
+
+- [x] Groundwork: read/write allowlists, a separate write connection with a scoped key, audit log
+- [ ] Entra ID sign-in (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only
+      (built and tested against a fake OIDC provider; waiting for the Entra app registration to verify for real.
+      Local dev: `REMORA_DEV_USER=<name>` in `.env` acts as a signed-in admin on the dev server only)
+- [ ] Shares page: SMB and NFS shares, live; enable/disable, edit basic settings, create, delete
+- [ ] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
+- [ ] Release 0.2.0 to cluster-management (new Secret keys, `tools/remora-secrets.sh` extended)
+
+### Phase 2 safety rules
+
+- **No write without sign-in.** If OIDC is not configured, the writer refuses every write (`writer.ts`).
+  Writes need a signed-in member of the admin group and a same-origin POST.
+- **Two keys, two connections.** Reads use the read-only key (`TRUENAS_API_KEY`). Writes use a separate key
+  (`TRUENAS_WRITE_API_KEY`) for a TrueNAS user with only `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE` and
+  `APPS_WRITE`. Never root, never a full admin.
+- **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
+  only together with the feature that needs it, after checking its effect on the pinned API version. Anything
+  outside shares and apps (datasets, pools, snapshots, users, system settings) needs the user's OK first.
+- **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters.
+- **Testing against file03:** create and change things only inside the dataset `minivault/remora-scratch`
+  (created by the user) and shares on it. Never touch other shares. **Apps have no scratch equivalent:** develop
+  against fixtures and the fake server, and ask the user before every start, stop or upgrade of a real app.
+
+## Phase 1: read-only live dashboard (done)
 
 All items below were verified against file03 on 2026-12-03, except the Docker image build.
 
@@ -23,8 +50,7 @@ All items below were verified against file03 on 2026-12-03, except the Docker im
 - [x] Ctrl+K command palette for navigation (actions come in phase 2)
 - [x] Dockerfile, plus a README section on running it locally (image build not yet tested: no Docker on the dev machine)
 
-Phase 2 (write operations) only starts once the user signs off on phase 1. Phase 2 also needs
-authentication in front of Remora (phase 1 has none; it is read-only and LAN-only).
+The user signed off on phase 1 on 2026-12-03 and started phase 2.
 
 ## What the real API looks like (25.10, learned from file03)
 
@@ -46,14 +72,14 @@ authentication in front of Remora (phase 1 has none; it is read-only and LAN-onl
 - Primary test box: `file03`, a TrueNAS SCALE file server with pools `vault` and `minivault`.
   It runs TrueNAS **25.10.8**; its newest API version is **v25.10.5** (endpoint `/api/v25.10.5`; the format
   is `vYY.MM.P`, not `vXX.Y`).
-- Use a **read-only API key** for phase 1. Read it from the `TRUENAS_API_KEY` env var, with
-  `TRUENAS_HOST` for the host. Keep both in `.env` (gitignored). Never commit a key, and never log it.
+- Reads use a **read-only API key** from `TRUENAS_API_KEY`, writes a scoped key from `TRUENAS_WRITE_API_KEY`
+  (see the phase 2 safety rules), with `TRUENAS_HOST` for the host. Keep them in `.env` (gitignored). Never
+  commit a key, and never log it.
 - file03 has the default self-signed certificate (CN=localhost). It is pinned with
   `TRUENAS_TLS_FINGERPRINT` (`npm run tls:fingerprint`). That certificate expires 2027-01-30; after
   TrueNAS renews it, update the fingerprint.
-- Never call a method that changes state in phase 1. If one seems needed, stop and ask. The proxy enforces
-  this with an allowlist in `src/lib/server/truenas/readonly.ts`; only add methods that are read-only on the
-  pinned version.
+- Never call a method that changes state outside the phase 2 rules above. If one seems needed, stop and ask.
+  The proxy enforces this with the allowlists in `src/lib/server/truenas/allowlist.ts`.
 - Development needs a machine on the home LAN to reach file03. When it can't be reached, build against
   recorded fixtures (`npm run api:fixtures`, then `REMORA_FIXTURES=fixtures/<version>`) instead of guessing
   response shapes.

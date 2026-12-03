@@ -26,5 +26,34 @@ export const variables = defineEnvVars({
 	REMORA_FIXTURES: {
 		schema: optional,
 		description: 'Directory of recorded API responses to serve instead of a live box, e.g. fixtures/v25.10.5.'
+	},
+	TRUENAS_WRITE_API_KEY: {
+		schema: optional,
+		description:
+			'Scoped TrueNAS API key for changes (a user with only SHARING_SMB_WRITE, SHARING_NFS_WRITE, APPS_WRITE). Without it Remora is read-only.'
+	},
+	OIDC_ISSUER: {
+		schema: optional,
+		description: 'OIDC issuer, e.g. https://login.microsoftonline.com/<tenant-id>/v2.0. Setting any OIDC_* turns sign-in on.'
+	},
+	OIDC_CLIENT_ID: {
+		schema: optional,
+		description: 'Application (client) id of the Entra app registration.'
+	},
+	OIDC_CLIENT_SECRET: {
+		schema: optional,
+		description: 'Client secret of the Entra app registration. Never logged.'
+	},
+	REMORA_ADMIN_GROUP: {
+		schema: optional,
+		description: 'Object id of the Entra group whose members may make changes. Everyone else who signs in is read-only.'
+	},
+	SESSION_SECRET: {
+		schema: optional,
+		description: 'At least 32 random characters; encrypts the session cookie (openssl rand -base64 48).'
+	},
+	REMORA_DEV_USER: {
+		schema: optional,
+		description: 'Dev server only: act as this signed-in admin without an identity provider. Ignored in production builds.'
 	}
 });

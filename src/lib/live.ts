@@ -22,6 +22,8 @@ export interface ConnectionStatus {
 	error: { kind: string; message: string; at: number } | null;
 	/** Set when the box runs a different release than the pinned API version. */
 	pinWarning: string | null;
+	/** Whether changes are possible at all (sign-in configured, write connection up), and if not, why. */
+	writes: { enabled: boolean; reason: string | null };
 }
 
 /** Derived from the reporting.realtime event. Fields are null when the box didn't report them. */

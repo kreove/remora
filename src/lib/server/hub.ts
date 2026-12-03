@@ -35,6 +35,8 @@ export interface HubOptions {
 	configError?: string;
 	/** Newest API version the box serves, to tell whether regenerating types would change anything. */
 	currentApiVersion?: () => Promise<string>;
+	/** Whether the writer can make changes right now. */
+	writeAvailability?: () => { enabled: true } | { enabled: false; reason: string };
 	log?: (message: string) => void;
 }
 
@@ -139,6 +141,16 @@ export class Hub {
 		return () => this.#listeners.delete(listener);
 	}
 
+	/** Re-sends the connection status, e.g. when the write connection changes state. */
+	refreshStatus(): void {
+		this.#broadcast({ type: 'connection', data: this.connectionStatus() });
+	}
+
+	#writes(): { enabled: boolean; reason: string | null } {
+		const a = this.#opts.writeAvailability?.() ?? { enabled: false as const, reason: 'Remora is read-only.' };
+		return a.enabled ? { enabled: true, reason: null } : { enabled: false, reason: a.reason };
+	}
+
 	snapshot(): LiveSnapshot {
 		return {
 			connection: this.connectionStatus(),
@@ -161,7 +173,8 @@ export class Hub {
 			apiVersion: API_VERSION,
 			typesGenerated: API_TYPES_GENERATED,
 			error: configError ? { kind: 'config', message: configError, at: Date.now() } : lastError,
-			pinWarning: this.#pinWarning
+			pinWarning: this.#pinWarning,
+			writes: this.#writes()
 		};
 	}
 

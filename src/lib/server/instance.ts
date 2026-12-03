@@ -1,64 +1,147 @@
 /**
- * The process-wide hub, created from the environment on first use.
+ * The process-wide services, created from the environment on first use: the hub (reads,
+ * live state), the writer (changes, through a separate connection) and sign-in.
  */
-import { REMORA_FIXTURES, TRUENAS_API_KEY, TRUENAS_HOST, TRUENAS_TLS_FINGERPRINT, TRUENAS_TLS_INSECURE } from '$app/env/private';
+import {
+	OIDC_CLIENT_ID,
+	OIDC_CLIENT_SECRET,
+	OIDC_ISSUER,
+	REMORA_ADMIN_GROUP,
+	REMORA_DEV_USER,
+	REMORA_FIXTURES,
+	SESSION_SECRET,
+	TRUENAS_API_KEY,
+	TRUENAS_HOST,
+	TRUENAS_TLS_FINGERPRINT,
+	TRUENAS_TLS_INSECURE,
+	TRUENAS_WRITE_API_KEY
+} from '$app/env/private';
+import { dev } from '$app/env';
 import { resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
+import { parseAuthConfig } from './auth/config.ts';
+import { AuthService } from './auth/service.ts';
 import { Hub } from './hub.ts';
+import { isWriteMethod } from './truenas/allowlist.ts';
 import { fetchApiVersions } from './truenas/apiversions.ts';
 import { apiUrl, parseConfig } from './truenas/config.ts';
 import { consoleLogger, TrueNASConnection } from './truenas/connection.ts';
 import { FixtureClient, loadFixtures } from './truenas/fixtures.ts';
+import { Writer } from './writer.ts';
 
 const log = (m: string) => consoleLogger.info(m);
 
-async function createHub(): Promise<Hub> {
+export interface Services {
+	hub: Hub;
+	writer: Writer;
+}
+
+function createAuth(): AuthService {
+	const config = parseAuthConfig({ OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, REMORA_ADMIN_GROUP, SESSION_SECRET });
+	if (config.mode === 'broken') consoleLogger.error(`sign-in: ${config.problem} Every page requires sign-in until this is fixed.`);
+	if (config.mode === 'off') consoleLogger.warn('sign-in is not configured: Remora is read-only and anyone who can reach it can see it');
+	let devUser = null;
+	if (dev && REMORA_DEV_USER) {
+		consoleLogger.warn(`dev server: acting as "${REMORA_DEV_USER}", an admin, without sign-in`);
+		devUser = { id: 'dev-user', name: REMORA_DEV_USER, username: 'dev@localhost', isAdmin: true };
+	}
+	return new AuthService(config, devUser);
+}
+
+async function createServices(auth: AuthService): Promise<Services> {
 	if (REMORA_FIXTURES) {
 		const dir = resolve(REMORA_FIXTURES);
 		const fixtures = await loadFixtures(dir);
 		log(`serving fixtures from ${dir} (recorded ${fixtures.meta.recordedAt} from TrueNAS ${fixtures.meta.boxVersion})`);
-		return new Hub({ client: new FixtureClient(fixtures), mode: 'fixtures', host: `fixtures (${fixtures.meta.apiVersion})`, log });
+		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: 'Recorded fixtures are read-only.' });
+		const hub = new Hub({
+			client: new FixtureClient(fixtures),
+			mode: 'fixtures',
+			host: `fixtures (${fixtures.meta.apiVersion})`,
+			writeAvailability: () => writer.availability(),
+			log
+		});
+		return { hub, writer };
 	}
 	try {
-		const cfg = parseConfig({
-			TRUENAS_HOST,
-			TRUENAS_API_KEY,
-			TRUENAS_TLS_FINGERPRINT,
-			TRUENAS_TLS_INSECURE
-		});
+		const cfg = parseConfig({ TRUENAS_HOST, TRUENAS_API_KEY, TRUENAS_TLS_FINGERPRINT, TRUENAS_TLS_INSECURE });
 		if (cfg.tls.insecure) consoleLogger.warn('TLS certificate verification is OFF (TRUENAS_TLS_INSECURE)');
-		const client = new TrueNASConnection({ url: apiUrl(cfg.host, API_VERSION), apiKey: cfg.apiKey, tls: cfg.tls });
+		const url = apiUrl(cfg.host, API_VERSION);
+		const client = new TrueNASConnection({ url, apiKey: cfg.apiKey, tls: cfg.tls });
 		log(`connecting to wss://${cfg.host}/api/${API_VERSION}`);
-		return new Hub({
+
+		// The write connection only exists with a write key AND working sign-in.
+		let writeClient: TrueNASConnection | null = null;
+		let reason: string | undefined;
+		if (!TRUENAS_WRITE_API_KEY) reason = 'No write key is configured (TRUENAS_WRITE_API_KEY), so Remora is read-only.';
+		else if (!auth.writesPossible) reason = 'Changes need sign-in, which is not configured.';
+		else {
+			writeClient = new TrueNASConnection({
+				url,
+				apiKey: TRUENAS_WRITE_API_KEY,
+				tls: cfg.tls,
+				isMethodAllowed: isWriteMethod,
+				allowlistName: 'write',
+				logger: { ...consoleLogger, info: (m) => consoleLogger.info(`write connection: ${m}`) }
+			});
+		}
+		const writer = new Writer({ client: writeClient, authConfigured: auth.writesPossible, ...(reason ? { reason } : {}) });
+		const hub = new Hub({
 			client,
 			mode: 'live',
 			host: cfg.host,
 			currentApiVersion: async () => (await fetchApiVersions(cfg.host, cfg.tls)).current,
+			writeAvailability: () => writer.availability(),
 			log
 		});
+		if (writeClient) {
+			writeClient.on('state', () => hub.refreshStatus());
+			writeClient.on('problem', () => hub.refreshStatus());
+			writeClient.start();
+		}
+		return { hub, writer };
 	} catch (err) {
 		const message = (err as Error).message;
 		consoleLogger.warn(message);
-		return new Hub({ client: null, mode: 'unconfigured', host: TRUENAS_HOST ?? null, configError: message, log });
+		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: message });
+		const hub = new Hub({ client: null, mode: 'unconfigured', host: TRUENAS_HOST ?? null, configError: message, log });
+		return { hub, writer };
 	}
 }
 
-const KEY = Symbol.for('remora.hub');
-type Global = typeof globalThis & { [KEY]?: Promise<Hub> };
+const KEY = Symbol.for('remora.services');
+const AUTH_KEY = Symbol.for('remora.auth');
+type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService };
 
-export function getHub(): Promise<Hub> {
+export function getAuth(): AuthService {
 	const g = globalThis as Global;
-	g[KEY] ??= createHub().then((hub) => {
-		hub.start();
-		return hub;
+	g[AUTH_KEY] ??= createAuth();
+	return g[AUTH_KEY];
+}
+
+export function getServices(): Promise<Services> {
+	const g = globalThis as Global;
+	g[KEY] ??= createServices(getAuth()).then((services) => {
+		services.hub.start();
+		return services;
 	});
 	return g[KEY];
 }
 
-/** Stops the hub so a dev-server reload starts a fresh connection with the new code. */
-export async function disposeHub(): Promise<void> {
+export async function getHub(): Promise<Hub> {
+	return (await getServices()).hub;
+}
+
+export async function getWriter(): Promise<Writer> {
+	return (await getServices()).writer;
+}
+
+/** Stops everything so a dev-server reload starts fresh connections with the new code. */
+export async function disposeServices(): Promise<void> {
 	const g = globalThis as Global;
-	const hub = g[KEY];
+	const services = g[KEY];
 	delete g[KEY];
-	await (await hub)?.stop();
+	delete g[AUTH_KEY];
+	const s = await services;
+	await Promise.all([s?.hub.stop(), s?.writer.stop()]);
 }

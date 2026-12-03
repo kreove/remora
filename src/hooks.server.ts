@@ -1,11 +1,26 @@
-import type { ServerInit } from '@sveltejs/kit/hooks';
-import { disposeHub, getHub } from '#lib/server/instance.ts';
+import { json, redirect } from '@sveltejs/kit';
+import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
+import { decideAccess } from '#lib/server/auth/guard.ts';
+import { disposeServices, getAuth, getServices } from '#lib/server/instance.ts';
 
 /** Connect to TrueNAS when the server starts, not on the first page view. */
 export const init: ServerInit = async () => {
-	await getHub();
+	getAuth();
+	await getServices();
+};
+
+/** Every request: who is signed in, and whether they may see this path. */
+export const handle: Handle = async ({ event, resolve }) => {
+	const auth = getAuth();
+	event.locals.user = auth.userFrom(event.cookies);
+	const access = decideAccess(event.url.pathname, auth.signInRequired, event.locals.user);
+	if (access === 'unauthorized') return json({ message: 'Sign in required' }, { status: 401 });
+	if (access === 'sign-in') {
+		redirect(303, `/auth/login?returnTo=${encodeURIComponent(event.url.pathname + event.url.search)}`);
+	}
+	return resolve(event);
 };
 
 if (import.meta.hot) {
-	import.meta.hot.dispose(() => disposeHub());
+	import.meta.hot.dispose(() => disposeServices());
 }

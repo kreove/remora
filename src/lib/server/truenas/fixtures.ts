@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RpcClient } from './client.ts';
 import type { CollectionUpdate, ConnectionError, ConnectionEvents, ConnectionState, UpdateHandler } from './connection.ts';
-import { isReadOnlyMethod, ReadOnlyViolation } from './readonly.ts';
+import { isReadMethod, MethodNotAllowed } from './allowlist.ts';
 
 export interface FixtureMeta {
 	apiVersion: string;
@@ -166,7 +166,7 @@ export class FixtureClient extends EventEmitter<ConnectionEvents> implements Rpc
 	}
 
 	async call<R = unknown>(method: string, params: unknown[] = []): Promise<R> {
-		if (!isReadOnlyMethod(method)) throw new ReadOnlyViolation(method);
+		if (!isReadMethod(method)) throw new MethodNotAllowed(method, 'read');
 		if (method === 'pool.dataset.query' && this.#datasets.length) {
 			const [filters = [], options = {}] = params as [unknown[]?, Record<string, unknown>?];
 			return localQuery(this.#datasets, filters, options) as R;

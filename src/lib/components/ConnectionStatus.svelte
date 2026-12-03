@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
 	const c = $derived(live.connection);
 
 	const label = $derived.by(() => {
@@ -46,6 +48,9 @@
 	{/if}
 	{#if c.pinWarning}
 		<div class="warn small">{c.pinWarning}</div>
+	{/if}
+	{#if viewer?.isAdmin && !c.writes.enabled}
+		<div class="muted small">Changes off: {c.writes.reason}</div>
 	{/if}
 </div>
 

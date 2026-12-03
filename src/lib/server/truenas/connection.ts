@@ -4,7 +4,7 @@
  * - logs in with `auth.login_with_api_key` on every (re)connect
  * - reconnects with exponential backoff and re-subscribes to all events
  * - pins the server certificate by SHA-256 fingerprint, checked before the key is sent
- * - checks every outgoing call against an allowlist (phase 1: read-only methods)
+ * - checks every outgoing call against an allowlist (read methods, or the named write methods)
  * - never logs the API key or call parameters
  */
 import { EventEmitter } from 'node:events';
@@ -12,7 +12,7 @@ import type { TLSSocket } from 'node:tls';
 import WebSocket from 'ws';
 import { backoffDelay, type BackoffOptions } from './backoff.ts';
 import type { TlsSettings } from './config.ts';
-import { isReadOnlyMethod, ReadOnlyViolation } from './readonly.ts';
+import { isReadMethod, MethodNotAllowed } from './allowlist.ts';
 
 export type ConnectionState = 'idle' | 'connecting' | 'authenticating' | 'ready' | 'backoff' | 'stopped';
 
@@ -56,8 +56,10 @@ export interface ConnectionOptions {
 	tls?: TlsSettings;
 	/** Allows ws:// URLs. Only for tests against a local fake server. */
 	allowInsecureTransport?: boolean;
-	/** Defaults to the phase 1 read-only allowlist. */
+	/** Defaults to the read allowlist. The write connection passes isWriteMethod. */
 	isMethodAllowed?: (method: string) => boolean;
+	/** Which list isMethodAllowed enforces, for error messages. */
+	allowlistName?: 'read' | 'write';
 	callTimeoutMs?: number;
 	/** TrueNAS rejects too many concurrent calls (-32000), so calls beyond this are queued. */
 	maxInFlight?: number;
@@ -135,7 +137,8 @@ export class TrueNASConnection extends EventEmitter<ConnectionEvents> {
 			throw new Error(`Refusing to connect to ${url.protocol}// - TrueNAS revokes API keys sent without TLS`);
 		}
 		this.#opts = {
-			isMethodAllowed: isReadOnlyMethod,
+			isMethodAllowed: isReadMethod,
+			allowlistName: 'read',
 			callTimeoutMs: 30_000,
 			maxInFlight: 16,
 			heartbeatMs: 30_000,
@@ -200,7 +203,7 @@ export class TrueNASConnection extends EventEmitter<ConnectionEvents> {
 	 * and for a free concurrency slot.
 	 */
 	async call<R = unknown>(method: string, params: unknown[] = [], options: { timeoutMs?: number } = {}): Promise<R> {
-		if (!this.#opts.isMethodAllowed(method)) throw new ReadOnlyViolation(method);
+		if (!this.#opts.isMethodAllowed(method)) throw new MethodNotAllowed(method, this.#opts.allowlistName);
 		const timeoutMs = options.timeoutMs ?? this.#opts.callTimeoutMs;
 		const deadline = Date.now() + timeoutMs;
 		if (this.#state === 'stopped') throw new ConnectionClosedError('Connection stopped');

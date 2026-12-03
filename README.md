@@ -112,7 +112,7 @@ meets the `restricted` Pod Security level.
   dashboard (read-only). Keep it on your LAN or behind an authenticating proxy. Write
   operations will not ship without authentication.
 - The proxy only forwards methods on a read-only allowlist
-  (`src/lib/server/truenas/readonly.ts`), checked before anything is sent to TrueNAS.
+  (`src/lib/server/truenas/allowlist.ts`), checked before anything is sent to TrueNAS.
 - Job arguments (which can contain credentials) are never forwarded to the browser, and
   alerts are rendered as plain text.
 

@@ -1,0 +1,79 @@
+/**
+ * Every call that leaves the proxy is checked against one of two explicit lists, before
+ * anything is sent to TrueNAS:
+ *
+ * - READ_METHODS, the only methods the read connection (read-only API key) may call.
+ * - WRITE_METHODS, the only methods the write connection (scoped write key) may call.
+ *   Each is named individually; there are no wildcards. A method is added here only
+ *   together with the feature that needs it, after checking its effect on the pinned
+ *   API version.
+ *
+ * The write connection cannot read and the read connection cannot write, so a bug in
+ * one feature cannot turn a read into a change.
+ */
+
+export const READ_METHODS: ReadonlySet<string> = new Set([
+	// session
+	'auth.login_with_api_key',
+	'auth.me',
+	'core.ping',
+	'core.subscribe',
+	'core.unsubscribe',
+	// schema, for type generation
+	'core.get_methods',
+	// data
+	'system.info',
+	'alert.list',
+	'core.get_jobs',
+	'pool.query',
+	'pool.dataset.query',
+	// shares (phase 2)
+	'sharing.smb.query',
+	'sharing.nfs.query',
+	// apps (phase 2)
+	'app.query',
+	'app.upgrade_summary'
+]);
+
+export interface WriteMethod {
+	/** The middleware runs it as a job: the call returns a job id, progress arrives as job events. */
+	job: boolean;
+	/** For the audit log and confirmations, e.g. "delete SMB share". */
+	action: string;
+}
+
+const WRITES = {
+	'sharing.smb.create': { job: false, action: 'create SMB share' },
+	'sharing.smb.update': { job: false, action: 'change SMB share' },
+	'sharing.smb.delete': { job: false, action: 'delete SMB share' },
+	'sharing.nfs.create': { job: false, action: 'create NFS share' },
+	'sharing.nfs.update': { job: false, action: 'change NFS share' },
+	'sharing.nfs.delete': { job: false, action: 'delete NFS share' },
+	'app.start': { job: true, action: 'start app' },
+	'app.stop': { job: true, action: 'stop app' },
+	'app.upgrade': { job: true, action: 'upgrade app' }
+} as const satisfies Record<string, WriteMethod>;
+
+export type WriteMethodName = keyof typeof WRITES;
+
+export const WRITE_METHODS: ReadonlyMap<string, WriteMethod> = new Map(Object.entries(WRITES));
+
+/** Session methods the write connection needs to log in and stay connected. */
+const WRITE_SESSION_METHODS = new Set(['auth.login_with_api_key', 'core.ping']);
+
+export class MethodNotAllowed extends Error {
+	override name = 'MethodNotAllowed';
+	readonly method: string;
+	constructor(method: string, list: 'read' | 'write') {
+		super(`Method "${method}" is not on the ${list} allowlist`);
+		this.method = method;
+	}
+}
+
+export function isReadMethod(method: string): boolean {
+	return READ_METHODS.has(method);
+}
+
+export function isWriteMethod(method: string): boolean {
+	return WRITE_METHODS.has(method) || WRITE_SESSION_METHODS.has(method);
+}

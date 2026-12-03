@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { callKey, FixtureClient, localQuery } from './fixtures.ts';
-import { ReadOnlyViolation } from './readonly.ts';
+import { MethodNotAllowed } from './allowlist.ts';
 
 const rows = [
 	{ id: 'vault/media', name: 'vault/media', pool: 'vault' },
@@ -40,7 +40,7 @@ describe('FixtureClient', () => {
 	});
 
 	it('still enforces the read-only allowlist', async () => {
-		await expect(client.call('pool.create')).rejects.toBeInstanceOf(ReadOnlyViolation);
+		await expect(client.call('pool.create')).rejects.toBeInstanceOf(MethodNotAllowed);
 	});
 
 	it('builds keys independent of object key order', () => {
