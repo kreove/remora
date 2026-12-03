@@ -78,7 +78,24 @@ authentication in front of Remora (phase 1 has none; it is read-only and LAN-onl
 - Code under `src/lib/server/truenas/`, `src/lib/server/queries.ts` and `scripts/` must also run under plain
   Node (type stripping): use explicit `.ts` import extensions, relative imports (no `#lib`/`$app`), and only
   erasable TypeScript (`erasableSyntaxOnly` is on).
-- Kubernetes deployment (later): kustomize-first, one `kustomization.yaml` per app directory, no
+- Kubernetes deployment: kustomize-first, one `kustomization.yaml` per app directory, no
   `argocd.argoproj.io/sync-wave` annotations, PVCs without `storageClassName`, PodSecurity baseline
-  (no `NET_RAW`). Always ask which namespace and which exposure method (ClusterIP + cloudflared,
-  Traefik Ingress, MetalLB) to use. Never assume either.
+  (no `NET_RAW`). For any new cluster or environment, always ask which namespace and which exposure method
+  (ClusterIP + cloudflared, Traefik Ingress, MetalLB) to use. Never assume either.
+
+## Deployment (decided 2026-12-03)
+
+- Runs on **`cluster-management`** (Omni), delivered by Argo CD from the GitOps repo **`kreove/k8s`**
+  (local checkout `D:\Git projects\k8s`; read its `CLAUDE.md` and `docs/fleet-state.md` first). Manifests:
+  `gitops/management-cluster/apps/remora/`, Application `gitops/management-cluster/applications/60-remora.yaml`.
+  Changes go through git there, never `kubectl apply`.
+- Namespace **`remora`**; exposed through **Traefik Ingress** at `https://remora.doman.dk` (LAN only,
+  cert-manager `letsencrypt-prod-cloudflare`). The A record points at Traefik (10.2.110.65) in AD DNS.
+- Image **`docker.io/kreove/remora:<version>`**, pinned by digest in `deployment.yaml`. Built in WSL
+  (`Ubuntu-24.04` has Docker; Windows has none) from the committed tree:
+  `git archive HEAD | wsl -d Ubuntu-24.04 -- docker build -t docker.io/kreove/remora:<version> -`.
+  The user does `docker login` themselves.
+- In the cluster Remora reaches file03 at `10.2.110.23` (same address as the NFS volumes). The API key is the
+  Secret `remora/remora-secrets` (`truenas-api-key`), created with `tools/remora-secrets.sh` in the k8s repo.
+- Cluster access: the `claude` Omni service account (key outside any repo); kubeconfig recipe in the k8s
+  repo's `docs/fleet-state.md`.

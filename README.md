@@ -83,6 +83,16 @@ docker run --rm -p 3000:3000 --env-file .env remora
 ```
 
 The image runs as a non-root user, listens on port 3000 and has a health check on `/healthz`.
+It works with a read-only root filesystem (mount an `emptyDir` at `/tmp`). Behind a reverse
+proxy, set `ORIGIN` to the public URL, e.g. `ORIGIN=https://remora.example.com`.
+
+## Kubernetes
+
+Any cluster works. The essentials: one replica (it holds one shared connection to the NAS), the
+API key from a Secret, `TRUENAS_HOST` and `TRUENAS_TLS_FINGERPRINT` as plain env vars, probes on
+`/healthz` (it answers whether or not the NAS is reachable, so a NAS outage never restarts the
+pod), and a proxy that streams Server-Sent Events on `/api/live` without buffering. The pod
+meets the `restricted` Pod Security level.
 
 ## Configuration
 
