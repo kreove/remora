@@ -323,6 +323,11 @@ export class FilesModel {
 		return `/api/files/download?path=${encodeURIComponent(this.pathOf(name))}${inline ? '&inline=1' : ''}`;
 	}
 
+	/** One zip of items in a folder (the current one by default), downloaded by the browser as it is built. */
+	zipUrl(names: string[], dir = this.path): string {
+		return `/api/files/zip?dir=${encodeURIComponent(dir)}${names.map((n) => `&name=${encodeURIComponent(n)}`).join('')}`;
+	}
+
 	// ----- uploads -----
 
 	/** Uploads files into a folder (the current one by default). Names that exist ask whether to keep both. */

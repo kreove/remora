@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileError, FileStore } from './files.ts';
+import { readZip } from './testing/read-zip.ts';
 
 let dir: string;
 let outside: string;
@@ -229,6 +230,69 @@ describe('mounts only', () => {
 	it('is not applied to a store without mountsOnly (a plain folder, as in development)', async () => {
 		const plain = await FileStore.open(dir, { deviceOf: (p, s) => (p.split(path.sep).includes('mnt') ? 77 : s.dev) });
 		expect(await plain.mkdir('/pool', 'ok')).toBe('/pool/ok');
+	});
+});
+
+describe('zip download', () => {
+	const collect = async (s: Readable) => {
+		const chunks: Buffer[] = [];
+		for await (const c of s) chunks.push(c as Buffer);
+		return Buffer.concat(chunks);
+	};
+
+	beforeEach(async () => {
+		await put('pool/media/Holiday/a.txt', 'A');
+		await put('pool/media/Holiday/day 1/b.txt', 'B');
+		await mkdir(path.join(dir, 'pool/media/Holiday/empty'));
+		await put('pool/media/single.txt', 'S');
+		await put('pool/media/other.txt', 'O');
+	});
+
+	it('zips a folder with everything in it, empty folders too, under the folder name', async () => {
+		const { filename, stream } = await store.archive('/pool/media', ['Holiday']);
+		expect(filename).toBe('Holiday.zip');
+		const zip = readZip(await collect(stream));
+		expect(zip.map((e) => e.name).sort()).toEqual(['Holiday/', 'Holiday/a.txt', 'Holiday/day 1/', 'Holiday/day 1/b.txt', 'Holiday/empty/']);
+		expect(zip.find((e) => e.name === 'Holiday/day 1/b.txt')!.data.toString()).toBe('B');
+		expect(zip.every((e) => e.crcOk)).toBe(true);
+	});
+
+	it('zips a selection of files and folders, named after the folder they are in', async () => {
+		const { filename, stream } = await store.archive('/pool/media', ['single.txt', 'Holiday']);
+		expect(filename).toBe('media.zip');
+		const names = readZip(await collect(stream)).map((e) => e.name);
+		expect(names).toContain('single.txt');
+		expect(names).toContain('Holiday/a.txt');
+		expect(names).not.toContain('other.txt');
+	});
+
+	it('leaves out shortcuts and says so in a note, without following them', async () => {
+		await link(outside, path.join(dir, 'pool/media/Holiday/escape'));
+		const zip = readZip(await collect((await store.archive('/pool/media', ['Holiday'])).stream));
+		const names = zip.map((e) => e.name);
+		expect(names.some((n) => n.includes('secret'))).toBe(false);
+		expect(names).toContain('REMORA-NOTES.txt');
+		expect(zip.find((e) => e.name === 'REMORA-NOTES.txt')!.data.toString()).toContain('Holiday/escape (shortcut)');
+	});
+
+	it('stops at the entry limit and says so', async () => {
+		const zip = readZip(await collect((await store.archive('/pool/media', ['Holiday'], { maxEntries: 2 })).stream));
+		expect(zip.filter((e) => e.name !== 'REMORA-NOTES.txt')).toHaveLength(2);
+		expect(zip.find((e) => e.name === 'REMORA-NOTES.txt')!.data.toString()).toContain('stopped after 2 items');
+	});
+
+	it('refuses wrong names and missing folders before any data is sent', async () => {
+		await fails(store.archive('/pool/media', ['nope']), 404, /\/pool\/media\/nope does not exist/);
+		await fails(store.archive('/pool/media', ['../x']), 400);
+		await fails(store.archive('/pool/media', ['a/b']), 400);
+		await fails(store.archive('/pool/media', []), 400);
+		await fails(store.archive('/nope', ['x']), 404);
+		await fails(store.archive('/pool/media', ['Holiday\\x']), 400);
+	});
+
+	it('does not leave the files root through a shortcut folder', async () => {
+		await link(outside, path.join(dir, 'pool/media/escape'));
+		await fails(store.archive('/pool/media/escape', ['secret.txt']), 403);
 	});
 });
 

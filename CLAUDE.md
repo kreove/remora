@@ -81,7 +81,7 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
       FILESYSTEM_ATTRS_WRITE). A pod whose NFS mount fails does not start, so check exports before a rollout.
       `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename, move or
       delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server.
-      No folder-as-zip download, preview pane or permission editing yet
+      Folder/selection zip download added after 0.7.0 (`zip.ts`: own streaming writer, no dependency, ZIP64; `FileStore.archive`, `GET /api/files/zip?dir=&name=`; checked with Windows tar.exe and Expand-Archive on a normal and a forced-ZIP64 archive, and the HTTP route in the dev browser; not yet released). No preview pane or permission editing yet
 
 ### Phase 2 safety rules
 

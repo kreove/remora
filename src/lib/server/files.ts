@@ -17,11 +17,12 @@
  *   root: those are the container's own folders, and must not fill its disk.
  */
 import { createReadStream, createWriteStream, type Stats } from 'node:fs';
-import { cp, link, lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { cp, link, lstat, mkdir, open, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { zipStream, type ZipFile, type ZipOptions } from './zip.ts';
 import {
 	checkName,
 	type FileEntry,
@@ -96,6 +97,9 @@ export interface FileStoreOptions {
 	/** A folder listing that takes longer than this fails, instead of hanging on a stuck mount. */
 	listTimeoutMs?: number;
 }
+
+/** Most entries one zip holds; past this the zip ends with a note saying what was left out. */
+export const MAX_ARCHIVE_ENTRIES = 200_000;
 
 export class FileStore {
 	readonly root: string;
@@ -442,5 +446,94 @@ export class FileStore {
 		} catch (err) {
 			throw friendlyError(err, clean);
 		}
+	}
+
+	/**
+	 * Everything in the named items of `dir` (folders with all they hold) as a streamed zip. Shortcuts
+	 * are not followed and are left out, as are files that can't be read; what was left out is listed
+	 * in REMORA-NOTES.txt at the top of the archive. The items must exist before the stream starts,
+	 * so a wrong name is an error, not a broken download.
+	 */
+	async archive(dir: string, names: string[], options: ZipOptions & { maxEntries?: number } = {}): Promise<{ filename: string; stream: Readable }> {
+		const dirClean = normalizePath(dir);
+		let items: Array<{ name: string; abs: string }>;
+		try {
+			await this.#folder(dirClean);
+			items = [];
+			for (const name of names) {
+				if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes(String.fromCharCode(0))) throw new FileError(400, `"${name}" is not a name in ${dirClean}.`);
+				try {
+					const { abs } = await this.#existing(joinPath(dirClean, name));
+					items.push({ name, abs });
+				} catch (err) {
+					throw friendlyError(err, joinPath(dirClean, name));
+				}
+			}
+			if (!items.length) throw new FileError(400, 'Pick at least one item.');
+		} catch (err) {
+			throw friendlyError(err, dirClean);
+		}
+		const maxEntries = options.maxEntries ?? MAX_ARCHIVE_ENTRIES;
+		const left: string[] = [];
+		const state = { count: 0, full: false };
+
+		const walk = async function* (abs: string, inside: string): AsyncGenerator<ZipFile> {
+			if (state.full) return;
+			let st: Stats;
+			try {
+				st = await lstat(abs);
+			} catch {
+				left.push(`${inside} (gone)`);
+				return;
+			}
+			if (st.isSymbolicLink()) {
+				left.push(`${inside} (shortcut)`);
+				return;
+			}
+			if (state.count >= maxEntries) {
+				state.full = true;
+				return;
+			}
+			if (st.isDirectory()) {
+				state.count++;
+				yield { name: `${inside}/`, kind: 'dir', mtime: st.mtimeMs, mode: st.mode, size: 0 };
+				let children: string[];
+				try {
+					children = (await readdir(abs)).sort((a, b) => a.localeCompare(b));
+				} catch {
+					left.push(`${inside}/ (folder could not be read)`);
+					return;
+				}
+				for (const child of children) yield* walk(path.join(abs, child), `${inside}/${child}`);
+			} else if (st.isFile()) {
+				let handle;
+				try {
+					handle = await open(abs, 'r');
+				} catch {
+					left.push(`${inside} (no permission to read it)`);
+					return;
+				}
+				state.count++;
+				yield { name: inside, kind: 'file', mtime: st.mtimeMs, mode: st.mode, size: st.size, open: () => handle.createReadStream() };
+			} else {
+				left.push(`${inside} (not a regular file)`);
+			}
+		};
+
+		async function* all(): AsyncGenerator<ZipFile> {
+			for (const item of items) yield* walk(item.abs, item.name);
+			if (left.length || state.full) {
+				const text = [
+					'Remora could not put everything in this zip.',
+					'',
+					...(state.full ? [`It stopped after ${maxEntries} items; the rest is not included.`, ''] : []),
+					...(left.length ? ['Left out:', ...left.map((l) => `  ${l}`)] : [])
+				].join(String.fromCharCode(10));
+				yield { name: 'REMORA-NOTES.txt', kind: 'file', mtime: Date.now(), mode: 0o644, size: text.length, open: () => Readable.from([Buffer.from(text, 'utf8')]) };
+			}
+		}
+
+		const filename = `${names.length === 1 ? names[0]! : baseName(dirClean) || 'files'}.zip`;
+		return { filename, stream: Readable.from(zipStream(all(), options)) };
 	}
 }

@@ -20,7 +20,7 @@ Background and roadmap: [docs/spec.md](docs/spec.md).
 - **Files** (admins only, needs `REMORA_FILES_ROOT`): an Explorer-style file browser. Folder tree,
   address bar, details view with sorting, search in the folder, back/forward/up, right-click
   menus, keyboard shortcuts (F2 rename, Del delete, Ctrl+C/X/V, Alt+arrows, F5), drag and drop to
-  move or copy (Ctrl copies) and to upload files or whole folders from the desktop, download. See
+  move or copy (Ctrl copies) and to upload files or whole folders from the desktop, download of files, or of folders and selections as a zip. See
   [The Files page](#the-files-page).
 - **Alerts** and **jobs**, updated from TrueNAS push events (`core.subscribe`), not polling.
   A job tray shows progress of running jobs on every page.
@@ -152,7 +152,9 @@ Rules built in, on top of admin sign-in and the same-origin POST that every chan
   cancelled upload leaves nothing behind. The container sets `BODY_SIZE_LIMIT=Infinity` so large
   files can be uploaded; only signed-in admins' routes read request bodies.
 
-Not there yet: downloading folders (as a zip), a preview pane, changing permissions or owner.
+Folders, and selections of several items, download as a **zip** that is built while it is sent: no size limit, nothing kept on the server, ZIP64 for files of 4 GiB and more, names in UTF-8, empty folders kept. Shortcuts and files Remora can't read are left out and listed in a `REMORA-NOTES.txt` at the top of the zip (as is a stop after 200,000 items).
+
+Not there yet: a preview pane, changing permissions or owner.
 
 ## Security notes
 

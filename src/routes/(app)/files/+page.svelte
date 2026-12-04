@@ -6,7 +6,7 @@
 	import FileIcon from '#lib/components/files/FileIcon.svelte';
 	import FileList from '#lib/components/files/FileList.svelte';
 	import FolderTree from '#lib/components/files/FolderTree.svelte';
-	import { describeType, type FileEntry, modeString, pathParts } from '#lib/files.ts';
+	import { describeType, type FileEntry, modeString, parentPath as parentOf, pathParts } from '#lib/files.ts';
 	import { FilesModel } from '#lib/files.svelte.ts';
 	import { formatBytes, formatDateTime } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -32,7 +32,9 @@
 		pathParts(model.path).map((name, i, all) => ({ name, path: `/${all.slice(0, i + 1).join('/')}` }))
 	);
 	const sel = $derived(model.selectedEntries);
-	const onlyFiles = $derived(sel.length > 0 && sel.every((e) => e.kind === 'file'));
+	/** One plain file downloads as itself; folders, shortcuts-free selections of several, as a zip. */
+	const asZip = $derived(sel.length > 1 || sel.some((e) => e.kind === 'dir'));
+	const canDownload = $derived(sel.length > 0 && sel.every((e) => e.kind === 'file' || e.kind === 'dir'));
 	const atRoot = $derived(model.path === '/');
 	const canChange = $derived(!atRoot && !model.busy);
 
@@ -62,15 +64,28 @@
 		else if (entry.kind === 'file') window.open(model.downloadUrl(entry.name, true), '_blank', 'noopener');
 	}
 
+	function save(href: string, filename?: string) {
+		const a = document.createElement('a');
+		a.href = href;
+		if (filename) a.download = filename;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}
+
 	function download() {
-		for (const e of sel.filter((e) => e.kind === 'file')) {
-			const a = document.createElement('a');
-			a.href = model.downloadUrl(e.name);
-			a.download = e.name;
-			document.body.append(a);
-			a.click();
-			a.remove();
+		if (!canDownload) return;
+		if (!asZip) return save(model.downloadUrl(sel[0]!.name), sel[0]!.name);
+		if (sel.length > 100) {
+			model.error = 'Pick at most 100 items to download together, or download the folder that holds them.';
+			return;
 		}
+		// The browser shows the download as it streams in: the zip is built while it is sent.
+		save(model.zipUrl(sel.map((e) => e.name)));
+	}
+
+	function downloadFolder() {
+		save(model.zipUrl([crumbs.at(-1)!.name], parentOf(model.path)));
 	}
 
 	function keepBoth() {
@@ -132,7 +147,7 @@
 		const items: MenuItem[] = [];
 		if (hasSel) {
 			items.push({ label: 'Open', onselect: () => one && open(one), disabled: !one });
-			items.push({ label: 'Download', onselect: download, disabled: !onlyFiles });
+			items.push({ label: asZip ? 'Download as zip' : 'Download', onselect: download, disabled: !canDownload });
 			items.push({ separator: true, label: '' });
 			items.push({ label: 'Cut', hint: 'Ctrl+X', onselect: () => model.copyToClipboard('cut'), disabled: !canChange });
 			items.push({ label: 'Copy', hint: 'Ctrl+C', onselect: () => model.copyToClipboard('copy'), disabled: atRoot });
@@ -146,6 +161,7 @@
 		} else {
 			items.push({ label: 'New folder', onselect: () => void model.newFolder(), disabled: !canChange });
 			items.push({ label: 'Upload files…', onselect: () => picker?.click(), disabled: !canChange });
+			items.push({ label: 'Download this folder as zip', onselect: downloadFolder, disabled: atRoot });
 			items.push({ label: 'Paste', hint: 'Ctrl+V', onselect: () => void model.paste(), disabled: !canChange || !model.clipboard });
 			items.push({ separator: true, label: '' });
 			items.push({ label: 'Refresh', hint: 'F5', onselect: () => void model.refresh() });
@@ -237,7 +253,7 @@
 			<button type="button" onclick={startRename} disabled={!canChange || sel.length !== 1}>Rename</button>
 			<button type="button" class="danger" onclick={() => model.askDelete()} disabled={!canChange || !sel.length}>Delete</button>
 			<span class="sep"></span>
-			<button type="button" onclick={download} disabled={!onlyFiles}>Download</button>
+			<button type="button" onclick={download} disabled={!canDownload} title={asZip ? 'Download as a zip' : 'Download'}>{asZip ? 'Download zip' : 'Download'}</button>
 		</div>
 
 		<div class="nav">
