@@ -72,12 +72,13 @@ describe('app actions against a fake TrueNAS', () => {
 		const { jobId } = await upgradeApp(writer, actor, rustfs, { version: '1.1.47', snapshot: false });
 		expect(writer.watchedJobs()).toEqual([jobId]);
 		writer.observeJob({ id: jobId, state: 'RUNNING' });
-		expect(audit).toHaveLength(1);
+		// "requested" before the call, "started" after it.
+		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'started']);
 		writer.observeJob({ id: jobId, state: 'FAILED', error: 'image pull failed' });
 		expect(audit.at(-1)).toContain('"outcome":"failed"');
 		expect(audit.at(-1)).toContain('"error":"image pull failed"');
 		writer.observeJob({ id: jobId, state: 'FAILED' });
-		expect(audit).toHaveLength(2);
+		expect(audit).toHaveLength(3);
 		expect(writer.watchedJobs()).toEqual([]);
 	});
 

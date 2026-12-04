@@ -52,6 +52,11 @@ export const variables = defineEnvVars({
 		schema: optional,
 		description: 'At least 32 random characters; encrypts the session cookie (openssl rand -base64 48).'
 	},
+	REMORA_AUDIT_FILE: {
+		schema: optional,
+		description:
+			'File the audit log is appended to, on a persistent volume (e.g. /data/audit.jsonl). If set and it cannot be written, changes are refused. Unset: audit entries go to stdout only.'
+	},
 	REMORA_DEV_USER: {
 		schema: optional,
 		description: 'Dev server only: act as this signed-in admin without an identity provider. Ignored in production builds.'

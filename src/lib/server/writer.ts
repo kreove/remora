@@ -6,9 +6,12 @@
  * Who may write is decided before this point (signed in, member of the admin group);
  * the writer refuses outright when sign-in is not configured, so there is no way to
  * write anonymously.
+ *
+ * Before each call it records a "requested" audit entry; if the audit log can't be
+ * written, the change is refused. The outcome is recorded after the call.
  */
 import type { Params, Result } from '../api/types.ts';
-import { audit } from './audit.ts';
+import { audit, auditStatus, AuditUnavailable, type AuditEntry } from './audit.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import { WRITE_METHODS, type WriteMethodName } from './truenas/allowlist.ts';
 
@@ -30,6 +33,15 @@ export interface WriterOptions {
 	authConfigured: boolean;
 	/** Why there is no client, for the UI. */
 	reason?: string;
+}
+
+/** Records an outcome. If the audit file fails here, the entry is still on stdout and in memory, and further changes are refused. */
+function record(entry: Omit<AuditEntry, 'at'>): void {
+	try {
+		audit(entry);
+	} catch (err) {
+		if (!(err instanceof AuditUnavailable)) throw err;
+	}
 }
 
 /** Jobs started by Remora whose outcome hasn't been seen yet; forgotten after this long. */
@@ -57,7 +69,7 @@ export class Writer {
 
 	#loseWatchedJobs(): void {
 		for (const [id, watched] of this.#jobs) {
-			audit({
+			record({
 				...watched.base,
 				outcome: 'unknown',
 				jobId: id,
@@ -73,6 +85,8 @@ export class Writer {
 
 	availability(): WriteAvailability {
 		if (!this.#opts.authConfigured) return { enabled: false, reason: 'Changes need sign-in, which is not configured.' };
+		const log = auditStatus();
+		if (log.error) return { enabled: false, reason: `Changes are paused because the audit log can't be written (${log.error}).` };
 		const client = this.#opts.client;
 		if (!client) return { enabled: false, reason: this.#opts.reason ?? 'No write key is configured.' };
 		if (client.state !== 'ready') {
@@ -97,17 +111,23 @@ export class Writer {
 		const base = { user: actor, method, action: spec.action, target };
 		const available = this.availability();
 		if (!available.enabled) {
-			audit({ ...base, outcome: 'refused', error: available.reason });
+			record({ ...base, outcome: 'refused', error: available.reason });
 			throw new WriteRefused(available.reason);
+		}
+		try {
+			audit({ ...base, outcome: 'requested' });
+		} catch (err) {
+			if (err instanceof AuditUnavailable) throw new WriteRefused(`Not changed: ${err.message}`);
+			throw err;
 		}
 		try {
 			const result = await rpc(this.#opts.client!, method, params, { timeoutMs: 120_000 });
 			const jobId = spec.job && typeof result === 'number' ? result : undefined;
-			audit({ ...base, outcome: spec.job ? 'started' : 'ok', ...(jobId !== undefined ? { jobId } : {}) });
+			record({ ...base, outcome: spec.job ? 'started' : 'ok', ...(jobId !== undefined ? { jobId } : {}) });
 			if (jobId !== undefined) this.#jobs.set(jobId, { base, at: Date.now() });
 			return { result, ...(jobId !== undefined ? { jobId } : {}) };
 		} catch (err) {
-			audit({ ...base, outcome: 'failed', error: (err as Error).message });
+			record({ ...base, outcome: 'failed', error: (err as Error).message });
 			throw err;
 		}
 	}
@@ -122,9 +142,9 @@ export class Writer {
 		const id = Number(job.id);
 		const watched = this.#jobs.get(id);
 		if (!watched) return;
-		if (job.state === 'SUCCESS') audit({ ...watched.base, outcome: 'ok', jobId: id });
+		if (job.state === 'SUCCESS') record({ ...watched.base, outcome: 'ok', jobId: id });
 		else if (job.state === 'FAILED' || job.state === 'ABORTED') {
-			audit({ ...watched.base, outcome: 'failed', jobId: id, error: typeof job.error === 'string' && job.error ? job.error : String(job.state) });
+			record({ ...watched.base, outcome: 'failed', jobId: id, error: typeof job.error === 'string' && job.error ? job.error : String(job.state) });
 		} else return;
 		this.#jobs.delete(id);
 	}

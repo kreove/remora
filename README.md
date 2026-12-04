@@ -109,6 +109,7 @@ meets the `restricted` Pod Security level.
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | for sign-in | The Entra app registration (redirect URI `<your URL>/auth/callback`, groups claim "Groups assigned to the application"). |
 | `REMORA_ADMIN_GROUP` | for sign-in | Object id of the Entra group whose members may make changes. |
 | `SESSION_SECRET` | for sign-in | At least 32 random characters; encrypts the session cookie (`openssl rand -base64 48`). |
+| `REMORA_AUDIT_FILE` | recommended with writes | Appends the audit log to this file (e.g. `/data/audit.jsonl` on a persistent volume), flushed after every entry. If set and unwritable, changes are refused. Unset: audit lines go to stdout only and are lost with the pod. |
 | `REMORA_DEV_USER` | no | Dev server only: act as a signed-in admin without an identity provider. |
 | `PORT`, `HOST` | no | Listen address of the production server (default `0.0.0.0:3000`). |
 
@@ -122,7 +123,10 @@ meets the `restricted` Pod Security level.
 - Reads and writes use **separate API keys and connections**. Each connection may only
   call the methods on its own allowlist (`src/lib/server/truenas/allowlist.ts`), checked
   before anything is sent to TrueNAS. Write methods are listed one by one.
-- Every change is written to the log as an `[audit]` line: who, what, which object, outcome.
+- Every change is audited: who, what, which object, outcome. A `requested` entry is written
+  before the call and the outcome after it, as `[audit]` lines on stdout and, with
+  `REMORA_AUDIT_FILE`, in a file that is flushed to disk after each entry. If that file can't
+  be written, changes are refused. Admins see recent entries on the Audit page.
 - An app's `config` and `notes` (which can hold passwords) are never fetched.
 - Job arguments (which can contain credentials) are never forwarded to the browser, and
   alerts are rendered as plain text.

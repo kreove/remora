@@ -7,6 +7,7 @@ import {
 	OIDC_CLIENT_SECRET,
 	OIDC_ISSUER,
 	REMORA_ADMIN_GROUP,
+	REMORA_AUDIT_FILE,
 	REMORA_DEV_USER,
 	REMORA_FIXTURES,
 	SESSION_SECRET,
@@ -19,6 +20,7 @@ import {
 import { dev } from '$app/env';
 import { resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
+import { auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
 import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { Hub } from './hub.ts';
@@ -48,7 +50,19 @@ function createAuth(): AuthService {
 	return new AuthService(config, devUser);
 }
 
+function setUpAudit(): void {
+	if (!REMORA_AUDIT_FILE) {
+		log('audit log: stdout only (set REMORA_AUDIT_FILE to keep it across restarts)');
+		return;
+	}
+	openAuditLog(resolve(REMORA_AUDIT_FILE));
+	const status = auditStatus();
+	if (status.error) consoleLogger.error(`audit log: cannot write ${status.path}: ${status.error}. Changes are refused until it can be written.`);
+	else log(`audit log: ${status.path}`);
+}
+
 async function createServices(auth: AuthService): Promise<Services> {
+	setUpAudit();
 	if (REMORA_FIXTURES) {
 		const dir = resolve(REMORA_FIXTURES);
 		const fixtures = await loadFixtures(dir);
@@ -146,4 +160,5 @@ export async function disposeServices(): Promise<void> {
 	delete g[AUTH_KEY];
 	const s = await services;
 	await Promise.all([s?.hub.stop(), s?.writer.stop()]);
+	closeAuditLog();
 }

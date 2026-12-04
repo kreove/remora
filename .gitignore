@@ -25,3 +25,4 @@ vite.config.ts.timestamp-*
 
 # Recorded API responses contain pool, dataset and host names; kept local by default.
 fixtures/
+.data/
