@@ -203,6 +203,18 @@
 		min-width: 0;
 		min-height: 0;
 		height: 100%;
+		overflow: hidden;
+		container-type: inline-size;
+	}
+	/* In a narrow pane (with the preview open) only the name and size stay. */
+	@container (max-width: 540px) {
+		.row {
+			grid-template-columns: minmax(120px, 1fr) 80px;
+		}
+		.row > :nth-child(2),
+		.row > :nth-child(3) {
+			display: none;
+		}
 	}
 	.row {
 		display: grid;

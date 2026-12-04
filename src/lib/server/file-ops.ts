@@ -87,6 +87,22 @@ export class FileOps {
 		return this.#run(actor, 'files.upload', 'upload', `${dest === '/' ? '' : dest}/${name}`, () => this.#store.upload(dest, name, body, conflict, signal));
 	}
 
+	#previewed = new Map<string, number>();
+
+	/**
+	 * Looking at a file in the preview pane shows its contents, so it is recorded too, but once per
+	 * person and file every ten minutes: a player asks for many ranges and arrowing through a folder
+	 * would otherwise fill the log.
+	 */
+	notePreview(actor: Actor, path: string): void {
+		const key = `${actor.id}\u0000${path}`;
+		const now = Date.now();
+		if (now - (this.#previewed.get(key) ?? 0) < 10 * 60_000) return;
+		this.#previewed.set(key, now);
+		if (this.#previewed.size > 5000) for (const [k, at] of this.#previewed) if (now - at > 10 * 60_000) this.#previewed.delete(k);
+		record({ user: actor, method: 'files.preview', action: 'preview', target: path, outcome: 'ok' });
+	}
+
 	/** A download is a read, so it never blocks on the audit log; it is recorded when it can be. */
 	noteDownload(actor: Actor, path: string): void {
 		record({ user: actor, method: 'files.download', action: 'download', target: path, outcome: 'ok' });

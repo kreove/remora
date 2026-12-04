@@ -5,6 +5,7 @@
 	import ContextMenu, { type MenuItem } from '#lib/components/files/ContextMenu.svelte';
 	import FileIcon from '#lib/components/files/FileIcon.svelte';
 	import FileList from '#lib/components/files/FileList.svelte';
+	import FilePreview from '#lib/components/files/FilePreview.svelte';
 	import FolderTree from '#lib/components/files/FolderTree.svelte';
 	import { describeType, type FileEntry, modeString, parentPath as parentOf, pathParts } from '#lib/files.ts';
 	import { FilesModel } from '#lib/files.svelte.ts';
@@ -26,6 +27,8 @@
 	let picker: HTMLInputElement | undefined = $state();
 	let searchBox: HTMLInputElement | undefined = $state();
 	let dragDepth = $state(0);
+	/** The preview pane (Alt+P), remembered between visits. */
+	let showPreview = $state(false);
 
 	const rootLabel = $derived(live.system?.hostname ?? 'This server');
 	const crumbs = $derived(
@@ -41,7 +44,13 @@
 	onMount(() => {
 		// svelte-ignore state_referenced_locally
 		void model.go(data.start, false);
+		showPreview = localStorage.getItem('remora.files.preview') === '1';
 	});
+
+	function togglePreview() {
+		showPreview = !showPreview;
+		localStorage.setItem('remora.files.preview', showPreview ? '1' : '0');
+	}
 
 	// The folder is in the address so a link (or a reload) comes back to it.
 	$effect(() => {
@@ -175,7 +184,9 @@
 		if (model.dialog || menu) return;
 		const ctrl = e.ctrlKey || e.metaKey;
 		const k = e.key;
-		if (k === 'ArrowDown' || k === 'ArrowUp') {
+		if (e.altKey && !ctrl && k.toLowerCase() === 'p') {
+			togglePreview();
+		} else if (k === 'ArrowDown' || k === 'ArrowUp') {
 			model.move(k === 'ArrowDown' ? 1 : -1, e.shiftKey);
 		} else if (k === 'Home' || k === 'End') {
 			model.move(k === 'Home' ? -Infinity : Infinity, e.shiftKey);
@@ -254,6 +265,8 @@
 			<button type="button" class="danger" onclick={() => model.askDelete()} disabled={!canChange || !sel.length}>Delete</button>
 			<span class="sep"></span>
 			<button type="button" onclick={download} disabled={!canDownload} title={asZip ? 'Download as a zip' : 'Download'}>{asZip ? 'Download zip' : 'Download'}</button>
+			<span class="sep"></span>
+			<button type="button" class:on={showPreview} aria-pressed={showPreview} onclick={togglePreview} title="Preview pane (Alt+P)">Preview</button>
 		</div>
 
 		<div class="nav">
@@ -303,7 +316,7 @@
 			</div>
 		{/if}
 
-		<div class="body">
+		<div class="body" class:withPreview={showPreview}>
 			<nav class="pane" aria-label="Folder tree">
 				<FolderTree current={model.path} {rootLabel} version={treeVersion} onopen={(p) => void model.go(p)} ondropitems={drop} />
 			</nav>
@@ -333,6 +346,7 @@
 				{/if}
 				{#if dragDepth > 0}<div class="dropmsg">Drop to upload to {atRoot ? 'a folder' : crumbs.at(-1)?.name}</div>{/if}
 			</section>
+			{#if showPreview}<FilePreview {model} ondownload={download} />{/if}
 		</div>
 
 		<div class="status muted" aria-live="polite">
@@ -513,6 +527,12 @@
 		grid-template-columns: 240px 1fr;
 		flex: 1;
 		min-height: 0;
+	}
+	.body.withPreview {
+		grid-template-columns: 240px minmax(0, 1fr) minmax(280px, 340px);
+	}
+	.toolbar .on {
+		background: var(--accent-soft);
 	}
 	.pane {
 		overflow: auto;

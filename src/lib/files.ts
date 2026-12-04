@@ -127,3 +127,59 @@ export function modeString(mode: number | null, kind: FileKind): string {
 	for (let i = 0; i < 9; i++) out += mode & (1 << (8 - i)) ? bits[i] : '-';
 	return out;
 }
+
+export type PreviewKind = 'image' | 'pdf' | 'text' | 'audio' | 'video' | 'unknown';
+
+const PREVIEW: Record<PreviewKind, string[]> = {
+	image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg'],
+	pdf: ['pdf'],
+	text: ['txt', 'log', 'md', 'markdown', 'json', 'jsonl', 'csv', 'tsv', 'xml', 'yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'env', 'properties', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'css', 'scss', 'html', 'htm', 'svelte', 'vue', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'rb', 'php', 'sql', 'service', 'timer', 'rules', 'tf', 'hcl', 'gitignore', 'dockerfile', 'nfo', 'srt', 'vtt', 'diff', 'patch', 'lock'],
+	audio: ['mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac'],
+	video: ['mp4', 'm4v', 'webm', 'ogv'],
+	unknown: []
+};
+
+/** Names with no extension that are plain text more often than not. */
+const TEXT_NAMES = new Set(['readme', 'license', 'licence', 'changelog', 'makefile', 'dockerfile', 'notice', 'authors', 'todo', 'copying']);
+
+/** What the preview pane does with a file, from its name. `unknown` is looked at (a few KB) to see whether it is text. */
+export function previewKind(name: string): PreviewKind {
+	const dot = name.lastIndexOf('.');
+	const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : dot === 0 ? name.slice(1).toLowerCase() : '';
+	if (dot <= 0 && TEXT_NAMES.has(name.toLowerCase())) return 'text';
+	for (const kind of ['image', 'pdf', 'text', 'audio', 'video'] as const) if (PREVIEW[kind].includes(ext)) return kind;
+	return 'unknown';
+}
+
+/** Bytes of a text file shown in the preview. */
+export const PREVIEW_TEXT_BYTES = 256 * 1024;
+
+/** Bigger than this, an image or PDF is not fetched just to be shown. */
+export const PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+
+/** True if the bytes look like text: no NUL, and (nearly) all valid UTF-8. */
+export function looksLikeText(bytes: Uint8Array): boolean {
+	if (bytes.length === 0) return true;
+	let control = 0;
+	for (const b of bytes) {
+		if (b === 0) return false;
+		if (b < 9 || (b > 13 && b < 32)) control++;
+	}
+	if (control / bytes.length > 0.02) return false;
+	// A multi-byte character cut in two by the end of the sample is not a sign of binary: leave it out.
+	let end = bytes.length;
+	for (let i = bytes.length - 1; i >= Math.max(0, bytes.length - 3); i--) {
+		const b = bytes[i]!;
+		if ((b & 0xc0) === 0x80) continue; // a continuation byte: keep looking for its lead byte
+		const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+		if (i + need > bytes.length) end = i;
+		break;
+	}
+	try {
+		const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, end));
+		const bad = (text.match(/�/g) ?? []).length;
+		return bad / Math.max(1, text.length) < 0.01;
+	} catch {
+		return false;
+	}
+}

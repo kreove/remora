@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modeString, baseName, checkName, describeType, isInside, joinPath, normalizePath, numberedName, parentPath, sortEntries, type FileEntry } from './files.ts';
+import { looksLikeText, modeString, previewKind, baseName, checkName, describeType, isInside, joinPath, normalizePath, numberedName, parentPath, sortEntries, type FileEntry } from './files.ts';
 
 describe('paths', () => {
 	it('normalizes to an absolute path with no trailing slash', () => {
@@ -72,5 +72,33 @@ describe('permissions', () => {
 		expect(modeString(0o644, 'file')).toBe('-rw-r--r--');
 		expect(modeString(0o777, 'link')).toBe('lrwxrwxrwx');
 		expect(modeString(null, 'file')).toBe('–');
+	});
+});
+
+describe('preview', () => {
+	it('picks a kind from the name', () => {
+		expect(previewKind('Holiday.JPG')).toBe('image');
+		expect(previewKind('logo.svg')).toBe('image');
+		expect(previewKind('a.pdf')).toBe('pdf');
+		expect(previewKind('notes.md')).toBe('text');
+		expect(previewKind('deploy.yaml')).toBe('text');
+		expect(previewKind('.gitignore')).toBe('text');
+		expect(previewKind('Makefile')).toBe('text');
+		expect(previewKind('song.flac')).toBe('audio');
+		expect(previewKind('clip.webm')).toBe('video');
+		expect(previewKind('disk.iso')).toBe('unknown');
+		expect(previewKind('movie.mkv')).toBe('unknown');
+		expect(previewKind('noext')).toBe('unknown');
+	});
+
+	it('tells text from binary by looking at the bytes', () => {
+		const enc = (s: string) => new TextEncoder().encode(s);
+		expect(looksLikeText(enc('plain text\nwith lines\tand tabs'))).toBe(true);
+		expect(looksLikeText(enc('ünï cödé ✓ and 日本語'))).toBe(true);
+		expect(looksLikeText(new Uint8Array(0))).toBe(true);
+		expect(looksLikeText(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 8, 0]))).toBe(false);
+		expect(looksLikeText(Uint8Array.from({ length: 500 }, (_, i) => (i * 37) % 256))).toBe(false);
+		// A multi-byte character cut in half at the end of the sample is not binary.
+		expect(looksLikeText(enc('日本語日本語').subarray(0, 8))).toBe(true);
 	});
 });

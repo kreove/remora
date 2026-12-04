@@ -20,7 +20,7 @@ Background and roadmap: [docs/spec.md](docs/spec.md).
 - **Files** (admins only, needs `REMORA_FILES_ROOT`): an Explorer-style file browser. Folder tree,
   address bar, details view with sorting, search in the folder, back/forward/up, right-click
   menus, keyboard shortcuts (F2 rename, Del delete, Ctrl+C/X/V, Alt+arrows, F5), drag and drop to
-  move or copy (Ctrl copies) and to upload files or whole folders from the desktop, download of files, or of folders and selections as a zip. See
+  move or copy (Ctrl copies) and to upload files or whole folders from the desktop, download of files, or of folders and selections as a zip, and a preview pane. See
   [The Files page](#the-files-page).
 - **Alerts** and **jobs**, updated from TrueNAS push events (`core.subscribe`), not polling.
   A job tray shows progress of running jobs on every page.
@@ -154,7 +154,9 @@ Rules built in, on top of admin sign-in and the same-origin POST that every chan
 
 Folders, and selections of several items, download as a **zip** that is built while it is sent: no size limit, nothing kept on the server, ZIP64 for files of 4 GiB and more, names in UTF-8, empty folders kept. Shortcuts and files Remora can't read are left out and listed in a `REMORA-NOTES.txt` at the top of the zip (as is a stop after 200,000 items).
 
-Not there yet: a preview pane, changing permissions or owner.
+**Preview pane** (button in the toolbar or Alt+P, remembered): select one file to see it. Images (including SVG, which is shown as a picture and can never run), PDF, audio and video play in the pane; text and code show their first 256 KiB as plain text (a file with an unknown name is looked at and shown if it is text); anything else shows its details (type, size, dimensions, modified, permissions, owner). Images and PDFs over 50 MiB are not fetched just to be shown. Opening a file's address always saves everything but a few safe types, and HTML is only ever shown as text. Previews are audited too (`files.preview`, once per person and file every ten minutes).
+
+Not there yet: changing permissions or owner.
 
 ## Security notes
 
