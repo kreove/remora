@@ -309,6 +309,27 @@ export class Hub {
 		return toDatasetDetail({ raw, children: datasetTotal(children), snapshots: Number(snapshots) || 0, attachments });
 	}
 
+	/**
+	 * What TrueNAS says about one path of the files root (which mirrors /mnt): type, owner, mode and
+	 * whether it has an ACL. Read fresh. Only paths on the box's own pools.
+	 */
+	async pathInfo(path: string): Promise<{ type: string; mode: number; uid: number | null; gid: number | null; user: string | null; group: string | null; acl: boolean; mountpoint: boolean }> {
+		const client = this.#requireClient();
+		const pool = path.split('/').filter(Boolean)[0] ?? '';
+		this.assertDataset(pool);
+		const s = (await rpc(client, 'filesystem.stat', [`/mnt${path}`])) as unknown as Record<string, unknown>;
+		return {
+			type: String(s.type ?? ''),
+			mode: Number(s.mode ?? 0) & 0o7777,
+			uid: typeof s.uid === 'number' ? s.uid : null,
+			gid: typeof s.gid === 'number' ? s.gid : null,
+			user: typeof s.user === 'string' ? s.user : null,
+			group: typeof s.group === 'string' ? s.group : null,
+			acl: Boolean(s.acl),
+			mountpoint: Boolean(s.is_mountpoint)
+		};
+	}
+
 	/** After Remora created, changed or deleted a dataset: drop cached pages and tell the browsers now. */
 	datasetsChangedByWrite(): void {
 		this.#datasetsVersion++;

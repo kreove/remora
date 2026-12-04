@@ -6,6 +6,7 @@
 	import FileIcon from '#lib/components/files/FileIcon.svelte';
 	import FileList from '#lib/components/files/FileList.svelte';
 	import FilePreview from '#lib/components/files/FilePreview.svelte';
+	import PermissionsEditor from '#lib/components/files/PermissionsEditor.svelte';
 	import FolderTree from '#lib/components/files/FolderTree.svelte';
 	import { describeType, type FileEntry, modeString, parentPath as parentOf, pathParts } from '#lib/files.ts';
 	import { FilesModel } from '#lib/files.svelte.ts';
@@ -406,7 +407,9 @@
 					<button type="button" class="primary" onclick={keepBoth}>Keep both</button>
 				</div>
 			{:else}
-				{@const e = model.dialog.entry}
+				<!-- The folder is read again after a change, so show the fresh entry, not the one from when this opened. -->
+				{@const shown = model.dialog}
+				{@const e = (shown.kind === 'properties' && model.entries.find((x) => x.name === shown.entry.name)) || model.dialog.entry}
 				<h2>{e.name}</h2>
 				<dl>
 					<dt>Type</dt><dd>{describeType(e)}</dd>
@@ -417,6 +420,9 @@
 					<dt>Owner</dt><dd class="mono">uid {e.uid ?? '–'}, gid {e.gid ?? '–'}</dd>
 					{#if e.target !== undefined}<dt>Points to</dt><dd class="mono">{e.target}</dd>{/if}
 				</dl>
+				{#if (e.kind === 'file' || e.kind === 'dir') && !atRoot}
+					{#key model.dialog.path}<PermissionsEditor path={model.dialog.path} isDir={e.kind === 'dir'} onchanged={() => void model.refresh()} />{/key}
+				{/if}
 				<div class="buttons"><button type="button" onclick={() => (model.dialog = null)}>Close</button></div>
 			{/if}
 		</div>
@@ -670,10 +676,12 @@
 	.dialog {
 		position: fixed;
 		z-index: 41;
-		top: 20vh;
+		max-height: 88vh;
+		overflow: auto;
+		top: 8vh;
 		left: 50%;
 		transform: translateX(-50%);
-		width: min(460px, calc(100vw - 2rem));
+		width: min(500px, calc(100vw - 2rem));
 		padding: 1.25rem;
 		background: var(--panel);
 		border: 1px solid var(--border);

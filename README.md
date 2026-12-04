@@ -156,7 +156,9 @@ Folders, and selections of several items, download as a **zip** that is built wh
 
 **Preview pane** (button in the toolbar or Alt+P, remembered): select one file to see it. Images (including SVG, which is shown as a picture and can never run), PDF, audio and video play in the pane; text and code show their first 256 KiB as plain text (a file with an unknown name is looked at and shown if it is text); anything else shows its details (type, size, dimensions, modified, permissions, owner). Images and PDFs over 50 MiB are not fetched just to be shown. Opening a file's address always saves everything but a few safe types, and HTML is only ever shown as text. Previews are audited too (`files.preview`, once per person and file every ten minutes).
 
-Not there yet: changing permissions or owner.
+**Permissions and owner** (Properties, admins only): the dialog shows the owner, group and the nine rwx bits as TrueNAS reports them, and changes them through TrueNAS (`filesystem.setperm` / `filesystem.chown`, run as jobs), so it works on every dataset, including the ones mounted read-only here. It needs the write key to hold `FILESYSTEM_ATTRS_WRITE`. Only plain permissions: no setuid/setgid/sticky, and an item with an ACL, a shortcut, a pool or a system dataset is refused (`stripacl` is never sent). "Apply to everything inside" for folders is off by default, asks for confirmation and stays inside that one dataset. Changes are audited with the new mode and owner.
+
+Not there yet: editing ACLs.
 
 ## Security notes
 

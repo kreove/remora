@@ -30,6 +30,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the dataset editor: what uses a dataset, and how many snapshots it has
 	'pool.dataset.attachments',
 	'pool.dataset.snapshot_count',
+	// the Files page's permissions dialog: one path's type, owner, mode and whether it has an ACL
+	'filesystem.stat',
 	// shares (phase 2)
 	'sharing.smb.query',
 	'sharing.nfs.query',
@@ -66,7 +68,11 @@ const WRITES = {
 	// DATASET_WRITE also allows rename, set_quota, change_key, promote and more: none of those are listed.
 	'pool.dataset.create': { job: false, action: 'create dataset' },
 	'pool.dataset.update': { job: false, action: 'change dataset' },
-	'pool.dataset.delete': { job: false, action: 'delete dataset' }
+	'pool.dataset.delete': { job: false, action: 'delete dataset' },
+	// File permissions (user's OK 2026-12-05; key role FILESYSTEM_ATTRS_WRITE, which would also allow setacl,
+	// acltemplate changes and set_zfs_attributes: none of those are listed). Both run as jobs.
+	'filesystem.setperm': { job: true, action: 'change file permissions' },
+	'filesystem.chown': { job: true, action: 'change file owner' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;
