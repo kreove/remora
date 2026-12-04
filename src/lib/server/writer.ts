@@ -32,11 +32,39 @@ export interface WriterOptions {
 	reason?: string;
 }
 
+/** Jobs started by Remora whose outcome hasn't been seen yet; forgotten after this long. */
+const JOB_WATCH_MS = 6 * 3600_000;
+
+interface WatchedJob {
+	base: { user: Actor; method: string; action: string; target: string };
+	at: number;
+}
+
 export class Writer {
 	readonly #opts: WriterOptions;
+	readonly #jobs = new Map<number, WatchedJob>();
 
 	constructor(options: WriterOptions) {
 		this.#opts = options;
+		// TrueNAS shows a non-admin session only the jobs it started itself. After a reconnect the
+		// new session can't see jobs the old one started, so their outcome is recorded as unknown.
+		let connectedBefore = false;
+		options.client?.on('ready', () => {
+			if (connectedBefore) this.#loseWatchedJobs();
+			connectedBefore = true;
+		});
+	}
+
+	#loseWatchedJobs(): void {
+		for (const [id, watched] of this.#jobs) {
+			audit({
+				...watched.base,
+				outcome: 'unknown',
+				jobId: id,
+				error: 'The write connection reconnected; TrueNAS no longer shows this job to Remora. Check it in the TrueNAS UI.'
+			});
+		}
+		this.#jobs.clear();
 	}
 
 	get client(): RpcClient | null {
@@ -76,11 +104,34 @@ export class Writer {
 			const result = await rpc(this.#opts.client!, method, params, { timeoutMs: 120_000 });
 			const jobId = spec.job && typeof result === 'number' ? result : undefined;
 			audit({ ...base, outcome: spec.job ? 'started' : 'ok', ...(jobId !== undefined ? { jobId } : {}) });
+			if (jobId !== undefined) this.#jobs.set(jobId, { base, at: Date.now() });
 			return { result, ...(jobId !== undefined ? { jobId } : {}) };
 		} catch (err) {
 			audit({ ...base, outcome: 'failed', error: (err as Error).message });
 			throw err;
 		}
+	}
+
+	/**
+	 * Called for every job update the hub sees. When a job Remora started ends, its outcome
+	 * is audited, so the log says whether an upgrade actually worked, not only that it began.
+	 */
+	observeJob(job: { id?: unknown; state?: unknown; error?: unknown }): void {
+		const now = Date.now();
+		for (const [id, watched] of this.#jobs) if (now - watched.at > JOB_WATCH_MS) this.#jobs.delete(id);
+		const id = Number(job.id);
+		const watched = this.#jobs.get(id);
+		if (!watched) return;
+		if (job.state === 'SUCCESS') audit({ ...watched.base, outcome: 'ok', jobId: id });
+		else if (job.state === 'FAILED' || job.state === 'ABORTED') {
+			audit({ ...watched.base, outcome: 'failed', jobId: id, error: typeof job.error === 'string' && job.error ? job.error : String(job.state) });
+		} else return;
+		this.#jobs.delete(id);
+	}
+
+	/** Ids of started jobs whose outcome is still open (for tests and diagnostics). */
+	watchedJobs(): number[] {
+		return [...this.#jobs.keys()];
 	}
 
 	async stop(): Promise<void> {

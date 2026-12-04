@@ -58,8 +58,13 @@ export type WriteMethodName = keyof typeof WRITES;
 
 export const WRITE_METHODS: ReadonlyMap<string, WriteMethod> = new Map(Object.entries(WRITES));
 
-/** Session methods the write connection needs to log in and stay connected. */
-const WRITE_SESSION_METHODS = new Set(['auth.login_with_api_key', 'core.ping']);
+/**
+ * What else the write connection may call: log in, stay connected, and read its own jobs.
+ * TrueNAS shows a non-admin user only the jobs it started itself, so only this connection can
+ * follow the progress and outcome of Remora's actions. Those are reads; it still changes nothing
+ * beyond WRITE_METHODS.
+ */
+const WRITE_CONNECTION_EXTRAS = new Set(['auth.login_with_api_key', 'core.ping', 'core.get_jobs', 'core.subscribe', 'core.unsubscribe']);
 
 export class MethodNotAllowed extends Error {
 	override name = 'MethodNotAllowed';
@@ -75,5 +80,5 @@ export function isReadMethod(method: string): boolean {
 }
 
 export function isWriteMethod(method: string): boolean {
-	return WRITE_METHODS.has(method) || WRITE_SESSION_METHODS.has(method);
+	return WRITE_METHODS.has(method) || WRITE_CONNECTION_EXTRAS.has(method);
 }

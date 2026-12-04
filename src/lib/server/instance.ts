@@ -92,6 +92,8 @@ async function createServices(auth: AuthService): Promise<Services> {
 			host: cfg.host,
 			currentApiVersion: async () => (await fetchApiVersions(cfg.host, cfg.tls)).current,
 			writeAvailability: () => writer.availability(),
+			onJobUpdate: (job) => writer.observeJob(job),
+			jobsClient: writeClient,
 			log
 		});
 		if (writeClient) {

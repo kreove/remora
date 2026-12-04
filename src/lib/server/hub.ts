@@ -50,6 +50,13 @@ export interface HubOptions {
 	configError?: string;
 	/** Newest API version the box serves, to tell whether regenerating types would change anything. */
 	currentApiVersion?: () => Promise<string>;
+	/** Sees every job update, e.g. so the writer can audit how its jobs ended. */
+	onJobUpdate?: (job: Job) => void;
+	/**
+	 * Where jobs come from. TrueNAS shows a non-admin user only its own jobs, so the read-only
+	 * key sees none; the write connection sees Remora's own actions. Defaults to the main client.
+	 */
+	jobsClient?: RpcClient | null;
 	/** Whether the writer can make changes right now. */
 	writeAvailability?: () => { enabled: true } | { enabled: false; reason: string };
 	log?: (message: string) => void;
@@ -150,7 +157,12 @@ export class Hub {
 				this.#broadcast({ type: 'realtime', data: sample });
 			}
 		};
-		for (const event of LIVE_EVENTS) this.#unsubscribes.push(client.subscribe(event, handlers[event]));
+		const jobs = this.#jobsClient();
+		for (const event of LIVE_EVENTS) {
+			const source = event === 'core.get_jobs' ? jobs : client;
+			this.#unsubscribes.push(source.subscribe(event, handlers[event]));
+		}
+		if (jobs !== client) jobs.on('ready', () => void this.#loadJobs());
 		client.start();
 	}
 
@@ -224,6 +236,10 @@ export class Hub {
 	}
 
 	// --- loading ------------------------------------------------------------------------------
+
+	#jobsClient(): RpcClient {
+		return this.#opts.jobsClient ?? this.#requireClient();
+	}
 
 	#requireClient(): RpcClient {
 		const client = this.#opts.client;
@@ -320,7 +336,7 @@ export class Hub {
 
 	#loadJobs(): Promise<void> {
 		return this.#guard('jobs', async () => {
-			const jobs = (await rpc(this.#requireClient(), 'core.get_jobs', recentJobsQuery())) as Job[];
+			const jobs = (await rpc(this.#jobsClient(), 'core.get_jobs', recentJobsQuery())) as Job[];
 			this.#jobs.clear();
 			const now = Date.now();
 			for (const job of jobs) {
@@ -343,6 +359,7 @@ export class Hub {
 		const previous = this.#jobs.get(id) ?? {};
 		// Project to JOB_FIELDS: job arguments can contain credentials and never go to the browser.
 		const merged = project<Job>({ ...previous, ...((update.fields as Record<string, unknown>) ?? {}), id }, JOB_FIELDS);
+		this.#opts.onJobUpdate?.(merged);
 		// Internal housekeeping jobs (alert.process_alerts every minute, kerberos renewal, ...).
 		if (merged.transient) {
 			this.#jobs.delete(id);

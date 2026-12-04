@@ -3,8 +3,52 @@
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { App, UpgradeSummary } from '#lib/live.ts';
 	import type { Tone } from '#lib/status.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
+
+	/** Controls show only for admins while changes are possible; the server checks again. */
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	type Action = 'start' | 'stop' | 'upgrade';
+	const VERB: Record<Action, string> = { start: 'Starting', stop: 'Stopping', upgrade: 'Upgrading' };
+	// The action each card last started, and its job (progress comes from the job tray's events).
+	let actions = $state<Record<string, { action: Action; jobId: number | null; error?: string }>>({});
+	let confirmUpgrade = $state<Record<string, boolean>>({});
+	let snapshotFirst = $state<Record<string, boolean>>({});
+
+	async function run(name: string, action: Action, body?: unknown) {
+		actions[name] = { action, jobId: null };
+		const result = await postJson<{ jobId: number | null }>(`/api/apps/${encodeURIComponent(name)}/${action}`, body);
+		if (result.ok) actions[name] = { action, jobId: result.data.jobId };
+		else actions[name] = { action, jobId: null, error: result.message };
+	}
+
+	function stop(app: App) {
+		const name = String(app.name);
+		if (!confirm(`Stop ${meta(app).title ?? name}? Its services go offline until it is started again.`)) return;
+		void run(name, 'stop');
+	}
+
+	function upgrade(name: string, version: string) {
+		confirmUpgrade[name] = false;
+		void run(name, 'upgrade', { version, snapshot: snapshotFirst[name] ?? true });
+	}
+
+	/** The job behind a card's last action, if the job tray knows it. */
+	function jobOf(name: string) {
+		const id = actions[name]?.jobId;
+		return id == null ? undefined : live.jobs.find((j) => Number(j.id) === id);
+	}
+
+	function jobPercent(job: ReturnType<typeof jobOf>): number | null {
+		const p = (job?.progress as { percent?: unknown } | null | undefined)?.percent;
+		return typeof p === 'number' ? p : null;
+	}
+
+	const busy = (app: App) => app.state === 'DEPLOYING' || app.state === 'STOPPING' || ['RUNNING', 'WAITING'].includes(String(jobOf(String(app.name))?.state ?? ''));
 
 	interface Metadata {
 		title?: string;
@@ -52,20 +96,24 @@
 
 	const upgradable = $derived(live.apps.filter((a) => a.upgrade_available).length);
 
-	// Upgrade details, fetched on demand per app.
+	// Upgrade details, fetched on demand per app and version (an upgrade makes them stale).
 	let open = $state<Record<string, boolean>>({});
 	let summaries = $state<Record<string, UpgradeSummary | { error: string } | 'loading'>>({});
 
-	async function toggleSummary(name: string) {
+	const summaryKey = (app: App) => `${app.name}@${app.version}`;
+
+	async function toggleSummary(app: App) {
+		const name = String(app.name);
+		const key = summaryKey(app);
 		open[name] = !open[name];
-		if (!open[name] || summaries[name]) return;
-		summaries[name] = 'loading';
+		if (!open[name] || summaries[key]) return;
+		summaries[key] = 'loading';
 		try {
 			const res = await fetch(`/api/apps/${encodeURIComponent(name)}/upgrade-summary`);
 			if (!res.ok) throw new Error((await res.json().catch(() => null))?.message ?? `HTTP ${res.status}`);
-			summaries[name] = (await res.json()) as UpgradeSummary;
+			summaries[key] = (await res.json()) as UpgradeSummary;
 		} catch (err) {
-			summaries[name] = { error: (err as Error).message };
+			summaries[key] = { error: (err as Error).message };
 		}
 	}
 </script>
@@ -81,7 +129,7 @@
 	{#each live.apps as app (app.name)}
 		{@const name = String(app.name)}
 		{@const m = meta(app)}
-		{@const summary = summaries[name]}
+		{@const summary = summaries[summaryKey(app)]}
 		<article class="panel app" id="app-{name}">
 			<div class="head">
 				{#if m.icon}<img src={m.icon} alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" />{/if}
@@ -91,6 +139,36 @@
 				</div>
 				<span class="badge {stateTone(app.state)}">{app.state}</span>
 			</div>
+
+			{#if canWrite}
+				<div class="actions">
+					{#if app.state === 'RUNNING'}
+						<button type="button" onclick={() => stop(app)} disabled={busy(app)}>Stop</button>
+					{:else if app.state === 'STOPPED' || app.state === 'CRASHED'}
+						<button type="button" class="primary" onclick={() => run(name, 'start')} disabled={busy(app)}>Start</button>
+					{/if}
+				</div>
+			{/if}
+
+			{#if actions[name]}
+				{@const act = actions[name]}
+				{@const job = jobOf(name)}
+				<div class="progress small" role="status">
+					{#if act.error}
+						<span class="error">{VERB[act.action]} failed: {act.error}</span>
+					{:else if job?.state === 'SUCCESS'}
+						<span class="ok">{VERB[act.action]} finished.</span>
+					{:else if job?.state === 'FAILED' || job?.state === 'ABORTED'}
+						<span class="error">{VERB[act.action]} failed{job.error ? `: ${job.error}` : '.'}</span>
+					{:else}
+						<span>{VERB[act.action]}…{jobPercent(job) !== null ? ` ${jobPercent(job)}%` : ''}</span>
+						{#if (job?.progress as { description?: string } | null)?.description}
+							<span class="muted">{(job?.progress as { description?: string }).description}</span>
+						{/if}
+						<div class="bar"><span style:width="{jobPercent(job) ?? 0}%"></span></div>
+					{/if}
+				</div>
+			{/if}
 
 			{#if m.description}<p class="muted small desc">{m.description}</p>{/if}
 
@@ -104,7 +182,7 @@
 					<dt>Upgrade</dt>
 					<dd>
 						<span class="badge info">{app.latest_version} available</span>
-						<button type="button" class="link" onclick={() => toggleSummary(name)} aria-expanded={!!open[name]}>
+						<button type="button" class="link" onclick={() => toggleSummary(app)} aria-expanded={!!open[name]}>
 							{open[name] ? 'Hide details' : 'What’s new'}
 						</button>
 					</dd>
@@ -120,7 +198,7 @@
 				<dd>{workloads(app).containers ?? 0}</dd>
 			</dl>
 
-			{#if open[name]}
+			{#if open[name] && app.upgrade_available}
 				<div class="summary">
 					{#if summary === 'loading' || !summary}
 						<span class="muted small">Loading upgrade details…</span>
@@ -139,7 +217,32 @@
 								{#if m.changelog_url}<a href={m.changelog_url} target="_blank" rel="noopener noreferrer">Release notes ↗</a>{/if}
 							</div>
 						{/if}
-						<div class="muted small">Upgrading from Remora comes in a later step.</div>
+						{#if canWrite}
+							{#if confirmUpgrade[name]}
+								<div class="confirm">
+									<p class="small">
+										Upgrade to {summary.upgrade_human_version ?? summary.upgrade_version}? The app restarts and is unavailable
+										while it upgrades.
+									</p>
+									<label class="check small">
+										<input type="checkbox" checked={snapshotFirst[name] ?? true} onchange={(e) => (snapshotFirst[name] = e.currentTarget.checked)} />
+										Snapshot its host-path volumes first, so the data can be rolled back
+									</label>
+									<div class="buttons">
+										<button type="button" onclick={() => (confirmUpgrade[name] = false)}>Cancel</button>
+										<button type="button" class="primary" onclick={() => upgrade(name, String(summary.upgrade_version))} disabled={busy(app)}>
+											Upgrade
+										</button>
+									</div>
+								</div>
+							{:else}
+								<div>
+									<button type="button" class="primary" onclick={() => (confirmUpgrade[name] = true)} disabled={busy(app)}>
+										Upgrade to {summary.upgrade_human_version ?? summary.upgrade_version}…
+									</button>
+								</div>
+							{/if}
+						{/if}
 					{/if}
 				</div>
 			{/if}
@@ -265,5 +368,64 @@
 	}
 	.error {
 		color: var(--bad);
+	}
+	.ok {
+		color: var(--ok);
+	}
+	.actions {
+		display: flex;
+		gap: 0.5rem;
+	}
+	button {
+		font: inherit;
+		font-size: 0.85rem;
+		padding: 0.35rem 0.8rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.55;
+		cursor: default;
+	}
+	button.primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	button.link {
+		all: unset;
+		cursor: pointer;
+		color: var(--accent);
+		font-size: 0.82rem;
+	}
+	.progress {
+		display: grid;
+		gap: 0.3rem;
+		padding: 0.55rem 0.7rem;
+		border-radius: 6px;
+		background: var(--panel-2);
+	}
+	.confirm {
+		display: grid;
+		gap: 0.5rem;
+		padding: 0.6rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+	}
+	.confirm p {
+		margin: 0;
+	}
+	.check {
+		display: flex;
+		gap: 0.45rem;
+		align-items: flex-start;
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
 	}
 </style>

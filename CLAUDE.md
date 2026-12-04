@@ -23,9 +23,11 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       (verified on file03 on 2026-12-04 through the UI, on `minivault/remora-scratch` only: SMB create, edit,
       enable via switch, delete; NFS refused bad path with TrueNAS's message, create, edit, delete. All audited;
       other shares untouched)
-- [ ] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
-      (read-only part done and verified on file03, including upgrade details; writes still to do.
-      `app.query` never selects `config` or `notes`: they can hold credentials)
+- [x] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
+      (verified on file03 on 2026-12-04 with the user's OK: Next Explorer stopped, started, and upgraded 3.1.0 -> 4.0.1
+      with host paths snapshotted first; progress on the card and in the job tray; audit has started + ok.
+      Upgrades go to the exact summary version, never send `values`; `config`/`notes` never fetched, job results
+      never leave the server)
 - [ ] Release 0.2.0 to cluster-management (new Secret keys, `tools/remora-secrets.sh` extended)
 
 ### Phase 2 safety rules
@@ -74,6 +76,10 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
 - Jobs with `transient: true` are internal housekeeping (`kerberos.wait_for_renewal` runs forever,
   `alert.process_alerts` every minute) and are hidden. Job `arguments` and `credentials` never leave the server.
 - `reporting.realtime` lists VLAN interfaces next to their parent NICs; only physical NICs are summed.
+- **Jobs are visible per session.** `core.get_jobs` returns, for a non-FULL_ADMIN session, only the jobs that same
+  session started. The read-only key sees no jobs at all (not even system jobs), so the hub reads jobs through the
+  write connection: Remora's own actions only. If that connection reconnects mid-job, the writer audits the job's
+  outcome as `unknown`. Scrubs, replications etc. are visible only to full admins, so Remora does not show them.
 - Release and API version differ: file03 runs 25.10.8 and its newest API is still v25.10.5. The newest API
   version is read from the unauthenticated `/api/docs/` index (`apiversions.ts`), not from `system.info`.
 

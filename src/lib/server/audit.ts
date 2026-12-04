@@ -14,7 +14,7 @@ export interface AuditEntry {
 	action: string;
 	/** Human-readable object, e.g. "SMB share 'media' (id 4)". */
 	target: string;
-	outcome: 'started' | 'ok' | 'failed' | 'refused';
+	outcome: 'started' | 'ok' | 'failed' | 'refused' | 'unknown';
 	jobId?: number;
 	error?: string;
 }

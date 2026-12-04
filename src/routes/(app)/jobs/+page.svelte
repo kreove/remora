@@ -17,7 +17,10 @@
 </script>
 
 <h1>Jobs</h1>
-<p class="muted intro">Running jobs and those that finished in the last 10 minutes. Updates are pushed by TrueNAS as they happen.</p>
+<p class="muted intro">
+	Jobs Remora started: running, or finished in the last 10 minutes, updated as TrueNAS pushes them. TrueNAS shows other
+	jobs (scrubs, replications, snapshots) only to full administrators, so they appear in the TrueNAS UI, not here.
+</p>
 
 <div class="panel list">
 	{#each live.jobs as job (job.id)}

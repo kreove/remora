@@ -1,10 +1,11 @@
 /**
- * The endpoints that change shares. Each one: check the caller (signed-in admin, same-origin
- * POST), validate the input, run the write through the writer, refresh the hub, and turn
- * failures into a clear status and message for the form.
+ * The endpoints that change shares and apps. Each one: check the caller (signed-in admin,
+ * same-origin POST), validate the input, run the write through the writer, refresh the hub,
+ * and turn failures into a clear status and message for the form.
  */
 import { error, json, type RequestEvent } from '@sveltejs/kit';
 import type { NfsShare, SmbShare } from '../live.ts';
+import { findApp, parseUpgradeInput, startApp, stopApp, upgradeApp } from './apps.ts';
 import { requireWriteAccess } from './auth/require.ts';
 import { getServices } from './instance.ts';
 import {
@@ -102,6 +103,27 @@ export function deleteShare(kind: ShareKind) {
 			return json({ deleted: true });
 		} catch (err) {
 			if (err && typeof err === 'object' && 'status' in err) throw err;
+			return writeFailure(err);
+		}
+	};
+}
+
+export type AppAction = 'start' | 'stop' | 'upgrade';
+
+/** POST /api/apps/<name>/<action>. Answers with the job id; progress comes through job events. */
+export function appAction(action: AppAction) {
+	return async (event: RequestEvent): Promise<Response> => {
+		const actor = requireWriteAccess(event);
+		const { hub, writer } = await getServices();
+		const app = findApp(hub.snapshot().apps, event.params.name);
+		if (!app) error(404, 'No such app (it may have just been removed)');
+		try {
+			let run;
+			if (action === 'start') run = await startApp(writer, actor, app);
+			else if (action === 'stop') run = await stopApp(writer, actor, app);
+			else run = await upgradeApp(writer, actor, app, parseUpgradeInput(await readJson(event)));
+			return json({ jobId: run.jobId ?? null }, { status: 202 });
+		} catch (err) {
 			return writeFailure(err);
 		}
 	};

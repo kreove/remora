@@ -57,6 +57,22 @@ describe('Hub: shares and apps', () => {
 		expect(JSON.stringify(s)).not.toContain('hunter2');
 	});
 
+	it('passes job updates on (so the writer can audit outcomes), transient ones included', async () => {
+		const seen: unknown[] = [];
+		const client = new FixtureClient({
+			meta: { apiVersion: 'v25.10.5', recordedAt: '2026-12-04T00:00:00Z', boxVersion: '25.10.8' },
+			calls: [{ method: 'core.get_jobs', params: [], result: [] }],
+			datasets: [],
+			events: [
+				{ t: 5, update: { msg: 'changed', collection: 'core.get_jobs', id: 101, fields: { id: 101, state: 'SUCCESS', arguments: ['secret'] } } }
+			]
+		});
+		hub = new Hub({ client, mode: 'fixtures', host: 'fixtures', onJobUpdate: (job) => seen.push(job) });
+		hub.start();
+		await new Promise((r) => setTimeout(r, 50));
+		expect(seen[0]).toEqual({ id: 101, state: 'SUCCESS' });
+	});
+
 	it('fetches upgrade details only for installed apps', async () => {
 		hub = fixtureHub([{ name: 'rustfs', state: 'RUNNING' }]);
 		const loaded = snapshotAfterLoad(hub);
