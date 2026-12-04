@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
+	import { certificateNotice } from '#lib/certificate.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
 	import JobTray from '#lib/components/JobTray.svelte';
@@ -18,6 +19,14 @@
 	setViewer(data.viewer);
 
 	$effect(() => live.connect());
+
+	// The certificate notice depends on today's date: re-check hourly in a tab left open.
+	let now = $state(Date.now());
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), 3_600_000);
+		return () => clearInterval(timer);
+	});
+	const certNotice = $derived(certificateNotice(live.connection.certificate, now));
 
 	let paletteOpen = $state(false);
 	const isMac = $derived(typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform));
@@ -93,6 +102,12 @@
 				</div>
 			{/if}
 		</header>
+		{#if certNotice}
+			<div class="cert {certNotice.tone}" role="status">
+				<strong>{certNotice.text}</strong>
+				<span>{certNotice.advice}</span>
+			</div>
+		{/if}
 		<main>
 			{@render children()}
 		</main>
@@ -225,6 +240,19 @@
 		display: flex;
 		gap: 1rem;
 		font-size: 0.85rem;
+	}
+	.cert {
+		display: grid;
+		gap: 0.15rem;
+		padding: 0.6rem 1.5rem;
+		font-size: 0.85rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.cert.warn {
+		background: color-mix(in srgb, var(--warn) 14%, transparent);
+	}
+	.cert.bad {
+		background: color-mix(in srgb, var(--bad) 14%, transparent);
 	}
 	main {
 		padding: 1.5rem;

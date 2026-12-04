@@ -139,7 +139,9 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
   commit a key, and never log it.
 - file03 has the default self-signed certificate (CN=localhost). It is pinned with
   `TRUENAS_TLS_FINGERPRINT` (`npm run tls:fingerprint`). That certificate expires 2027-01-30; after
-  TrueNAS renews it, update the fingerprint.
+  TrueNAS renews it, update the fingerprint. Remora reads the expiry from the certificate on connect
+  (`TrueNASConnection.certificate`) and shows a banner and a sidebar line from 30 days before (`certificate.ts`;
+  verified on the dev server 2026-12-04 against file03: read 2027-01-30, 57 days).
 - Never call a method that changes state outside the phase 2 rules above. If one seems needed, stop and ask.
   The proxy enforces this with the allowlists in `src/lib/server/truenas/allowlist.ts`.
 - Development needs a machine on the home LAN to reach file03. When it can't be reached, build against

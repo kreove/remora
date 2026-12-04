@@ -245,6 +245,7 @@ export class Hub {
 			typesGenerated: API_TYPES_GENERATED,
 			error: configError ? { kind: 'config', message: configError, at: Date.now() } : lastError,
 			pinWarning: this.#pinWarning,
+			certificate: this.#opts.client?.certificate ?? null,
 			writes: this.#writes()
 		};
 	}

@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { certificateNotice } from '#lib/certificate.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 
 	const live = getLive();
 	const viewer = getViewer();
 	const c = $derived(live.connection);
+
+	const certNotice = $derived(certificateNotice(c.certificate));
 
 	const label = $derived.by(() => {
 		if (live.streaming === false) return 'Remora server unreachable';
@@ -48,6 +51,9 @@
 	{/if}
 	{#if c.pinWarning}
 		<div class="warn small">{c.pinWarning}</div>
+	{/if}
+	{#if certNotice}
+		<div class={certNotice.tone === 'bad' ? 'error small' : 'warn small'}>{certNotice.text}</div>
 	{/if}
 	{#if viewer?.isAdmin && !c.writes.enabled}
 		<div class="muted small">Changes off: {c.writes.reason}</div>

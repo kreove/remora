@@ -51,6 +51,8 @@ export interface ConnectionStatus {
 	error: { kind: string; message: string; at: number } | null;
 	/** Set when the box runs a different release than the pinned API version. */
 	pinWarning: string | null;
+	/** The TrueNAS certificate's expiry (epoch ms; null until seen) and whether Remora pins it. */
+	certificate: { expiresAt: number | null; pinned: boolean } | null;
 	/** Whether changes are possible at all (sign-in configured, write connection up), and if not, why. */
 	writes: { enabled: boolean; reason: string | null };
 }
