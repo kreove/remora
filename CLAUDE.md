@@ -19,11 +19,10 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       9fad0600-dd2f-4517-a8c1-fa136155eef3; redirect URIs https://remora.doman.dk/auth/callback and
       http://localhost:5173 + 5174/auth/callback. The dev server runs on 5174 because the user's switchboard dev server
       holds 5173. `REMORA_DEV_USER=<name>` in `.env` bypasses sign-in on the dev server only)
-- [ ] Shares page: SMB and NFS shares, live; enable/disable, edit basic settings, create, delete
-      (read-only part verified on file03: 18 SMB, 26 NFS shares. Writes built: `shares.ts` validates and whitelists
-      input, endpoints under `/api/shares/{smb,nfs}`, editor dialog, enable switch. Tested against the fake server and
-      over HTTP with sign-in (refused without a write key). Still to verify on file03 with shares on
-      `minivault/remora-scratch` once the user provides the dataset and the write key)
+- [x] Shares page: SMB and NFS shares, live; enable/disable, edit basic settings, create, delete
+      (verified on file03 on 2026-12-04 through the UI, on `minivault/remora-scratch` only: SMB create, edit,
+      enable via switch, delete; NFS refused bad path with TrueNAS's message, create, edit, delete. All audited;
+      other shares untouched)
 - [ ] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
       (read-only part done and verified on file03, including upgrade details; writes still to do.
       `app.query` never selects `config` or `notes`: they can hold credentials)
@@ -33,9 +32,11 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
 
 - **No write without sign-in.** If OIDC is not configured, the writer refuses every write (`writer.ts`).
   Writes need a signed-in member of the admin group and a same-origin POST.
-- **Two keys, two connections.** Reads use the read-only key (`TRUENAS_API_KEY`). Writes use a separate key
-  (`TRUENAS_WRITE_API_KEY`) for a TrueNAS user with only `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE` and
-  `APPS_WRITE`. Never root, never a full admin.
+- **Two keys, two connections.** Reads use the read-only key (`TRUENAS_API_KEY`, user `remora-reader`, privilege
+  `Remora reads` = READONLY_ADMIN). Until 2026-12-04 that key was by mistake a `truenas_admin` (FULL_ADMIN) key; check
+  any new key with `auth.me` before using it. Writes use a separate key
+  (`TRUENAS_WRITE_API_KEY`, user `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only
+  `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE` and `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with `APPS_WRITE`). Never root, never a full admin.
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
   only together with the feature that needs it, after checking its effect on the pinned API version. Anything
   outside shares and apps (datasets, pools, snapshots, users, system settings) needs the user's OK first.
