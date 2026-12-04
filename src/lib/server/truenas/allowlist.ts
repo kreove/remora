@@ -54,7 +54,11 @@ const WRITES = {
 	'sharing.nfs.delete': { job: false, action: 'delete NFS share' },
 	'app.start': { job: true, action: 'start app' },
 	'app.stop': { job: true, action: 'stop app' },
-	'app.upgrade': { job: true, action: 'upgrade app' }
+	'app.upgrade': { job: true, action: 'upgrade app' },
+	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE). Never
+	// pool.snapshot.rollback, although SNAPSHOT_WRITE would allow it: it destroys newer data.
+	'pool.snapshot.create': { job: false, action: 'create snapshot' },
+	'pool.snapshot.delete': { job: false, action: 'delete snapshot' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

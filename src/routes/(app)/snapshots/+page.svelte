@@ -5,8 +5,12 @@
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { DatasetPageResponse, SnapshotListResponse, SnapshotRow } from '#lib/live.ts';
 	import { coverageGaps, describeLifetime, describeSchedule, taskState, taskStateTone, type Gap } from '#lib/snapshots.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 
 	// --- datasets (for coverage and the picker) ---------------------------------------------
 	let datasets = $state.raw<Array<{ name: string; snapshotBytes: number | null }> | null>(null);
@@ -141,6 +145,107 @@
 	}
 
 	const dateTime = (ms: number | null) => (ms === null ? '' : new Date(ms).toLocaleString());
+
+	// --- changes: snapshot now, select and delete ---------------------------------------------
+	let creating = $state(false);
+	let newName = $state('');
+	let newRecursive = $state(false);
+	let busy = $state(false);
+	let actionError = $state<string | null>(null);
+	let actionNote = $state<string | null>(null);
+	let picked = $state.raw(new Set<string>());
+	let confirming = $state(false);
+	let openedFromUrl = false;
+
+	const hasChildren = $derived(!!selected && !!datasets?.some((d) => d.name.startsWith(`${selected}/`)));
+	const pickedRows = $derived(shown?.filter((s) => picked.has(s.name)) ?? []);
+	const allPicked = $derived(!!shown && shown.length > 0 && pickedRows.length === shown.length);
+	const freesText = $derived.by(() => {
+		if (allPicked && selectedBytes !== null) return `about ${formatBytes(selectedBytes)}`;
+		return `at least ${formatBytes(pickedRows.reduce((sum, s) => sum + (s.used ?? 0), 0))}`;
+	});
+
+	// A different dataset starts clean.
+	$effect(() => {
+		void selected;
+		creating = false;
+		confirming = false;
+		picked = new Set();
+		actionError = null;
+		actionNote = null;
+	});
+
+	// /snapshots?dataset=x&new=1 (from Ctrl+K) opens the form once.
+	$effect(() => {
+		if (!openedFromUrl && canWrite && selected && page.url.searchParams.get('new') === '1') {
+			openedFromUrl = true;
+			openCreate();
+		}
+	});
+
+	// Forget picks that are no longer listed (deleted elsewhere, or expired).
+	$effect(() => {
+		const names = new Set(shown?.map((s) => s.name) ?? []);
+		const kept = [...picked].filter((n) => names.has(n));
+		if (kept.length !== picked.size) picked = new Set(kept);
+	});
+
+	function localStamp(d = new Date()): string {
+		const p = (n: number) => String(n).padStart(2, '0');
+		return `manual-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}`;
+	}
+
+	function openCreate(): void {
+		newName = localStamp();
+		newRecursive = false;
+		actionError = null;
+		actionNote = null;
+		confirming = false;
+		creating = true;
+	}
+
+	async function create(): Promise<void> {
+		if (!selected) return;
+		busy = true;
+		actionError = null;
+		const r = await postJson<{ snapshot: string }>('/api/snapshots', { dataset: selected, name: newName.trim(), recursive: newRecursive });
+		busy = false;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		creating = false;
+		actionNote = `Created ${r.data.snapshot}${newRecursive ? ' and the same snapshot of the datasets below it' : ''}.`;
+		reloadKey++;
+	}
+
+	function toggle(name: string): void {
+		const next = new Set(picked);
+		if (next.has(name)) next.delete(name);
+		else next.add(name);
+		picked = next;
+	}
+
+	function toggleAll(): void {
+		picked = allPicked ? new Set() : new Set(shown?.map((s) => s.name) ?? []);
+	}
+
+	async function remove(): Promise<void> {
+		busy = true;
+		actionError = null;
+		const names = pickedRows.map((s) => s.name);
+		const r = await postJson<{ deleted: string[] }>('/api/snapshots/delete', { names });
+		busy = false;
+		confirming = false;
+		picked = new Set();
+		reloadKey++;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		const n = r.data.deleted.length;
+		actionNote = `Deleted ${n} snapshot${n === 1 ? '' : 's'}.`;
+	}
 </script>
 
 <h1>Snapshots</h1>
@@ -214,8 +319,65 @@
 		{/if}
 		{#if loading}<span class="muted small">Loading…</span>{/if}
 		{#if list?.truncated && list.dataset === selected}<span class="badge warn">showing the first {list.snapshots.length}</span>{/if}
+		{#if canWrite && selected}
+			<button type="button" class="primary push" onclick={openCreate} disabled={creating}>Snapshot now</button>
+		{/if}
 	</div>
+	{#if viewer?.isAdmin && !live.connection.writes.enabled}
+		<p class="notice muted">Changes are off: {live.connection.writes.reason}</p>
+	{/if}
 	{#if listError}<p class="notice error">{listError}</p>{/if}
+	{#if actionNote}<p class="notice ok-text" role="status">{actionNote}</p>{/if}
+	{#if actionError}<p class="notice error" role="alert">{actionError}</p>{/if}
+	{#if creating && selected}
+		<form
+			class="panel form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void create();
+			}}
+		>
+			<label class="name">
+				<span class="muted small">Name</span>
+				<span class="field"><span class="mono muted">{selected}@</span><input bind:value={newName} required maxlength="200" pattern={'[A-Za-z0-9][A-Za-z0-9_.:\\-]*'} aria-label="Snapshot name" /></span>
+			</label>
+			{#if hasChildren}
+				<label class="check"><input type="checkbox" bind:checked={newRecursive} /> Also snapshot every dataset below it, under the same name</label>
+			{/if}
+			<p class="muted small">Kept until someone deletes it: no periodic task removes snapshots it didn't take.</p>
+			<div class="buttons">
+				<button type="button" onclick={() => (creating = false)} disabled={busy}>Cancel</button>
+				<button type="submit" class="primary" disabled={busy}>{busy ? 'Creating…' : 'Create snapshot'}</button>
+			</div>
+		</form>
+	{/if}
+	{#if canWrite && pickedRows.length && !confirming}
+		<div class="selbar">
+			<span>{pickedRows.length} selected</span>
+			<button type="button" class="danger" onclick={() => (confirming = true)}>Delete…</button>
+			<button type="button" onclick={() => (picked = new Set())}>Clear</button>
+		</div>
+	{/if}
+	{#if confirming && pickedRows.length}
+		<div class="panel confirm" role="alert">
+			<p>
+				<strong>Delete {pickedRows.length} snapshot{pickedRows.length === 1 ? '' : 's'} of {selected}?</strong>
+				This can't be undone. The dataset's current files are not touched.
+			</p>
+			<ul>
+				{#each pickedRows.slice(0, 5) as s (s.name)}<li class="mono">{s.snapshotName}</li>{/each}
+				{#if pickedRows.length > 5}<li class="muted">and {pickedRows.length - 5} more</li>{/if}
+			</ul>
+			<p class="muted small">
+				Frees {freesText}{#if !allPicked}: what each holds alone. Space they share only with each other is freed too; space shared with snapshots you keep is not{/if}.
+			</p>
+			{#if pickedRows.some((s) => s.expiresBy === 'task')}<p class="muted small">Some of them would be removed by their periodic task anyway.</p>{/if}
+			<div class="buttons">
+				<button type="button" onclick={() => (confirming = false)} disabled={busy}>Keep them</button>
+				<button type="button" class="danger" onclick={remove} disabled={busy}>{busy ? 'Deleting…' : `Delete ${pickedRows.length}`}</button>
+			</div>
+		</div>
+	{/if}
 	{#if shown && shown.length > 1 && selectedBytes !== null && selectedBytes > 2 * sharedFloor && selectedBytes - usedSum > 1024 ** 3}
 		<p class="notice muted">
 			These snapshots share most of their {formatBytes(selectedBytes)}: deleting one frees only what its own "Used" shows; deleting all of them frees
@@ -223,10 +385,14 @@
 		</p>
 	{/if}
 	<div class="panel table">
-		<div class="row head snaps" role="row"><span>Snapshot</span><span>Created</span><span>Used</span><span>Referenced</span><span>Expires</span></div>
+		<div class="row head snaps" class:selectable={canWrite} role="row">
+			{#if canWrite}<span><input type="checkbox" checked={allPicked} disabled={!shown?.length} onchange={toggleAll} aria-label="Select all" /></span>{/if}
+			<span>Snapshot</span><span>Created</span><span>Used</span><span>Referenced</span><span>Expires</span>
+		</div>
 		{#if shown}
 			{#each shown as snap (snap.name)}
-				<div class="row snaps" role="row">
+				<div class="row snaps" class:selectable={canWrite} class:picked={picked.has(snap.name)} role="row">
+					{#if canWrite}<span><input type="checkbox" checked={picked.has(snap.name)} onchange={() => toggle(snap.name)} aria-label="Select {snap.snapshotName}" /></span>{/if}
 					<span class="mono ellipsis" title={snap.name}>{snap.snapshotName}</span>
 					<span title={dateTime(snap.created)}>{formatRelative(snap.created)}</span>
 					<span title="Space only this snapshot holds">{formatBytes(snap.used)}</span>
@@ -275,6 +441,90 @@
 	}
 	.row.snaps {
 		grid-template-columns: minmax(220px, 2.2fr) 110px 90px 100px minmax(130px, 1fr);
+	}
+	.row.snaps.selectable {
+		grid-template-columns: 24px minmax(200px, 2.2fr) 110px 90px 100px minmax(130px, 1fr);
+	}
+	.row.picked {
+		background: color-mix(in srgb, var(--accent) 8%, transparent);
+	}
+	button {
+		font: inherit;
+		padding: 0.3rem 0.8rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel);
+		color: inherit;
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	button.primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	button.danger {
+		background: var(--bad);
+		border-color: var(--bad);
+		color: #fff;
+	}
+	.push {
+		margin-left: auto;
+	}
+	.form,
+	.confirm {
+		padding: 0.9rem 1rem;
+		margin-bottom: 0.8rem;
+		display: grid;
+		gap: 0.6rem;
+	}
+	.confirm {
+		border-color: var(--bad);
+	}
+	.confirm p,
+	.form p {
+		margin: 0;
+	}
+	.confirm ul {
+		margin: 0;
+		padding-left: 1.2rem;
+	}
+	.name {
+		display: grid;
+		gap: 0.25rem;
+	}
+	.field {
+		display: flex;
+		align-items: center;
+		gap: 0.2rem;
+	}
+	.field input {
+		font: inherit;
+		font-family: var(--mono);
+		flex: 1;
+		min-width: 0;
+	}
+	.check {
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
+	}
+	.selbar {
+		display: flex;
+		gap: 0.6rem;
+		align-items: center;
+		margin-bottom: 0.6rem;
+	}
+	.ok-text {
+		color: var(--ok);
 	}
 	.head {
 		font-size: 0.75rem;

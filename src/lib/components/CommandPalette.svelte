@@ -3,6 +3,7 @@
 	import { tick } from 'svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { PAGES, rankCommands, type Command } from '#lib/palette.ts';
+	import { getViewer } from '#lib/viewer.ts';
 
 	interface Props {
 		open: boolean;
@@ -11,6 +12,7 @@
 	let { open = $bindable() }: Props = $props();
 
 	const live = getLive();
+	const viewer = getViewer();
 	let query = $state('');
 	let selected = $state(0);
 	let input: HTMLInputElement | undefined = $state();
@@ -43,6 +45,15 @@
 				keywords: 'zfs snapshot periodic task',
 				href: `/snapshots?dataset=${encodeURIComponent(String(task.dataset))}`
 			});
+			if (viewer?.isAdmin && live.connection.writes.enabled) {
+				list.push({
+					id: `snapshot-now:${task.id}`,
+					title: `Take a snapshot of ${task.dataset}`,
+					group: 'Action',
+					keywords: 'snapshot now create manual',
+					href: `/snapshots?dataset=${encodeURIComponent(String(task.dataset))}&new=1`
+				});
+			}
 		}
 		for (const share of live.smbShares) {
 			list.push({

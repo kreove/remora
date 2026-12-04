@@ -39,8 +39,13 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
 - [x] Snapshots page, read-only: periodic snapshot tasks (live), datasets no enabled task covers, and one
       dataset's snapshots with size and expiry (verified on file03 on 2026-12-04 on the dev server: task on `vault`,
       gaps `minivault` and `vault/media`, `vault` and `minivault/nvr_frigate` listed)
-- [ ] Snapshot create/delete: needs a snapshot privilege on `remora-writer` and named write methods, so the
-      user's OK first. Rollback only after that, if at all
+- [x] Released as 0.3.0 (Snapshots page) and 0.4.0 (durable audit log) on 2026-12-04
+- [x] Durable audit log: `REMORA_AUDIT_FILE`, a 1 GiB Longhorn volume `remora-data` in the cluster, an admin-only
+      Audit page (verified in the cluster on 2026-12-04: an SMB create and delete on `minivault/remora-scratch` wrote
+      four entries to `/data/audit.jsonl`, which were still there and on the Audit page after a pod restart)
+- [x] Snapshot create/delete (user's OK 2026-12-04 for both; verified on the dev server the same day on
+      `minivault/remora-scratch`: "Snapshot now" created `manual-2026-12-04_16-30`, select + Delete removed it, four
+      audit entries; a stale name gets 409, boot-pool 404, extra fields 400). No rollback, no clone
 
 ### Phase 2 safety rules
 
@@ -50,11 +55,16 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
   `Remora reads` = READONLY_ADMIN). Until 2026-12-04 that key was by mistake a `truenas_admin` (FULL_ADMIN) key; check
   any new key with `auth.me` before using it. Writes use a separate key
   (`TRUENAS_WRITE_API_KEY`, user `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only
-  `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE` and `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with `APPS_WRITE`). Never root, never a full admin.
+  `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE`, `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with it), and since 2026-12-04
+  `SNAPSHOT_WRITE` + `SNAPSHOT_DELETE`. `SNAPSHOT_WRITE` would also allow `pool.snapshot.rollback` in TrueNAS: keep
+  it off the allowlist. Never root, never a full admin.
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
   only together with the feature that needs it, after checking its effect on the pinned API version. Anything
-  outside shares and apps (datasets, pools, snapshots, users, system settings) needs the user's OK first.
+  outside shares, apps and snapshot create/delete (datasets, pools, rollback, users, system settings) needs the
+  user's OK first.
 - **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters.
+  The writer records `requested` before each call and refuses the change if that entry can't be written to
+  `REMORA_AUDIT_FILE`; keep it that way. TrueNAS also keeps its own record of `remora-writer`'s calls for 7 days.
 - **Testing against file03:** create and change things only inside the dataset `minivault/remora-scratch`
   (created by the user) and shares on it. Never touch other shares. **Apps have no scratch equivalent:** develop
   against fixtures and the fake server, and ask the user before every start, stop or upgrade of a real app.
@@ -161,5 +171,9 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
   `tools/remora-secrets.sh` in the k8s repo; the script needs `KUBECONFIG=~/.kube/omni-claude.yaml`, because
   there is no default kubeconfig on the dev machine. The OIDC issuer, client id and admin group are plain env
   vars in `deployment.yaml`.
+- Since 0.4.0 the Deployment mounts the Longhorn volume `remora-data` (`pvc.yaml`, `storageClassName: longhorn`
+  because cluster-management has no default StorageClass; the user agreed to this exception to the PVC rule)
+  and uses `strategy: Recreate`, so each deploy has a few seconds of downtime.
+- From Git Bash, `kubectl exec` paths need `MSYS_NO_PATHCONV=1`, or `/data/...` becomes `C:/Program Files/Git/data/...`.
 - Cluster access: the `claude` Omni service account (key outside any repo); kubeconfig recipe in the k8s
   repo's `docs/fleet-state.md`.

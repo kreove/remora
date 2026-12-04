@@ -266,14 +266,15 @@ export class Hub {
 	 * The snapshots of one dataset, newest first. Only datasets on the box's own pools are
 	 * asked for (not boot-pool), by exact name.
 	 */
-	snapshots(dataset: string): Promise<SnapshotListResponse> {
+	snapshots(dataset: string, options: { fresh?: boolean } = {}): Promise<SnapshotListResponse> {
 		const client = this.#requireClient();
-		const pool = dataset.split('/')[0];
-		if (!isDatasetName(dataset) || !this.#pools.some((p) => p.name === pool)) {
-			return Promise.reject(new UnknownDataset(`No dataset ${dataset} on this box's pools`));
+		try {
+			this.assertDataset(dataset);
+		} catch (err) {
+			return Promise.reject(err);
 		}
 		const cached = this.#snapshotCache.get(dataset);
-		if (cached && Date.now() - cached.at < SNAPSHOT_CACHE_TTL_MS) return cached.value;
+		if (!options.fresh && cached && Date.now() - cached.at < SNAPSHOT_CACHE_TTL_MS) return cached.value;
 		const value = (async () => {
 			const snapshots = toSnapshotRows(await rpc(client, 'pool.snapshot.query', datasetSnapshotsQuery(dataset)));
 			return { dataset, snapshots, truncated: snapshots.length >= MAX_SNAPSHOTS_PER_DATASET };
@@ -281,6 +282,20 @@ export class Hub {
 		this.#snapshotCache.set(dataset, { at: Date.now(), value });
 		value.catch(() => this.#snapshotCache.delete(dataset));
 		return value;
+	}
+
+	/** Throws UnknownDataset unless the name is well-formed and on one of the box's pools (not boot-pool). */
+	assertDataset(dataset: string): void {
+		const pool = dataset.split('/')[0];
+		if (!isDatasetName(dataset) || !this.#pools.some((p) => p.name === pool)) {
+			throw new UnknownDataset(`No dataset ${dataset} on this box's pools`);
+		}
+	}
+
+	/** After Remora created or deleted snapshots: drop cached lists and tell browsers (events may follow too). */
+	snapshotsChangedBy(datasets: string[]): void {
+		for (const d of datasets) this.#changedSnapshotDatasets.add(d);
+		this.#emitSnapshotsChanged();
 	}
 
 	#emitSnapshotsChanged(): void {
