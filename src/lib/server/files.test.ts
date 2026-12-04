@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileError, FileStore } from './files.ts';
+import { FileError, FileStore, friendlyError } from './files.ts';
 import { readZip } from './testing/read-zip.ts';
 
 let dir: string;
@@ -346,5 +346,18 @@ describe('upload and download', () => {
 		await link(outside, path.join(dir, 'pool', 'escape'));
 		await fails(store.download('/pool/escape'), 400, /shortcut/);
 		await fails(store.download('/pool/nope.txt'), 404);
+	});
+});
+
+describe('friendly errors', () => {
+	it('explains a permission problem in terms of the one user Remora runs as, for reads and writes alike', () => {
+		const err = friendlyError(Object.assign(new Error('EACCES'), { code: 'EACCES' }), '/vault/object-storage/minio');
+		expect(err.status).toBe(403);
+		expect(err.message).toMatch(/uid 1000/);
+		expect(err.message).not.toMatch(/writable/);
+	});
+
+	it('says a read-only mount is read-only', () => {
+		expect(friendlyError(Object.assign(new Error('x'), { code: 'EROFS' }), '/vault/media').message).toMatch(/read-only mount/);
 	});
 });

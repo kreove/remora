@@ -67,7 +67,7 @@ export function friendlyError(err: unknown, where: string): FileError {
 			return new FileError(409, `${where} is not empty.`);
 		case 'EACCES':
 		case 'EPERM':
-			return new FileError(403, `No permission for ${where}. The files service may not own it, or the share is not writable for it.`);
+			return new FileError(403, `No permission for ${where}. Remora runs as one user (uid 1000, nfs_user on file03), and the file or folder's owner and permissions don't allow that user to do this.`);
 		case 'EROFS':
 			return new FileError(403, `${where} is on a read-only mount.`);
 		case 'ENOTDIR':
