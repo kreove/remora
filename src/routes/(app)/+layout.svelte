@@ -42,6 +42,7 @@
 		{ href: '/', label: 'Overview', badge: 0 },
 		{ href: '/datasets', label: 'Datasets', badge: 0 },
 		{ href: '/shares', label: 'Shares', badge: 0 },
+		...(data.filesEnabled ? [{ href: '/files', label: 'Files', badge: 0 }] : []),
 		{ href: '/snapshots', label: 'Snapshots', badge: live.snapshotTasks.filter((t) => (t.state as { state?: unknown } | null)?.state === 'ERROR').length },
 		{ href: '/apps', label: 'Apps', badge: live.apps.filter((a) => a.upgrade_available).length },
 		{ href: '/alerts', label: 'Alerts', badge: live.activeAlerts.length },

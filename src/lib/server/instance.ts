@@ -9,6 +9,8 @@ import {
 	REMORA_ADMIN_GROUP,
 	REMORA_AUDIT_FILE,
 	REMORA_DEV_USER,
+	REMORA_FILES_MOUNTS_ONLY,
+	REMORA_FILES_ROOT,
 	REMORA_FIXTURES,
 	SESSION_SECRET,
 	TRUENAS_API_KEY,
@@ -23,6 +25,8 @@ import { API_VERSION } from '../api/generated/index.ts';
 import { auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
 import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
+import { FileOps } from './file-ops.ts';
+import { FileStore } from './files.ts';
 import { Hub } from './hub.ts';
 import { isWriteMethod } from './truenas/allowlist.ts';
 import { fetchApiVersions } from './truenas/apiversions.ts';
@@ -127,7 +131,8 @@ async function createServices(auth: AuthService): Promise<Services> {
 
 const KEY = Symbol.for('remora.services');
 const AUTH_KEY = Symbol.for('remora.auth');
-type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService };
+const FILES_KEY = Symbol.for('remora.files');
+type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null> };
 
 export function getAuth(): AuthService {
 	const g = globalThis as Global;
@@ -144,6 +149,24 @@ export function getServices(): Promise<Services> {
 	return g[KEY];
 }
 
+/** The file operations, or null when REMORA_FILES_ROOT is not set (or can't be opened; the reason is in `filesProblem`). */
+export function getFiles(): Promise<FileOps | null> {
+	const g = globalThis as Global;
+	g[FILES_KEY] ??= (async () => {
+		if (!REMORA_FILES_ROOT) return null;
+		try {
+			const mountsOnly = ['1', 'true', 'yes'].includes((REMORA_FILES_MOUNTS_ONLY ?? '').toLowerCase());
+			const store = await FileStore.open(REMORA_FILES_ROOT, { mountsOnly });
+			log(`files root: ${store.root}${mountsOnly ? ' (writes only inside mounted datasets)' : ''}`);
+			return new FileOps(store);
+		} catch (err) {
+			consoleLogger.error(`files root ${REMORA_FILES_ROOT}: ${(err as Error).message}. The Files page is off.`);
+			return null;
+		}
+	})();
+	return g[FILES_KEY];
+}
+
 export async function getHub(): Promise<Hub> {
 	return (await getServices()).hub;
 }
@@ -158,6 +181,7 @@ export async function disposeServices(): Promise<void> {
 	const services = g[KEY];
 	delete g[KEY];
 	delete g[AUTH_KEY];
+	delete g[FILES_KEY];
 	const s = await services;
 	await Promise.all([s?.hub.stop(), s?.writer.stop()]);
 	closeAuditLog();

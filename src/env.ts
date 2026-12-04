@@ -57,6 +57,16 @@ export const variables = defineEnvVars({
 		description:
 			'File the audit log is appended to, on a persistent volume (e.g. /data/audit.jsonl). If set and it cannot be written, changes are refused. Unset: audit entries go to stdout only.'
 	},
+	REMORA_FILES_ROOT: {
+		schema: optional,
+		description:
+			'Folder the Files page browses and changes (in the cluster, NFS mounts of the datasets, mirroring /mnt). Unset: no Files page. Admins only.'
+	},
+	REMORA_FILES_MOUNTS_ONLY: {
+		schema: optional,
+		description:
+			'Set to true in the cluster: the Files page then writes only inside mounted datasets (folders on the container’s own disk stay read-only). Leave unset in development, where the root is a plain folder.'
+	},
 	REMORA_DEV_USER: {
 		schema: optional,
 		description: 'Dev server only: act as this signed-in admin without an identity provider. Ignored in production builds.'

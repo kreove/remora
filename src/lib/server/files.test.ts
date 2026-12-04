@@ -1,0 +1,286 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FileError, FileStore } from './files.ts';
+
+let dir: string;
+let outside: string;
+let store: FileStore;
+
+// Directory links without admin rights on Windows (junctions); plain symlinks elsewhere.
+const link = (target: string, at: string) => symlink(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+const put = async (rel: string, text = 'x') => {
+	await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+	await writeFile(path.join(dir, rel), text);
+};
+const names = async (rel = '') => (await readdir(path.join(dir, rel))).sort();
+const fails = async (p: Promise<unknown>, status: number, message?: RegExp) => {
+	const err = await p.then(() => null, (e: unknown) => e);
+	expect(err).toBeInstanceOf(FileError);
+	expect((err as FileError).status).toBe(status);
+	if (message) expect((err as FileError).message).toMatch(message);
+	return err as FileError;
+};
+
+beforeEach(async () => {
+	const base = await mkdtemp(path.join(tmpdir(), 'remora-files-'));
+	dir = path.join(base, 'root');
+	outside = path.join(base, 'outside');
+	await mkdir(path.join(dir, 'pool', 'media'), { recursive: true });
+	await mkdir(outside);
+	await writeFile(path.join(outside, 'secret.txt'), 'secret');
+	store = await FileStore.open(dir);
+});
+
+afterEach(async () => {
+	await rm(path.dirname(dir), { recursive: true, force: true });
+});
+
+describe('listing', () => {
+	it('lists names, kinds, sizes and dates', async () => {
+		await put('pool/media/a.txt', 'hello');
+		await mkdir(path.join(dir, 'pool/media/sub'));
+		const l = await store.list('/pool/media');
+		expect(l.path).toBe('/pool/media');
+		expect(l.truncated).toBe(false);
+		const byName = Object.fromEntries(l.entries.map((e) => [e.name, e]));
+		expect(byName['a.txt']).toMatchObject({ kind: 'file', size: 5 });
+		expect(byName['sub']).toMatchObject({ kind: 'dir', size: null });
+		expect(typeof byName['a.txt']!.modified).toBe('number');
+	});
+
+	it('lists the root, and says when a folder does not exist or is a file', async () => {
+		expect((await store.list('/')).entries.map((e) => e.name)).toEqual(['pool']);
+		await fails(store.list('/nope'), 404, /does not exist/);
+		await put('pool/f.txt');
+		await fails(store.list('/pool/f.txt'), 400, /not a folder/);
+	});
+
+	it('refuses paths that try to leave the root', async () => {
+		await fails(store.list('/../outside'), 400);
+		await fails(store.mkdir('/pool', '../x'), 400);
+	});
+
+	it('shows a symlink as a shortcut and never enters one that leaves the root', async () => {
+		await link(outside, path.join(dir, 'pool', 'escape'));
+		const l = await store.list('/pool');
+		expect(l.entries.find((e) => e.name === 'escape')).toMatchObject({ kind: 'link', target: outside });
+		await fails(store.list('/pool/escape'), 403, /leaves the files root/);
+		await fails(store.download('/pool/escape/secret.txt'), 403);
+	});
+});
+
+describe('changing', () => {
+	it('makes a folder, and refuses one that exists', async () => {
+		expect(await store.mkdir('/pool/media', 'new')).toBe('/pool/media/new');
+		await fails(store.mkdir('/pool/media', 'new'), 409, /already exists/);
+		await fails(store.mkdir('/pool/media', 'a/b'), 400);
+	});
+
+	it('renames within the folder and refuses a taken name', async () => {
+		await put('pool/a.txt', 'A');
+		await put('pool/b.txt', 'B');
+		expect(await store.rename('/pool/a.txt', 'c.txt')).toBe('/pool/c.txt');
+		expect(await names('pool')).toEqual(['b.txt', 'c.txt', 'media']);
+		await fails(store.rename('/pool/c.txt', 'b.txt'), 409, /already exists/);
+		expect(await readFile(path.join(dir, 'pool/b.txt'), 'utf8')).toBe('B');
+		await fails(store.rename('/pool/c.txt', '../x'), 400);
+	});
+
+	it('leaves the root and the pools alone', async () => {
+		await fails(store.rename('/pool', 'x'), 400, /pool/);
+		await fails(store.remove(['/pool']), 400, /pool/);
+		await fails(store.move(['/pool'], '/pool/media'), 400, /pool/);
+		await fails(store.remove(['/']), 400, /root/);
+		expect(await names()).toEqual(['pool']);
+	});
+
+	it('moves items to another folder, and refuses to overwrite', async () => {
+		await put('pool/a.txt', 'A');
+		await put('pool/media/a.txt', 'OTHER');
+		await put('pool/b.txt', 'B');
+		const err = await fails(store.move(['/pool/a.txt', '/pool/b.txt'], '/pool/media'), 409, /already exists/);
+		expect(err.conflicts).toEqual(['a.txt']);
+		// Nothing moved, not even b.txt, which had no conflict.
+		expect(await names('pool')).toEqual(['a.txt', 'b.txt', 'media']);
+		expect(await store.move(['/pool/b.txt'], '/pool/media')).toBe(1);
+		expect(await names('pool/media')).toEqual(['a.txt', 'b.txt']);
+	});
+
+	it('moves with numbering when asked, and treats the same folder as nothing to do', async () => {
+		await put('pool/a.txt', 'A');
+		await put('pool/media/a.txt', 'OTHER');
+		await store.move(['/pool/a.txt'], '/pool/media', 'rename');
+		expect(await names('pool/media')).toEqual(['a (2).txt'.replace('a (2)', 'a (2)'), 'a.txt'].sort());
+		await put('pool/c.txt');
+		expect(await store.move(['/pool/c.txt'], '/pool')).toBe(0);
+		expect(await names('pool')).toContain('c.txt');
+	});
+
+	it('will not move a folder into itself', async () => {
+		await mkdir(path.join(dir, 'pool/media/inner'));
+		await fails(store.move(['/pool/media'], '/pool/media/inner'), 400, /into itself/);
+		await fails(store.copy(['/pool/media'], '/pool/media/inner'), 400, /into itself/);
+	});
+
+	it('copies files and whole folders, numbering a name that exists', async () => {
+		await put('pool/media/a.txt', 'A');
+		await put('pool/media/deep/b.txt', 'B');
+		await store.copy(['/pool/media'], '/pool');
+		expect(await names('pool')).toEqual(['media', 'media (2)']);
+		expect(await readFile(path.join(dir, 'pool/media (2)/deep/b.txt'), 'utf8')).toBe('B');
+		expect(await readFile(path.join(dir, 'pool/media/deep/b.txt'), 'utf8')).toBe('B');
+		await fails(store.copy(['/pool/media'], '/pool', 'fail'), 409, /already exists/);
+	});
+
+	it('deletes files and folders, and says when something is gone', async () => {
+		await put('pool/media/a.txt');
+		await put('pool/media/deep/b.txt');
+		await put('pool/x.txt');
+		expect(await store.remove(['/pool/media', '/pool/x.txt'])).toBe(2);
+		expect(await names('pool')).toEqual([]);
+		await fails(store.remove(['/pool/x.txt']), 404);
+	});
+
+	it('deletes a shortcut, not what it points to', async () => {
+		await link(outside, path.join(dir, 'pool', 'escape'));
+		await store.remove(['/pool/escape']);
+		expect(await names('pool')).toEqual(['media']);
+		expect((await stat(path.join(outside, 'secret.txt'))).isFile()).toBe(true);
+	});
+
+	it('deletes nothing when one of the items is refused', async () => {
+		await put('pool/a.txt');
+		await fails(store.remove(['/pool/a.txt', '/pool/missing']), 404);
+		expect(await names('pool')).toContain('a.txt');
+	});
+});
+
+describe('mounted datasets', () => {
+	// A folder named "mounted" counts as another filesystem, like a dataset mounted below a share.
+	let mounted: FileStore;
+	beforeEach(async () => {
+		mounted = await FileStore.open(dir, { deviceOf: (p, s) => (path.basename(p) === 'mounted' ? 99 : s.dev) });
+		await put('pool/media/a.txt');
+		await put('pool/media/mounted/precious.txt', 'keep');
+	});
+
+	it('will not delete a folder that contains another dataset', async () => {
+		await fails(mounted.remove(['/pool/media']), 409, /contains another dataset \(\/pool\/media\/mounted\)/);
+		expect(await readFile(path.join(dir, 'pool/media/mounted/precious.txt'), 'utf8')).toBe('keep');
+		expect(await names('pool/media')).toEqual(['a.txt', 'mounted']);
+	});
+
+	it('will not delete anything in a batch when one item contains another dataset', async () => {
+		await put('pool/b.txt');
+		await fails(mounted.remove(['/pool/b.txt', '/pool/media']), 409, /another dataset/);
+		expect(await names('pool')).toContain('b.txt');
+	});
+
+	it('still deletes a file inside the other dataset when it is named on its own', async () => {
+		expect(await mounted.remove(['/pool/media/mounted/precious.txt'])).toBe(1);
+	});
+
+	it('will not move a folder that contains another dataset', async () => {
+		await mkdir(path.join(dir, 'pool/target'));
+		await fails(mounted.move(['/pool/media'], '/pool/target'), 409, /another dataset/);
+		expect(await names('pool')).toContain('media');
+	});
+});
+
+describe('mounts only', () => {
+	// Folders named "mnt" (and everything in them) count as a mounted dataset; the rest is the container's own disk.
+	let m: FileStore;
+	beforeEach(async () => {
+		m = await FileStore.open(dir, { mountsOnly: true, deviceOf: (p, s) => (p.split(path.sep).includes('mnt') ? 77 : s.dev) });
+		await put('pool/mnt/keep.txt', 'keep');
+		await mkdir(path.join(dir, 'pool/mnt/sub'));
+	});
+
+	it('writes nothing to folders that are not mounted datasets', async () => {
+		await fails(m.mkdir('/pool', 'x'), 403, /not a mounted dataset/);
+		await fails(m.mkdir('/', 'x'), 403, /top level/);
+		await fails(m.upload('/pool', 'x.txt', Readable.from(['x'])), 403, /not a mounted dataset/);
+		await fails(m.move(['/pool/mnt/keep.txt'], '/pool'), 403, /not a mounted dataset/);
+		await fails(m.copy(['/pool/mnt/keep.txt'], '/pool'), 403, /not a mounted dataset/);
+		expect(await names('pool')).toEqual(['media', 'mnt']);
+	});
+
+	it('still works inside a mounted dataset', async () => {
+		expect(await m.mkdir('/pool/mnt', 'new')).toBe('/pool/mnt/new');
+		expect((await m.upload('/pool/mnt', 'up.txt', Readable.from(['x']))).name).toBe('up.txt');
+		expect(await m.rename('/pool/mnt/keep.txt', 'kept.txt')).toBe('/pool/mnt/kept.txt');
+		expect(await m.move(['/pool/mnt/kept.txt'], '/pool/mnt/sub')).toBe(1);
+		expect(await m.copy(['/pool/mnt/up.txt'], '/pool/mnt/sub')).toBe(1);
+		expect(await m.remove(['/pool/mnt/sub/kept.txt'])).toBe(1);
+	});
+
+	it('never renames, moves or deletes the folder of a mounted dataset itself', async () => {
+		await fails(m.remove(['/pool/mnt']), 400, /mounted dataset/);
+		await fails(m.rename('/pool/mnt', 'other'), 400, /mounted dataset/);
+		// Into another mounted dataset (media counts as one here), so only the mount point itself is the problem.
+		const both = await FileStore.open(dir, { mountsOnly: true, deviceOf: (p, s) => (p.split(path.sep).some((x) => x === 'mnt' || x === 'media') ? 77 : s.dev) });
+		await fails(both.move(['/pool/mnt'], '/pool/media'), 400, /mounted dataset/);
+		expect(await readFile(path.join(dir, 'pool/mnt/keep.txt'), 'utf8')).toBe('keep');
+	});
+
+	it('is not applied to a store without mountsOnly (a plain folder, as in development)', async () => {
+		const plain = await FileStore.open(dir, { deviceOf: (p, s) => (p.split(path.sep).includes('mnt') ? 77 : s.dev) });
+		expect(await plain.mkdir('/pool', 'ok')).toBe('/pool/ok');
+	});
+});
+
+describe('upload and download', () => {
+	it('writes a file under its own name, and leaves no temporary file', async () => {
+		const r = await store.upload('/pool/media', 'new.txt', Readable.from([Buffer.from('hel'), Buffer.from('lo')]));
+		expect(r).toEqual({ name: 'new.txt', size: 5 });
+		expect(await names('pool/media')).toEqual(['new.txt']);
+		expect(await readFile(path.join(dir, 'pool/media/new.txt'), 'utf8')).toBe('hello');
+	});
+
+	it('refuses a name that exists, or numbers it when asked', async () => {
+		await put('pool/media/a.txt', 'OLD');
+		await fails(store.upload('/pool/media', 'a.txt', Readable.from(['NEW'])), 409, /already exists/);
+		expect(await readFile(path.join(dir, 'pool/media/a.txt'), 'utf8')).toBe('OLD');
+		expect(await names('pool/media')).toEqual(['a.txt']);
+		const r = await store.upload('/pool/media', 'a.txt', Readable.from(['NEW']), 'rename');
+		expect(r.name).toBe('a (2).txt');
+		expect(await names('pool/media')).toEqual(['a (2).txt', 'a.txt']);
+	});
+
+	it('leaves nothing behind when the upload fails halfway', async () => {
+		async function* broken() {
+			yield Buffer.from('partial');
+			throw new Error('connection lost');
+		}
+		await store.upload('/pool/media', 'big.bin', Readable.from(broken())).then(() => null, () => null);
+		expect(await names('pool/media')).toEqual([]);
+	});
+
+	it('refuses bad names and missing folders', async () => {
+		await fails(store.upload('/pool/media', '../x', Readable.from(['x'])), 400);
+		await fails(store.upload('/nope', 'x', Readable.from(['x'])), 404);
+	});
+
+	it('sends a file, or a byte range of it', async () => {
+		await put('pool/media/a.txt', '0123456789');
+		const f = await store.download('/pool/media/a.txt');
+		expect(f).toMatchObject({ name: 'a.txt', size: 10 });
+		const read = async (s: Readable) => {
+			let out = '';
+			for await (const c of s) out += c;
+			return out;
+		};
+		expect(await read(f.open())).toBe('0123456789');
+		expect(await read(f.open({ start: 2, end: 4 }))).toBe('234');
+	});
+
+	it('does not send a folder or a shortcut', async () => {
+		await fails(store.download('/pool/media'), 400, /not a file/);
+		await link(outside, path.join(dir, 'pool', 'escape'));
+		await fails(store.download('/pool/escape'), 400, /shortcut/);
+		await fails(store.download('/pool/nope.txt'), 404);
+	});
+});

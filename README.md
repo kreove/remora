@@ -17,6 +17,11 @@ Background and roadmap: [docs/spec.md](docs/spec.md).
   rate, alert summary and system info.
 - **Datasets**: a virtualized table that pages through `pool.dataset.query` with
   `select`/`limit`/`offset` and a limited set of ZFS properties, so large trees stay fast.
+- **Files** (admins only, needs `REMORA_FILES_ROOT`): an Explorer-style file browser. Folder tree,
+  address bar, details view with sorting, search in the folder, back/forward/up, right-click
+  menus, keyboard shortcuts (F2 rename, Del delete, Ctrl+C/X/V, Alt+arrows, F5), drag and drop to
+  move or copy (Ctrl copies) and to upload files or whole folders from the desktop, download. See
+  [The Files page](#the-files-page).
 - **Alerts** and **jobs**, updated from TrueNAS push events (`core.subscribe`), not polling.
   A job tray shows progress of running jobs on every page.
 - **Ctrl+K / ⌘K** command palette for navigation.
@@ -110,8 +115,44 @@ meets the `restricted` Pod Security level.
 | `REMORA_ADMIN_GROUP` | for sign-in | Object id of the Entra group whose members may make changes. |
 | `SESSION_SECRET` | for sign-in | At least 32 random characters; encrypts the session cookie (`openssl rand -base64 48`). |
 | `REMORA_AUDIT_FILE` | recommended with writes | Appends the audit log to this file (e.g. `/data/audit.jsonl` on a persistent volume), flushed after every entry. If set and unwritable, changes are refused. Unset: audit lines go to stdout only and are lost with the pod. |
+| `REMORA_FILES_ROOT` | for the Files page | The folder the Files page browses and changes (admins only). In the cluster it holds NFS mounts of the datasets, mirroring `/mnt` (`/files/minivault/...`); what is mounted read-only can't be changed. Unset: no Files page. |
+| `REMORA_FILES_MOUNTS_ONLY` | in the cluster | `true`: the Files page writes only inside folders that are a mounted filesystem of their own, never to the container's own disk (the top level and the pool folders stay read-only), and never renames, moves or deletes a mounted dataset's own folder. Leave unset in development. |
 | `REMORA_DEV_USER` | no | Dev server only: act as a signed-in admin without an identity provider. |
 | `PORT`, `HOST` | no | Listen address of the production server (default `0.0.0.0:3000`). |
+
+## The Files page
+
+TrueNAS's API can list folders but has no delete, rename, move, copy, upload or download that a
+scoped key may use. So the Files page works on a folder of the Remora server itself,
+`REMORA_FILES_ROOT`, and not through the TrueNAS API. In the cluster that folder holds **NFS
+mounts of file03's datasets, mirroring `/mnt`** (for example `/files/minivault/media`), so:
+
+- what can be seen and changed is exactly what is mounted, and a dataset mounted read-only
+  can't be changed;
+- file permissions are those of the NFS export's user mapping, not of the signed-in person: the
+  files are changed as the one user the export maps Remora to;
+- the top level shows the folders directly below the root as "drives" (the pools), with how
+  full they are, and the root and the pools themselves can't be renamed, moved or deleted.
+
+Rules built in, on top of admin sign-in and the same-origin POST that every change needs:
+
+- Nothing is overwritten. A name that exists is a conflict: refused, or kept with a number
+  (`name (2).txt`) when you choose "Keep both".
+- Delete is for good (there is no recycle bin on an NFS mount); the dialog says so. A folder
+  that contains another mounted dataset is never deleted or moved, because that would empty the
+  other dataset.
+- Symbolic links are shown as shortcuts but never followed, opened or traversed, and a path can
+  never leave the root.
+- Downloads of images, PDF, text, audio and video can show in the browser; everything else
+  (including SVG and HTML) is always saved, never run.
+- Every change is audited (who, which folder and items, outcome; never file contents), exactly
+  like TrueNAS changes, and is refused if the audit log can't be written. Downloads are noted
+  too.
+- Uploads are streamed to disk under a temporary name and renamed only when complete, so a
+  cancelled upload leaves nothing behind. The container sets `BODY_SIZE_LIMIT=Infinity` so large
+  files can be uploaded; only signed-in admins' routes read request bodies.
+
+Not there yet: downloading folders (as a zip), a preview pane, changing permissions or owner.
 
 ## Security notes
 

@@ -43,6 +43,14 @@ export function toEpochMs(value: unknown): number | null {
 	return null;
 }
 
+/** "2026-12-04 21:03" in the viewer's time zone, like Explorer's Date modified. */
+export function formatDateTime(epochMs: number | null): string {
+	if (epochMs === null) return '–';
+	const d = new Date(epochMs);
+	const p = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function formatRelative(epochMs: number | null, now = Date.now()): string {
 	if (epochMs === null) return '–';
 	const s = Math.round((now - epochMs) / 1000);

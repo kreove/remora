@@ -55,6 +55,25 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
       encryption); delete only an empty one (no children, no snapshots, nothing from `pool.dataset.attachments`),
       never recursive or forced, never a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota
       or refquota under 1 GiB (Remora checks it first); a child shows its parent's comment (comments inherit)
+- [ ] Files page, an Explorer-style file browser (asked 2026-12-04; user chose: real file operations **over NFS**,
+      **admins only**). The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete, rename,
+      move or copy, and `filesystem.get/put` need FULL_ADMIN, so Remora works on `REMORA_FILES_ROOT`, a folder of
+      NFS mounts mirroring /mnt (`src/lib/server/files.ts`, `file-ops.ts`, `/api/files/*`, `routes/(app)/files`).
+      **App built and tested (dev server against a local folder, 2026-12-04); not released.** Still needs the user's
+      decisions: **scratch read-write, every other mounted dataset read-only** (user, 2026-12-04). Mounts are
+      in-tree `nfs:` volumes in the k8s Deployment under `/files` (read-only ones with `readOnly: true`, enforced by
+      the mount, not only by Remora), using file03's existing exports that already admit the cluster nodes
+      (10.2.110.0/24 or everyone): media + 5 children, minivault/backups (+ /kubernetes), downloads, container-data
+      (+ archived-data, arr-stack-data, kubernetes-data), virtualization. Datasets whose export does not admit the
+      nodes (nvr_frigate, vcenter, veeam, xenorchestra, iso_files, vsphere/*, xen/*, morpheus, docker-data) are not
+      mounted until the user decides to give them a read-only export. Remora's pod runs as uid/gid 1000, which is
+      `nfs_user:nfs_users` on file03, so no user mapping (never maproot root without asking). Scratch's export is NFS
+      share id 37 (hosts: the six cluster node IPs, rw, created through Remora 2026-12-04); the dataset itself is
+      `root:root 755` and needs its owner changed to nfs_user by the user (Remora's write key has no
+      FILESYSTEM_ATTRS_WRITE). A pod whose NFS mount fails does not start, so check exports before a rollout.
+      `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename, move or
+      delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server.
+      No folder-as-zip download, preview pane or permission editing yet
 
 ### Phase 2 safety rules
 
@@ -76,6 +95,11 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
 - **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters.
   The writer records `requested` before each call and refuses the change if that entry can't be written to
   `REMORA_AUDIT_FILE`; keep it that way. TrueNAS also keeps its own record of `remora-writer`'s calls for 7 days.
+- **File changes are audited like TrueNAS changes** (`FileOps`: `requested` first, refused if the audit log
+  can't be written, then `ok`/`failed`; names only, never contents). Nothing is overwritten, folders holding
+  another mounted dataset are never deleted or moved, symlinks are never followed, pools and the root are never
+  changed, only images/pdf/text/audio/video are ever shown inline. Never relax these without asking. Testing the
+  Files page on file03 needs a mount of `minivault/remora-scratch` only.
 - **Testing against file03:** create and change things only inside the dataset `minivault/remora-scratch`
   (created by the user) and shares on it. Never touch other shares. **Apps have no scratch equivalent:** develop
   against fixtures and the fake server, and ask the user before every start, stop or upgrade of a real app.
