@@ -30,8 +30,10 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       never leave the server)
 - [x] Release 0.2.0 to cluster-management (released 2026-12-04: tag `v0.2.0`, image digest
       `sha256:26cdf37e…`, k8s commit 7094d94. Verified: sign-in through Entra at https://remora.doman.dk, the
-      user shown as "Can make changes", both TrueNAS connections up, unauthenticated API calls get 401. No
-      write has been made from the cluster yet)
+      user shown as "Can make changes", both TrueNAS connections up, unauthenticated API calls get 401. Writes
+      from the cluster verified the same day on `minivault/remora-scratch`: SMB create (disabled, read-only,
+      hidden), edit, enable, disable, delete, all five audited `ok` in the pod log; every other share identical
+      before and after)
 
 ### Phase 2 safety rules
 
