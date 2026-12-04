@@ -67,9 +67,14 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
       in-tree `nfs:` volumes in the k8s Deployment under `/files` (read-only ones with `readOnly: true`, enforced by
       the mount, not only by Remora), using file03's existing exports that already admit the cluster nodes
       (10.2.110.0/24 or everyone): media + 5 children, minivault/backups (+ /kubernetes), downloads, container-data
-      (+ archived-data, arr-stack-data, kubernetes-data), virtualization. Datasets whose export does not admit the
-      nodes (nvr_frigate, vcenter, veeam, xenorchestra, iso_files, vsphere/*, xen/*, morpheus, docker-data) are not
-      mounted until the user decides to give them a read-only export. Remora's pod runs as uid/gid 1000, which is
+      (+ archived-data, arr-stack-data, kubernetes-data), virtualization. The user then asked for the rest read-only
+      too (2026-12-04), so Remora created 21 read-only NFS shares (ids 38-58, hosts: the six node IPs, no user
+      mapping; the originals are untouched): nvr_frigate, both pool roots, backups/{morpheus,vcenter,veeam},
+      docker-data, iso_files, object-storage(+minio) on both pools' sides, vergeos(+datastore2),
+      virtualization/{morpheus,xen,xen/*}, vsphere(+children). All 36 filesystems are mounted (verified in the
+      cluster: 36 mounts, only scratch `rw`). A dataset created later has no export for the nodes and is not
+      visible until one is made. Some folders are not readable by uid 1000 (e.g. vault/object-storage/minio gives
+      "No permission"). Remora's pod runs as uid/gid 1000, which is
       `nfs_user:nfs_users` on file03, so no user mapping (never maproot root without asking). Scratch's export is NFS
       share id 37 (hosts: the six cluster node IPs, rw, created through Remora 2026-12-04); the dataset itself is
       `root:root 755` and needs its owner changed to nfs_user by the user (Remora's write key has no
