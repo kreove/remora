@@ -55,12 +55,15 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
       encryption); delete only an empty one (no children, no snapshots, nothing from `pool.dataset.attachments`),
       never recursive or forced, never a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota
       or refquota under 1 GiB (Remora checks it first); a child shows its parent's comment (comments inherit)
-- [ ] Files page, an Explorer-style file browser (asked 2026-12-04; user chose: real file operations **over NFS**,
+- [x] Files page, released as 0.7.0 on 2026-12-04, an Explorer-style file browser (asked 2026-12-04; user chose: real file operations **over NFS**,
       **admins only**). The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete, rename,
       move or copy, and `filesystem.get/put` need FULL_ADMIN, so Remora works on `REMORA_FILES_ROOT`, a folder of
       NFS mounts mirroring /mnt (`src/lib/server/files.ts`, `file-ops.ts`, `/api/files/*`, `routes/(app)/files`).
-      **App built and tested (dev server against a local folder, 2026-12-04); not released.** Still needs the user's
-      decisions: **scratch read-write, every other mounted dataset read-only** (user, 2026-12-04). Mounts are
+      Verified in the cluster the same day on `minivault/remora-scratch` only: 15 mounts (14 `ro`, scratch `rw`),
+      mkdir, upload (incl. 20 MiB), rename, copy, move, download, delete all audited; writes to the top level or a
+      pool folder, and delete/rename of the scratch mount itself, refused; scratch left empty. Image digest
+      `sha256:001af664…`, k8s commit 28e0dfa. Decisions made before it could be released:
+      **scratch read-write, every other mounted dataset read-only** (user, 2026-12-04). Mounts are
       in-tree `nfs:` volumes in the k8s Deployment under `/files` (read-only ones with `readOnly: true`, enforced by
       the mount, not only by Remora), using file03's existing exports that already admit the cluster nodes
       (10.2.110.0/24 or everyone): media + 5 children, minivault/backups (+ /kubernetes), downloads, container-data
