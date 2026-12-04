@@ -28,7 +28,10 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       with host paths snapshotted first; progress on the card and in the job tray; audit has started + ok.
       Upgrades go to the exact summary version, never send `values`; `config`/`notes` never fetched, job results
       never leave the server)
-- [ ] Release 0.2.0 to cluster-management (new Secret keys, `tools/remora-secrets.sh` extended)
+- [x] Release 0.2.0 to cluster-management (released 2026-12-04: tag `v0.2.0`, image digest
+      `sha256:26cdf37e…`, k8s commit 7094d94. Verified: sign-in through Entra at https://remora.doman.dk, the
+      user shown as "Can make changes", both TrueNAS connections up, unauthenticated API calls get 401. No
+      write has been made from the cluster yet)
 
 ### Phase 2 safety rules
 
@@ -137,7 +140,11 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
   (`Ubuntu-24.04` has Docker; Windows has none) from the committed tree:
   `git archive HEAD | wsl -d Ubuntu-24.04 -- docker build -t docker.io/kreove/remora:<version> -`.
   The user does `docker login` themselves.
-- In the cluster Remora reaches file03 at `10.2.110.23` (same address as the NFS volumes). The API key is the
-  Secret `remora/remora-secrets` (`truenas-api-key`), created with `tools/remora-secrets.sh` in the k8s repo.
+- In the cluster Remora reaches file03 at `10.2.110.23` (same address as the NFS volumes). The Secret
+  `remora/remora-secrets` holds `truenas-api-key`, `truenas-write-api-key`, `oidc-client-secret` and
+  `session-secret` (generated, kept on `--replace`). The user creates and updates it with
+  `tools/remora-secrets.sh` in the k8s repo; the script needs `KUBECONFIG=~/.kube/omni-claude.yaml`, because
+  there is no default kubeconfig on the dev machine. The OIDC issuer, client id and admin group are plain env
+  vars in `deployment.yaml`.
 - Cluster access: the `claude` Omni service account (key outside any repo); kubeconfig recipe in the k8s
   repo's `docs/fleet-state.md`.
