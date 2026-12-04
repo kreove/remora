@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -77,6 +77,27 @@ export function upgradeSummaryQuery(appName: string): Params<'app.upgrade_summar
 	return [appName, { app_version: 'latest' }];
 }
 
+export function snapshotTasksQuery(): Params<'pool.snapshottask.query'> {
+	return [[], { select: [...SNAPSHOT_TASK_FIELDS], order_by: ['dataset'] }];
+}
+
+/** ZFS properties read per snapshot. Reading all of them is several times slower. */
+export const SNAPSHOT_PROPERTIES = ['creation', 'used', 'referenced'];
+
+/** Upper bound per dataset. TrueNAS refuses `extra.retention` without a limit (or an id filter). */
+export const MAX_SNAPSHOTS_PER_DATASET = 5000;
+
+/**
+ * The snapshots of one dataset (not its children). Listing every snapshot on file03 (339)
+ * takes about 13 s, one dataset's about 1 s, so the page asks for one dataset at a time.
+ */
+export function datasetSnapshotsQuery(dataset: string): Params<'pool.snapshot.query'> {
+	return [
+		[['dataset', '=', dataset]],
+		{ select: [...SNAPSHOT_FIELDS], limit: MAX_SNAPSHOTS_PER_DATASET, extra: { properties: SNAPSHOT_PROPERTIES, retention: true } }
+	];
+}
+
 /** Push events the hub keeps a subscription to. */
 export const LIVE_EVENTS = [
 	'alert.list',
@@ -86,5 +107,7 @@ export const LIVE_EVENTS = [
 	'reporting.realtime',
 	'sharing.smb.query',
 	'sharing.nfs.query',
-	'app.query'
+	'app.query',
+	'pool.snapshottask.query',
+	'pool.snapshot.query'
 ] as const;

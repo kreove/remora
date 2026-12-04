@@ -1,0 +1,42 @@
+/**
+ * Turns pool.snapshot.query results into the flat rows the browser gets. Only the selected
+ * properties are passed on: TrueNAS adds the dataset's user properties to every snapshot,
+ * and those can hold anything an admin or app wrote there.
+ */
+import { toEpochMs, zfsParsed } from '../format.ts';
+import type { SnapshotRow } from '../live.ts';
+
+function num(prop: unknown): number | null {
+	const v = zfsParsed(prop);
+	const n = typeof v === 'string' ? Number(v) : v;
+	return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+export function toSnapshotRow(raw: unknown): SnapshotRow {
+	const s = (raw ?? {}) as Record<string, unknown>;
+	const props = (s.properties ?? {}) as Record<string, unknown>;
+	const retention = (s.retention ?? null) as Record<string, unknown> | null;
+	const name = String(s.name ?? '');
+	const source = retention?.source;
+	return {
+		name,
+		snapshotName: String(s.snapshot_name ?? name.split('@')[1] ?? ''),
+		dataset: String(s.dataset ?? name.split('@')[0] ?? ''),
+		created: toEpochMs(zfsParsed(props.creation)),
+		used: num(props.used),
+		referenced: num(props.referenced),
+		expires: retention ? toEpochMs(retention.datetime) : null,
+		expiresBy: source === 'periodic_snapshot_task' ? 'task' : source === 'property' ? 'property' : null,
+		taskId: typeof retention?.periodic_snapshot_task_id === 'number' ? retention.periodic_snapshot_task_id : null
+	};
+}
+
+/** Newest first. */
+export function toSnapshotRows(raw: unknown): SnapshotRow[] {
+	return (Array.isArray(raw) ? raw : []).map(toSnapshotRow).sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || b.name.localeCompare(a.name));
+}
+
+/** ZFS dataset names: pool/child/..., no snapshot (@) or bookmark (#) part. */
+export function isDatasetName(name: string): boolean {
+	return name.length > 0 && name.length <= 255 && /^[A-Za-z0-9][A-Za-z0-9_.:\- /]*$/.test(name) && !name.includes('//') && !name.endsWith('/');
+}

@@ -5,6 +5,7 @@
  *   meta.json      { apiVersion, recordedAt, boxVersion }
  *   calls.json     [{ method, params, result }]           exact recorded calls
  *   datasets.json  every dataset with the table's fields  paged and filtered locally
+ *   snapshots.json snapshots of the data pools            filtered by dataset locally
  *   events.json    [{ t, update }]                        replayed in a loop
  */
 import { EventEmitter } from 'node:events';
@@ -36,6 +37,8 @@ export interface FixtureSet {
 	meta: FixtureMeta;
 	calls: RecordedCall[];
 	datasets: Array<Record<string, unknown>>;
+	/** Optional: older recordings have none. */
+	snapshots?: Array<Record<string, unknown>>;
 	events: RecordedEvent[];
 }
 
@@ -54,6 +57,7 @@ export async function loadFixtures(dir: string): Promise<FixtureSet> {
 		meta,
 		calls: await read('calls.json', []),
 		datasets: await read('datasets.json', []),
+		snapshots: await read('snapshots.json', []),
 		events: await read('events.json', [])
 	};
 }
@@ -130,6 +134,7 @@ export class FixtureClient extends EventEmitter<ConnectionEvents> implements Rpc
 	#byKey = new Map<string, unknown>();
 	#byMethod = new Map<string, unknown>();
 	#datasets: Row[];
+	#snapshots: Row[];
 	#events: RecordedEvent[];
 	#handlers = new Map<string, Set<UpdateHandler>>();
 	#timers: Array<ReturnType<typeof setTimeout>> = [];
@@ -142,6 +147,7 @@ export class FixtureClient extends EventEmitter<ConnectionEvents> implements Rpc
 			if (!this.#byMethod.has(c.method)) this.#byMethod.set(c.method, c.result);
 		}
 		this.#datasets = fixtures.datasets;
+		this.#snapshots = fixtures.snapshots ?? [];
 		this.#events = [...fixtures.events].sort((a, b) => a.t - b.t);
 	}
 
@@ -170,6 +176,10 @@ export class FixtureClient extends EventEmitter<ConnectionEvents> implements Rpc
 		if (method === 'pool.dataset.query' && this.#datasets.length) {
 			const [filters = [], options = {}] = params as [unknown[]?, Record<string, unknown>?];
 			return localQuery(this.#datasets, filters, options) as R;
+		}
+		if (method === 'pool.snapshot.query' && this.#snapshots.length) {
+			const [filters = [], options = {}] = params as [unknown[]?, Record<string, unknown>?];
+			return localQuery(this.#snapshots, filters, options) as R;
 		}
 		const key = callKey(method, params);
 		if (this.#byKey.has(key)) return structuredClone(this.#byKey.get(key)) as R;

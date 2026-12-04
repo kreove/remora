@@ -32,6 +32,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'sharing.nfs.query',
 	// apps (phase 2)
 	'app.query',
+	// snapshots (phase 2): periodic snapshot tasks, and one dataset's snapshots at a time
+	'pool.snapshottask.query',
+	'pool.snapshot.query',
 	'app.upgrade_summary'
 ]);
 

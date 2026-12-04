@@ -97,3 +97,24 @@ export const APP_FIELDS = [
 	'metadata',
 	'active_workloads'
 ] as const;
+
+/** Periodic snapshot tasks. None of these is secret (`vmware_sync` is left out: unused here). */
+export const SNAPSHOT_TASK_FIELDS = [
+	'id',
+	'dataset',
+	'recursive',
+	'exclude',
+	'lifetime_value',
+	'lifetime_unit',
+	'naming_schema',
+	'schedule',
+	'enabled',
+	'allow_empty',
+	'state'
+] as const;
+
+/**
+ * Snapshots of one dataset. `properties` holds only SNAPSHOT_PROPERTIES (plus user properties,
+ * which TrueNAS always adds and the hub drops); `retention` says when a snapshot expires.
+ */
+export const SNAPSHOT_FIELDS = ['name', 'dataset', 'snapshot_name', 'properties', 'retention'] as const;

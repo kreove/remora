@@ -3,7 +3,7 @@
  * the latest pools, alerts, jobs and realtime stats in memory, updates them from push events,
  * and fans changes out to SSE listeners. A new browser gets the full state immediately.
  */
-import { APP_FIELDS, JOB_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, JOB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
 import { toEpochMs } from '../format.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
@@ -19,6 +19,8 @@ import type {
 	LiveSnapshot,
 	Pool,
 	RealtimeSample,
+	SnapshotListResponse,
+	SnapshotTask,
 	SystemSummary
 } from '../live.ts';
 import { REALTIME_HISTORY } from '../live.ts';
@@ -27,15 +29,19 @@ import {
 	appsQuery,
 	datasetCountQuery,
 	datasetPageQuery,
+	datasetSnapshotsQuery,
 	LIVE_EVENTS,
+	MAX_SNAPSHOTS_PER_DATASET,
 	nfsSharesQuery,
 	poolQuery,
 	recentJobsQuery,
 	smbSharesQuery,
+	snapshotTasksQuery,
 	upgradeSummaryQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
 import { checkPin } from './truenas/version.ts';
@@ -66,6 +72,11 @@ export interface HubOptions {
 const FINISHED_JOB_TTL_MS = 10 * 60_000;
 const MAX_JOBS = 50;
 const DATASET_CACHE_TTL_MS = 10_000;
+/** Snapshot lists change rarely and events invalidate them; this only bounds staleness if an event is missed. */
+const SNAPSHOT_CACHE_TTL_MS = 60_000;
+
+/** A dataset name that is malformed or not on one of the box's pools. */
+export class UnknownDataset extends Error {}
 
 export function isActiveJob(state: unknown): boolean {
 	return state === 'RUNNING' || state === 'WAITING';
@@ -106,6 +117,10 @@ export class Hub {
 	#realtime: RealtimeSample[] = [];
 	#datasetsVersion = 0;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
+	#snapshotTasks: SnapshotTask[] = [];
+	#snapshotsVersion = 0;
+	#snapshotCache = new Map<string, { at: number; value: Promise<SnapshotListResponse> }>();
+	#changedSnapshotDatasets = new Set<string>();
 	#started = false;
 
 	constructor(options: HubOptions) {
@@ -130,6 +145,8 @@ export class Hub {
 		const refreshAlerts = throttle(() => void this.#loadAlerts(), 300);
 		const refreshShares = throttle(() => void this.#loadShares(), 500);
 		const refreshApps = throttle(() => void this.#loadApps(), 500);
+		const refreshSnapshotTasks = throttle(() => void this.#loadSnapshotTasks(), 500);
+		const emitSnapshotsChanged = throttle(() => this.#emitSnapshotsChanged(), 1000);
 		const emitJobs = throttle(() => this.#broadcast({ type: 'jobs', data: this.#jobList() }), 250);
 		const datasetsChanged = throttle(() => {
 			this.#datasetsVersion++;
@@ -146,6 +163,14 @@ export class Hub {
 			'sharing.nfs.query': refreshShares,
 			'app.query': refreshApps,
 			'pool.dataset.query': datasetsChanged,
+			'pool.snapshottask.query': refreshSnapshotTasks,
+			// The event names the snapshot (dataset@name); the list is re-read when someone looks.
+			'pool.snapshot.query': (u) => {
+				const name = String(u.id ?? (u.fields as { name?: unknown } | undefined)?.name ?? '');
+				const dataset = name.split('@')[0];
+				if (dataset) this.#changedSnapshotDatasets.add(dataset);
+				emitSnapshotsChanged();
+			},
 			'core.get_jobs': (u) => {
 				this.#applyJobUpdate(u);
 				emitJobs();
@@ -198,7 +223,9 @@ export class Hub {
 			datasetsVersion: this.#datasetsVersion,
 			smbShares: this.#smbShares,
 			nfsShares: this.#nfsShares,
-			apps: this.#apps
+			apps: this.#apps,
+			snapshotTasks: this.#snapshotTasks,
+			snapshotsVersion: this.#snapshotsVersion
 		};
 	}
 
@@ -235,6 +262,38 @@ export class Hub {
 		return value;
 	}
 
+	/**
+	 * The snapshots of one dataset, newest first. Only datasets on the box's own pools are
+	 * asked for (not boot-pool), by exact name.
+	 */
+	snapshots(dataset: string): Promise<SnapshotListResponse> {
+		const client = this.#requireClient();
+		const pool = dataset.split('/')[0];
+		if (!isDatasetName(dataset) || !this.#pools.some((p) => p.name === pool)) {
+			return Promise.reject(new UnknownDataset(`No dataset ${dataset} on this box's pools`));
+		}
+		const cached = this.#snapshotCache.get(dataset);
+		if (cached && Date.now() - cached.at < SNAPSHOT_CACHE_TTL_MS) return cached.value;
+		const value = (async () => {
+			const snapshots = toSnapshotRows(await rpc(client, 'pool.snapshot.query', datasetSnapshotsQuery(dataset)));
+			return { dataset, snapshots, truncated: snapshots.length >= MAX_SNAPSHOTS_PER_DATASET };
+		})();
+		this.#snapshotCache.set(dataset, { at: Date.now(), value });
+		value.catch(() => this.#snapshotCache.delete(dataset));
+		return value;
+	}
+
+	#emitSnapshotsChanged(): void {
+		const datasets = [...this.#changedSnapshotDatasets];
+		this.#changedSnapshotDatasets.clear();
+		// A recursive task snapshots children too: drop cached lists at or below each dataset.
+		for (const key of this.#snapshotCache.keys()) {
+			if (datasets.some((d) => key === d || key.startsWith(`${d}/`))) this.#snapshotCache.delete(key);
+		}
+		this.#snapshotsVersion++;
+		this.#broadcast({ type: 'snapshots-changed', data: { version: this.#snapshotsVersion, datasets } });
+	}
+
 	// --- loading ------------------------------------------------------------------------------
 
 	#jobsClient(): RpcClient {
@@ -254,7 +313,8 @@ export class Hub {
 			this.#loadAlerts(),
 			this.#loadJobs(),
 			this.#loadShares(),
-			this.#loadApps()
+			this.#loadApps(),
+			this.#loadSnapshotTasks()
 		]);
 		this.#broadcast({ type: 'snapshot', data: this.snapshot() });
 	}
@@ -313,6 +373,21 @@ export class Hub {
 			// Project again in case a fixture or a future API version returns more than was selected.
 			this.#apps = apps.map((a) => project<App>(a, APP_FIELDS));
 			this.#broadcast({ type: 'apps', data: this.#apps });
+		});
+	}
+
+	#loadSnapshotTasks(): Promise<void> {
+		return this.#guard('snapshot tasks', async () => {
+			const previous = new Map(this.#snapshotTasks.map((t) => [t.id, lastSnapshot(t)]));
+			const tasks = (await rpc(this.#requireClient(), 'pool.snapshottask.query', snapshotTasksQuery())) as SnapshotTask[];
+			this.#snapshotTasks = tasks.map((t) => project<SnapshotTask>(t, SNAPSHOT_TASK_FIELDS));
+			this.#broadcast({ type: 'snapshot-tasks', data: this.#snapshotTasks });
+			// A task that took a new snapshot changed the lists under its dataset, even if no snapshot event came.
+			const ran = this.#snapshotTasks.filter((t) => previous.has(t.id) && previous.get(t.id) !== lastSnapshot(t));
+			if (ran.length) {
+				for (const t of ran) this.#changedSnapshotDatasets.add(String(t.dataset));
+				this.#emitSnapshotsChanged();
+			}
 		});
 	}
 
@@ -390,4 +465,9 @@ export class Hub {
 			}
 		}
 	}
+}
+
+function lastSnapshot(task: SnapshotTask): string | null {
+	const state = task.state as { last_snapshot?: unknown } | null | undefined;
+	return typeof state?.last_snapshot === 'string' ? state.last_snapshot : null;
 }

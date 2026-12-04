@@ -11,6 +11,8 @@ phases: `docs/spec.md`. Read it before starting work. How to run it: `README.md`
 ## Goal right now: phase 2, write operations (started 2026-12-03)
 
 Scope decided with the user: **shares and apps first**. Snapshots, replication and the dataset editor come later.
+After 0.2.0 the user picked replication status next; file03 has no replication, cloud sync or rsync tasks, so it
+was folded into a Snapshots page (decided 2026-12-04). A replication section waits until a replication task exists.
 
 - [x] Groundwork: read/write allowlists, a separate write connection with a scoped key, audit log
 - [x] Entra ID sign-in (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only
@@ -34,6 +36,11 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       from the cluster verified the same day on `minivault/remora-scratch`: SMB create (disabled, read-only,
       hidden), edit, enable, disable, delete, all five audited `ok` in the pod log; every other share identical
       before and after)
+- [x] Snapshots page, read-only: periodic snapshot tasks (live), datasets no enabled task covers, and one
+      dataset's snapshots with size and expiry (verified on file03 on 2026-12-04 on the dev server: task on `vault`,
+      gaps `minivault` and `vault/media`, `vault` and `minivault/nvr_frigate` listed)
+- [ ] Snapshot create/delete: needs a snapshot privilege on `remora-writer` and named write methods, so the
+      user's OK first. Rollback only after that, if at all
 
 ### Phase 2 safety rules
 
@@ -87,6 +94,12 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
   outcome as `unknown`. Scrubs, replications etc. are visible only to full admins, so Remora does not show them.
 - Release and API version differ: file03 runs 25.10.8 and its newest API is still v25.10.5. The newest API
   version is read from the unauthenticated `/api/docs/` index (`apiversions.ts`), not from `system.info`.
+- Snapshots: listing all of file03's 339 snapshots takes ~13 s; one dataset's ~1 s, so Remora asks per dataset.
+  `pool.snapshot.query` refuses `extra.retention` without a `limit` (or an id filter), and always adds the
+  dataset's `org.freenas:*` user properties, which the hub drops. A snapshot's `used` is only what it alone
+  holds; snapshots that share space can each show ~0 B while together holding hundreds of GiB (`usedbysnapshots`).
+- `replication.query` returns `encryption_key` and `ssh_credentials`: never select them. There is no
+  `core.get_events` on the versioned endpoint, and the read key may not subscribe to `zettarepl.state`.
 
 ## Development target
 

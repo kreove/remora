@@ -48,7 +48,8 @@ export function formatRelative(epochMs: number | null, now = Date.now()): string
 	const s = Math.round((now - epochMs) / 1000);
 	if (s < 45) return 'just now';
 	if (s < 3600) return `${Math.round(s / 60)} min ago`;
-	if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+	// Hours up to two days: "38 h ago" rather than a misleading "2 d ago".
+	if (s < 2 * 86400) return `${Math.round(s / 3600)} h ago`;
 	return `${Math.round(s / 86400)} d ago`;
 }
 

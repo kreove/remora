@@ -2,7 +2,7 @@
  * Messages the server pushes to the browser over Server-Sent Events (/api/live).
  * Item types are derived from the generated API types, narrowed to the selected fields.
  */
-import type { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
+import type { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
 import type { QueryItem, Result, Selected } from './api/types.ts';
 
 export type Pool = Selected<'pool.query', (typeof POOL_FIELDS)[number]>;
@@ -14,6 +14,31 @@ export type SmbShare = Selected<'sharing.smb.query', (typeof SMB_FIELDS)[number]
 export type NfsShare = Selected<'sharing.nfs.query', (typeof NFS_FIELDS)[number]>;
 export type App = Selected<'app.query', (typeof APP_FIELDS)[number]>;
 export type UpgradeSummary = Result<'app.upgrade_summary'>;
+export type SnapshotTask = Selected<'pool.snapshottask.query', (typeof SNAPSHOT_TASK_FIELDS)[number]>;
+
+/** One snapshot as the browser sees it: flattened from pool.snapshot.query by the hub. */
+export interface SnapshotRow {
+	/** Full name, dataset@snapshot. */
+	name: string;
+	snapshotName: string;
+	dataset: string;
+	/** Epoch ms. */
+	created: number | null;
+	/** Bytes only this snapshot holds (freed if it alone is deleted). */
+	used: number | null;
+	referenced: number | null;
+	/** When TrueNAS will delete it (epoch ms), and what decides that; null: kept until deleted by hand. */
+	expires: number | null;
+	expiresBy: 'task' | 'property' | null;
+	taskId: number | null;
+}
+
+export interface SnapshotListResponse {
+	dataset: string;
+	snapshots: SnapshotRow[];
+	/** True when the dataset has more snapshots than Remora lists. */
+	truncated: boolean;
+}
 
 export type LinkState = 'unconfigured' | 'fixtures' | 'idle' | 'connecting' | 'authenticating' | 'ready' | 'backoff' | 'stopped';
 
@@ -55,6 +80,9 @@ export interface LiveSnapshot {
 	smbShares: SmbShare[];
 	nfsShares: NfsShare[];
 	apps: App[];
+	snapshotTasks: SnapshotTask[];
+	/** Bumped when a snapshot is created or deleted, so open lists reload. */
+	snapshotsVersion: number;
 }
 
 export type LiveMessage =
@@ -67,7 +95,9 @@ export type LiveMessage =
 	| { type: 'realtime'; data: RealtimeSample }
 	| { type: 'datasets-changed'; data: number }
 	| { type: 'shares'; data: { smb: SmbShare[]; nfs: NfsShare[] } }
-	| { type: 'apps'; data: App[] };
+	| { type: 'apps'; data: App[] }
+	| { type: 'snapshot-tasks'; data: SnapshotTask[] }
+	| { type: 'snapshots-changed'; data: { version: number; datasets: string[] } };
 
 export interface DatasetPageResponse {
 	total: number;

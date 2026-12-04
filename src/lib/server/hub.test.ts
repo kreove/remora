@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LiveMessage } from '../live.ts';
-import { Hub } from './hub.ts';
+import { Hub, UnknownDataset } from './hub.ts';
 import { FixtureClient } from './truenas/fixtures.ts';
 
 function fixtureHub(apps: Array<Record<string, unknown>>) {
@@ -80,5 +80,80 @@ describe('Hub: shares and apps', () => {
 		await loaded;
 		await expect(hub.upgradeSummary('rustfs')).resolves.toMatchObject({ latest_version: '1.1.47' });
 		await expect(hub.upgradeSummary('not-installed')).rejects.toThrow('No app named');
+	});
+});
+
+describe('Hub: snapshots', () => {
+	let hub: Hub;
+	afterEach(() => hub?.stop());
+
+	const task = {
+		id: 11,
+		dataset: 'vault',
+		recursive: true,
+		exclude: ['vault/media'],
+		enabled: true,
+		vmware_sync: false,
+		state: { state: 'FINISHED', datetime: { $date: 1796338800000 }, last_snapshot: 'vault@auto-2026-12-04_00-00' }
+	};
+	const snapshot = (dataset: string, name: string, created: number) => ({
+		name: `${dataset}@${name}`,
+		snapshot_name: name,
+		dataset,
+		properties: { creation: { parsed: { $date: created } }, used: { parsed: 0 }, 'org.freenas:description': { parsed: 'private note' } },
+		retention: null
+	});
+
+	function snapshotHub(events: Array<{ t: number; update: Record<string, unknown> }> = []) {
+		const client = new FixtureClient({
+			meta: { apiVersion: 'v25.10.5', recordedAt: '2026-12-04T00:00:00Z', boxVersion: '25.10.8' },
+			calls: [
+				{ method: 'pool.query', params: [], result: [{ id: 1, name: 'vault' }] },
+				{ method: 'pool.snapshottask.query', params: [], result: [task] }
+			],
+			datasets: [],
+			snapshots: [snapshot('vault', 'auto-2026-12-03_00-00', 1796252400000), snapshot('vault', 'auto-2026-12-04_00-00', 1796338800000), snapshot('vault/apps', 'manual', 1)],
+			events: events as never
+		});
+		return new Hub({ client, mode: 'fixtures', host: 'fixtures' });
+	}
+
+	it('keeps the periodic tasks, projected to the selected fields', async () => {
+		hub = snapshotHub();
+		const loaded = snapshotAfterLoad(hub);
+		hub.start();
+		await loaded;
+		expect(hub.snapshot().snapshotTasks).toEqual([{ id: 11, dataset: 'vault', recursive: true, exclude: ['vault/media'], enabled: true, state: task.state }]);
+	});
+
+	it('lists one dataset, newest first, without user properties', async () => {
+		hub = snapshotHub();
+		const loaded = snapshotAfterLoad(hub);
+		hub.start();
+		await loaded;
+		const res = await hub.snapshots('vault');
+		expect(res.snapshots.map((s) => s.snapshotName)).toEqual(['auto-2026-12-04_00-00', 'auto-2026-12-03_00-00']);
+		expect(JSON.stringify(res)).not.toContain('private note');
+	});
+
+	it('refuses datasets outside the data pools and malformed names', async () => {
+		hub = snapshotHub();
+		const loaded = snapshotAfterLoad(hub);
+		hub.start();
+		await loaded;
+		await expect(hub.snapshots('boot-pool/ROOT')).rejects.toBeInstanceOf(UnknownDataset);
+		await expect(hub.snapshots('vault@auto')).rejects.toBeInstanceOf(UnknownDataset);
+	});
+
+	it('tells the browser which dataset a snapshot event touched', async () => {
+		hub = snapshotHub([{ t: 20, update: { msg: 'added', collection: 'pool.snapshot.query', id: 'vault/apps@manual-2', fields: { name: 'vault/apps@manual-2' } } }]);
+		const changed = new Promise<unknown>((resolve) => {
+			hub.listen((m: LiveMessage) => {
+				if (m.type === 'snapshots-changed') resolve(m.data);
+			});
+		});
+		hub.start();
+		await expect(changed).resolves.toEqual({ version: 1, datasets: ['vault/apps'] });
+		expect(hub.snapshot().snapshotsVersion).toBe(1);
 	});
 });

@@ -13,7 +13,18 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { alertsQuery, allDatasetsQuery, appsQuery, LIVE_EVENTS, nfsSharesQuery, poolQuery, recentJobsQuery, smbSharesQuery } from '../src/lib/server/queries.ts';
+import {
+	alertsQuery,
+	allDatasetsQuery,
+	appsQuery,
+	datasetSnapshotsQuery,
+	LIVE_EVENTS,
+	nfsSharesQuery,
+	poolQuery,
+	recentJobsQuery,
+	smbSharesQuery,
+	snapshotTasksQuery
+} from '../src/lib/server/queries.ts';
 import type { CollectionUpdate } from '../src/lib/server/truenas/connection.ts';
 import type { FixtureMeta, RecordedCall, RecordedEvent } from '../src/lib/server/truenas/fixtures.ts';
 import { arg, connectToBox, main } from './lib/box.ts';
@@ -52,16 +63,27 @@ await main(async () => {
 		};
 
 		const info = (await record('system.info', [])) as { version: string };
-		await record('pool.query', poolQuery() as unknown[]);
+		const pools = (await record('pool.query', poolQuery() as unknown[])) as Array<{ name: string }>;
 		await record('alert.list', alertsQuery() as unknown[]);
 		await record('core.get_jobs', recentJobsQuery() as unknown[]);
 		await record('sharing.smb.query', smbSharesQuery() as unknown[]);
 		await record('sharing.nfs.query', nfsSharesQuery() as unknown[]);
 		await record('app.query', appsQuery() as unknown[]);
+		await record('pool.snapshottask.query', snapshotTasksQuery() as unknown[]);
 
 		console.log('  pool.dataset.query (all datasets, selected fields) ...');
 		const datasets = (await conn.call('pool.dataset.query', allDatasetsQuery() as unknown[])) as unknown[];
 		console.log(`  pool.dataset.query: ${datasets.length} datasets`);
+
+		// Snapshots of the data pools (not boot-pool), with the same fields and properties the
+		// page asks for, one pool at a time. The fixture client filters them by dataset.
+		const [, snapshotOptions] = datasetSnapshotsQuery('x') as [unknown, unknown];
+		const snapshots: unknown[] = [];
+		for (const pool of pools) {
+			const rows = (await conn.call('pool.snapshot.query', [[['pool', '=', pool.name]], snapshotOptions])) as unknown[];
+			console.log(`  pool.snapshot.query ${pool.name}: ${rows.length} snapshots`);
+			snapshots.push(...rows);
+		}
 
 		console.log(`Recording push events for ${seconds} s ...`);
 		const events: RecordedEvent[] = [];
@@ -81,6 +103,7 @@ await main(async () => {
 		await write('meta.json', meta);
 		await write('calls.json', calls);
 		await write('datasets.json', scrub(datasets));
+		await write('snapshots.json', scrub(snapshots));
 		await write('events.json', events);
 		console.log(`Wrote fixtures/${apiVersion}/ (review before committing: names of pools, datasets and hosts are kept)`);
 	} finally {

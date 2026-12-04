@@ -35,6 +35,15 @@
 				href: `/apps#app-${encodeURIComponent(String(app.name))}`
 			});
 		}
+		for (const task of live.snapshotTasks) {
+			list.push({
+				id: `snapshots:${task.id}`,
+				title: `Snapshots of ${task.dataset}`,
+				group: 'Snapshots',
+				keywords: 'zfs snapshot periodic task',
+				href: `/snapshots?dataset=${encodeURIComponent(String(task.dataset))}`
+			});
+		}
 		for (const share of live.smbShares) {
 			list.push({
 				id: `smb:${share.id}`,
