@@ -300,6 +300,11 @@ export class Hub {
 		});
 	}
 
+	/** Re-reads shares now, e.g. right after Remora changed one (push events follow too). */
+	refreshShares(): Promise<void> {
+		return this.#loadShares();
+	}
+
 	/** Details of an app's pending upgrade (versions, changelog), on demand. */
 	async upgradeSummary(appName: string) {
 		if (!this.#apps.some((a) => a.name === appName)) throw new Error(`No app named ${appName}`);

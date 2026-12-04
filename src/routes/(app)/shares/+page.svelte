@@ -2,9 +2,30 @@
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getLive } from '#lib/live.svelte.ts';
+	import ShareEditor from '#lib/components/ShareEditor.svelte';
 	import type { NfsShare, SmbShare } from '#lib/live.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
+
+	/** Controls show only for admins while changes are possible; the server checks again on every change. */
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	let editing = $state<{ share: SmbShare | NfsShare | null } | null>(null);
+	let toggling = $state<number | null>(null);
+	let toggleError = $state<string | null>(null);
+
+	async function toggle(share: SmbShare | NfsShare) {
+		const label = kind === 'smb' ? `SMB share '${(share as SmbShare).name}'` : `NFS share ${share.path}`;
+		if (share.enabled && !confirm(`Disable ${label}? Clients lose access until it is enabled again.`)) return;
+		toggling = Number(share.id);
+		toggleError = null;
+		const result = await postJson(`/api/shares/${kind}/${share.id}`, { enabled: !share.enabled });
+		toggling = null;
+		if (!result.ok) toggleError = `${label}: ${result.message}`;
+	}
 
 	type Kind = 'smb' | 'nfs';
 	let kind = $state<Kind>(page.url.searchParams.get('type') === 'nfs' ? 'nfs' : 'smb');
@@ -63,12 +84,20 @@
 		</button>
 	</div>
 	<input type="search" bind:value={filter} placeholder="Filter by name, path, comment…" aria-label="Filter shares" />
+	{#if canWrite}
+		<button type="button" class="new" onclick={() => (editing = { share: null })}>New {kind.toUpperCase()} share</button>
+	{/if}
 </div>
+
+{#if viewer?.isAdmin && !live.connection.writes.enabled}
+	<p class="notice muted">Changes are off: {live.connection.writes.reason}</p>
+{/if}
+{#if toggleError}<p class="notice error" role="alert">{toggleError}</p>{/if}
 
 <div class="panel table">
 	{#if kind === 'smb'}
 		<div class="row head smb" role="row">
-			<span>Name</span><span>Path</span><span>State</span><span>Access</span><span>Hosts</span><span>Comment</span>
+			<span>Name</span><span>Path</span><span>State</span><span>Access</span><span>Hosts</span><span>Comment</span><span></span>
 		</div>
 		{#each smb as share (share.id)}
 			{@const ds = datasetOf(String(share.path))}
@@ -77,20 +106,32 @@
 				<span class="mono path" title={share.path}>
 					{#if ds}<a href="/datasets?q={encodeURIComponent(ds)}">{share.path}</a>{:else}{share.path}{/if}
 				</span>
-				<span>
+				<span class="state">
+					{#if canWrite}
+						<button
+							type="button"
+							class="switch-btn"
+							role="switch"
+							aria-checked={!!share.enabled}
+							aria-label="{share.enabled ? 'Disable' : 'Enable'} share"
+							disabled={toggling === Number(share.id)}
+							onclick={() => toggle(share)}
+						><span></span></button>
+					{/if}
 					<span class="badge {share.enabled ? 'ok' : ''}">{share.enabled ? 'enabled' : 'disabled'}</span>
 					{#if share.locked}<span class="badge warn" title="The dataset is encrypted and locked">locked</span>{/if}
 				</span>
 				<span>{share.readonly ? 'read-only' : 'read/write'}</span>
 				<span class="muted small">{hostsAllow(share)}</span>
 				<span class="muted small comment">{share.comment || '–'}</span>
+				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button>{/if}</span>
 			</div>
 		{:else}
 			<div class="empty">No SMB shares{q ? ` match “${filter}”` : ''}.</div>
 		{/each}
 	{:else}
 		<div class="row head nfs" role="row">
-			<span>Path</span><span>State</span><span>Access</span><span>Clients</span><span>Mapping</span><span>Comment</span>
+			<span>Path</span><span>State</span><span>Access</span><span>Clients</span><span>Mapping</span><span>Comment</span><span></span>
 		</div>
 		{#each nfs as share (share.id)}
 			{@const ds = datasetOf(String(share.path))}
@@ -99,7 +140,18 @@
 					{#if ds}<a href="/datasets?q={encodeURIComponent(ds)}">{share.path}</a>{:else}{share.path}{/if}
 					{#if share.aliases?.length}<span class="muted small"> as {share.aliases.join(', ')}</span>{/if}
 				</span>
-				<span>
+				<span class="state">
+					{#if canWrite}
+						<button
+							type="button"
+							class="switch-btn"
+							role="switch"
+							aria-checked={!!share.enabled}
+							aria-label="{share.enabled ? 'Disable' : 'Enable'} share"
+							disabled={toggling === Number(share.id)}
+							onclick={() => toggle(share)}
+						><span></span></button>
+					{/if}
 					<span class="badge {share.enabled ? 'ok' : ''}">{share.enabled ? 'enabled' : 'disabled'}</span>
 					{#if share.locked}<span class="badge warn" title="The dataset is encrypted and locked">locked</span>{/if}
 				</span>
@@ -107,12 +159,17 @@
 				<span class="muted small clients" title={nfsClients(share)}>{nfsClients(share)}</span>
 				<span class="muted small">{mapping(share)}</span>
 				<span class="muted small comment">{share.comment || '–'}</span>
+				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button>{/if}</span>
 			</div>
 		{:else}
 			<div class="empty">No NFS shares{q ? ` match “${filter}”` : ''}.</div>
 		{/each}
 	{/if}
 </div>
+
+{#if editing}
+	<ShareEditor {kind} share={editing.share} onclose={() => (editing = null)} />
+{/if}
 
 <style>
 	.top {
@@ -168,10 +225,10 @@
 		border-bottom: none;
 	}
 	.row.smb {
-		grid-template-columns: minmax(140px, 1.2fr) minmax(200px, 2fr) 150px 90px minmax(120px, 1.2fr) minmax(120px, 1.5fr);
+		grid-template-columns: minmax(140px, 1.2fr) minmax(200px, 2fr) 170px 90px minmax(120px, 1.2fr) minmax(120px, 1.5fr) 44px;
 	}
 	.row.nfs {
-		grid-template-columns: minmax(220px, 2.2fr) 150px 90px minmax(140px, 1.5fr) minmax(120px, 1fr) minmax(120px, 1.3fr);
+		grid-template-columns: minmax(220px, 2.2fr) 170px 90px minmax(140px, 1.5fr) minmax(120px, 1fr) minmax(120px, 1.3fr) 44px;
 	}
 	.row:not(.head):hover {
 		background: var(--panel-2);
@@ -199,5 +256,78 @@
 	}
 	.small {
 		font-size: 0.82rem;
+	}
+	.new {
+		margin-left: auto;
+		font: inherit;
+		padding: 0.4rem 0.9rem;
+		border-radius: 6px;
+		border: 1px solid var(--accent);
+		background: var(--accent);
+		color: #fff;
+		cursor: pointer;
+	}
+	.notice {
+		margin: -0.4rem 0 0.8rem;
+		font-size: 0.85rem;
+	}
+	.error {
+		color: var(--bad);
+	}
+	.state {
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.switch-btn {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		width: 30px;
+		height: 17px;
+		border-radius: 999px;
+		background: var(--border);
+		position: relative;
+		flex: none;
+		transition: background 0.15s;
+	}
+	.switch-btn span {
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 13px;
+		height: 13px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.15s;
+	}
+	.switch-btn[aria-checked='true'] {
+		background: var(--ok);
+	}
+	.switch-btn[aria-checked='true'] span {
+		transform: translateX(13px);
+	}
+	.switch-btn:disabled {
+		opacity: 0.5;
+		cursor: progress;
+	}
+	.switch-btn:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.actions {
+		text-align: right;
+	}
+	.link {
+		all: unset;
+		cursor: pointer;
+		color: var(--accent);
+		font-size: 0.85rem;
+	}
+	.link:hover {
+		text-decoration: underline;
+	}
+	.link:focus-visible {
+		outline: 2px solid var(--accent);
 	}
 </style>

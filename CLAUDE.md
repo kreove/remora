@@ -20,7 +20,10 @@ Scope decided with the user: **shares and apps first**. Snapshots, replication a
       http://localhost:5173 + 5174/auth/callback. The dev server runs on 5174 because the user's switchboard dev server
       holds 5173. `REMORA_DEV_USER=<name>` in `.env` bypasses sign-in on the dev server only)
 - [ ] Shares page: SMB and NFS shares, live; enable/disable, edit basic settings, create, delete
-      (read-only part done and verified on file03: 18 SMB, 26 NFS shares; writes still to do)
+      (read-only part verified on file03: 18 SMB, 26 NFS shares. Writes built: `shares.ts` validates and whitelists
+      input, endpoints under `/api/shares/{smb,nfs}`, editor dialog, enable switch. Tested against the fake server and
+      over HTTP with sign-in (refused without a write key). Still to verify on file03 with shares on
+      `minivault/remora-scratch` once the user provides the dataset and the write key)
 - [ ] Apps page: state, version, upgrades, live; start, stop, upgrade (shows what the upgrade changes first)
       (read-only part done and verified on file03, including upgrade details; writes still to do.
       `app.query` never selects `config` or `notes`: they can hold credentials)
