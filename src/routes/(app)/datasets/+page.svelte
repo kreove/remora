@@ -2,11 +2,17 @@
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import DatasetEditor from '#lib/components/DatasetEditor.svelte';
 	import { formatBytes, zfsParsed, zfsValue } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { Dataset, DatasetPageResponse } from '#lib/live.ts';
+	import { getViewer } from '#lib/viewer.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+	/** The editor: a dataset to change (name), or a new one below `parent` (name null). */
+	let editing = $state<{ name: string | null; parent?: string } | null>(null);
 
 	const ROW_HEIGHT = 34;
 	const PAGE_SIZE = 200;
@@ -119,6 +125,7 @@
 <div class="top">
 	<h1>Datasets</h1>
 	<input type="search" bind:value={search} placeholder="Filter by name…" aria-label="Filter datasets by name" />
+	{#if canWrite}<button type="button" class="new" onclick={() => (editing = { name: null, parent: query && total === 1 ? (rowAt(0)?.name as string) : '' })}>New dataset</button>{/if}
 	<span class="muted num">{total === null ? (error ? '' : 'Loading…') : `${total.toLocaleString()} datasets`}</span>
 </div>
 
@@ -134,6 +141,7 @@
 		<span role="columnheader" class="r">Ratio</span>
 		<span role="columnheader">Encryption</span>
 		<span role="columnheader">Mountpoint</span>
+		<span role="columnheader"></span>
 	</div>
 	<div
 		class="scroller"
@@ -163,6 +171,11 @@
 							{/if}
 						</span>
 						<span class="mono muted path" title={zfsValue(ds.mountpoint)}>{zfsValue(ds.mountpoint)}</span>
+						<span class="r">
+							{#if canWrite && ds.type === 'FILESYSTEM'}
+								<button type="button" class="edit" onclick={() => (editing = { name })} aria-label="Edit {name}">Edit</button>
+							{/if}
+						</span>
 					{:else}
 						<span class="skeleton"></span>
 					{/if}
@@ -172,6 +185,12 @@
 		{#if total === 0}<div class="empty">No datasets{query ? ` match “${query}”` : ''}.</div>{/if}
 	</div>
 </div>
+
+{#if editing}
+	{#key editing}
+		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} />
+	{/key}
+{/if}
 
 <style>
 	.top {
@@ -191,10 +210,26 @@
 		color: var(--bad);
 		margin-bottom: 1rem;
 	}
+	.new,
+	.edit {
+		font: inherit;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		border-radius: 6px;
+		cursor: pointer;
+	}
+	.new {
+		padding: 0.3rem 0.8rem;
+	}
+	.edit {
+		padding: 0.1rem 0.55rem;
+		font-size: 0.8rem;
+	}
 	.table {
 		padding: 0;
 		overflow-x: auto;
-		--cols: minmax(240px, 3fr) 50px 90px 90px 90px 64px 96px minmax(160px, 2fr);
+		--cols: minmax(240px, 3fr) 50px 90px 90px 90px 64px 96px minmax(160px, 2fr) 56px;
 	}
 	.row {
 		display: grid;
@@ -203,7 +238,7 @@
 		align-items: center;
 		height: 34px;
 		padding: 0 1rem;
-		min-width: 980px;
+		min-width: 1040px;
 	}
 	.head {
 		font-size: 0.75rem;
@@ -218,7 +253,7 @@
 		min-height: 300px;
 		overflow-y: auto;
 		overflow-x: hidden;
-		min-width: 980px;
+		min-width: 1040px;
 		position: relative;
 	}
 	.spacer {

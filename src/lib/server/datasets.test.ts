@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { deleteBlocked, toDatasetDetail } from './datasets.ts';
+
+/** Trimmed from file03's minivault/remora-scratch and minivault/nvr_frigate (2026-12-04). */
+const scratch = {
+	id: 'minivault/remora-scratch',
+	name: 'minivault/remora-scratch',
+	type: 'FILESYSTEM',
+	encrypted: false,
+	locked: false,
+	user_properties: { comments: { parsed: '', rawvalue: '', value: '', source: 'LOCAL', source_info: null } },
+	quota: { parsed: 1073741824, rawvalue: '1073741824', value: '1 GiB', source: 'LOCAL', source_info: null },
+	refquota: { parsed: null, rawvalue: '0', value: null, source: 'DEFAULT', source_info: null },
+	reservation: { parsed: null, rawvalue: '0', value: null, source: 'DEFAULT', source_info: null },
+	refreservation: { parsed: null, rawvalue: '0', value: null, source: 'DEFAULT', source_info: null },
+	compression: { parsed: 'lz4', rawvalue: 'lz4', value: 'LZ4', source: 'INHERITED', source_info: 'minivault' },
+	atime: { parsed: false, rawvalue: 'off', value: 'OFF', source: 'INHERITED', source_info: 'minivault' },
+	readonly: { parsed: false, rawvalue: 'off', value: 'OFF', source: 'DEFAULT', source_info: null },
+	snapdir: { parsed: 'hidden', rawvalue: 'hidden', value: 'HIDDEN', source: 'DEFAULT', source_info: null },
+	used: { parsed: 130944, rawvalue: '130944', value: '127.88 KiB', source: 'NONE', source_info: null },
+	available: { parsed: 1073610880, rawvalue: '1073610880', value: '1023.88 MiB', source: 'NONE', source_info: null },
+	mountpoint: '/mnt/minivault/remora-scratch'
+};
+
+describe('dataset detail', () => {
+	it('reads settings, marks inherited ones, and says what an empty dataset allows', () => {
+		const d = toDatasetDetail({ raw: scratch, children: 0, snapshots: 0, attachments: [] });
+		expect(d.settings).toEqual({
+			comments: '',
+			quota: 1073741824,
+			refquota: null,
+			reservation: null,
+			refreservation: null,
+			compression: 'INHERIT',
+			atime: 'INHERIT',
+			readonly: 'INHERIT',
+			snapdir: 'INHERIT'
+		});
+		expect(d.effective.compression).toEqual({ value: 'LZ4', from: 'minivault' });
+		expect(d.effective.readonly).toEqual({ value: 'OFF', from: null });
+		expect(d.used).toBe(130944);
+		expect(d.mountpoint).toBe('/mnt/minivault/remora-scratch');
+		expect(d.edit_blocked).toBeNull();
+		expect(d.delete_blocked).toBeNull();
+	});
+
+	it('keeps a local setting as its value, not as inherit', () => {
+		const d = toDatasetDetail({ raw: { ...scratch, compression: { value: 'ZSTD', source: 'LOCAL', source_info: null } }, children: 0, snapshots: 0, attachments: [] });
+		expect(d.settings.compression).toBe('ZSTD');
+		expect(d.effective.compression).toBeUndefined();
+	});
+
+	it('refuses to delete what has children, snapshots or users, and pools', () => {
+		const shares = [{ type: 'SMB Share', service: 'cifs', attachments: ['nvr_frigate'] }, { type: 'NFS Share', service: 'nfs', attachments: ['/mnt/minivault/nvr_frigate'] }];
+		expect(toDatasetDetail({ raw: scratch, children: 2, snapshots: 0, attachments: [] }).delete_blocked).toMatch(/2 datasets below/);
+		expect(toDatasetDetail({ raw: scratch, children: 0, snapshots: 1, attachments: [] }).delete_blocked).toMatch(/1 snapshot\./);
+		const used = toDatasetDetail({ raw: scratch, children: 0, snapshots: 0, attachments: shares }).delete_blocked;
+		expect(used).toMatch(/in use: smb share nvr_frigate; nfs share \/mnt\/minivault\/nvr_frigate/);
+		expect(deleteBlocked('minivault', 'FILESYSTEM', false, 0, 0, [])).toMatch(/pool/);
+		expect(deleteBlocked('vault/zv', 'VOLUME', false, 0, 0, [])).toMatch(/volumes/);
+		expect(deleteBlocked('vault/.system', 'FILESYSTEM', false, 0, 0, [])).toMatch(/system dataset/);
+		expect(deleteBlocked('vault/enc', 'FILESYSTEM', true, 0, 0, [])).toMatch(/locked/);
+	});
+
+	it('ignores attachments with no names', () => {
+		const d = toDatasetDetail({ raw: scratch, children: 0, snapshots: 0, attachments: [{ type: 'Kubernetes', service: null, attachments: [] }] });
+		expect(d.attachments).toEqual([]);
+		expect(d.delete_blocked).toBeNull();
+	});
+});

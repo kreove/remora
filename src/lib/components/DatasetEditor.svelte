@@ -1,0 +1,394 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { CHOICES, type ChoiceKey, type DatasetDetail, MIN_QUOTA, parseSize, SIZE_KEYS, type SizeKey, sizeText } from '#lib/datasets.ts';
+	import { formatBytes } from '#lib/format.ts';
+	import { postJson } from '#lib/write.ts';
+
+	interface Props {
+		/** The dataset to edit, or null to create one below `parent`. */
+		name: string | null;
+		parent?: string;
+		onclose: () => void;
+		/** Switch to creating a dataset inside this one. */
+		oncreate?: (parent: string) => void;
+	}
+
+	let { name, parent = '', onclose, oncreate }: Props = $props();
+
+	// svelte-ignore state_referenced_locally
+	const creating = name === null;
+
+	let detail = $state<DatasetDetail | null>(null);
+	let loadError = $state<string | null>(null);
+	let busy = $state(false);
+	let message = $state<string | null>(null);
+	let confirmingDelete = $state(false);
+	let typed = $state('');
+	let dialog: HTMLDialogElement | undefined = $state();
+	let names = $state<string[]>([]);
+
+	// Form state. Sizes are text ("750 GiB"); empty means none.
+	let comments = $state('');
+	let sizes = $state<Record<SizeKey, string>>({ quota: '', refquota: '', reservation: '', refreservation: '' });
+	let choices = $state<Record<ChoiceKey, string>>({ compression: 'INHERIT', atime: 'INHERIT', readonly: 'INHERIT', snapdir: 'INHERIT' });
+	// svelte-ignore state_referenced_locally
+	let parentName = $state(parent);
+	let childName = $state('');
+	let shareType = $state('GENERIC');
+
+	const SIZE_LABELS: Record<SizeKey, { label: string; hint: string }> = {
+		quota: { label: 'Quota', hint: 'most this dataset and everything below it may use' },
+		refquota: { label: 'Quota for this dataset only', hint: 'not counting snapshots or datasets below' },
+		reservation: { label: 'Reservation', hint: 'space kept free for it and what is below' },
+		refreservation: { label: 'Reservation for this dataset only', hint: 'space kept free for its own data' }
+	};
+	const CHOICE_LABELS: Record<ChoiceKey, string> = {
+		compression: 'Compression',
+		atime: 'Update access times',
+		readonly: 'Read-only',
+		snapdir: 'Snapshot folder (.zfs)'
+	};
+	const SHARE_TYPES = [
+		['GENERIC', 'Generic'],
+		['SMB', 'SMB shares'],
+		['NFS', 'NFS shares'],
+		['MULTIPROTOCOL', 'SMB and NFS']
+	];
+
+	function fill(d: DatasetDetail) {
+		detail = d;
+		comments = d.settings.comments;
+		for (const key of SIZE_KEYS) sizes[key] = sizeText(d.settings[key]);
+		for (const key of Object.keys(CHOICES) as ChoiceKey[]) choices[key] = d.settings[key];
+	}
+
+	async function load() {
+		if (name === null) return;
+		try {
+			const res = await fetch(`/api/datasets/item?name=${encodeURIComponent(name)}`);
+			const body = await res.json().catch(() => null);
+			if (!res.ok) throw new Error(body?.message ?? `HTTP ${res.status}`);
+			fill(body as DatasetDetail);
+		} catch (err) {
+			loadError = (err as Error).message;
+		}
+	}
+
+	function options(key: ChoiceKey): Array<{ value: string; label: string }> {
+		const eff = detail?.effective[key];
+		const list = [...CHOICES[key]];
+		const current = detail?.settings[key];
+		if (current && !list.includes(current)) list.push(current);
+		return list.map((value) => ({
+			value,
+			label: value === 'INHERIT' ? (eff ? `Inherit (${eff.value}${eff.from ? ` from ${eff.from}` : ''})` : 'Inherit from the parent') : value
+		}));
+	}
+
+	/** The sizes as bytes, or the first one that can't be read. */
+	function readSizes(keys: readonly SizeKey[]): { values: Partial<Record<SizeKey, number | null>>; bad: string | null } {
+		const values: Partial<Record<SizeKey, number | null>> = {};
+		for (const key of keys) {
+			const v = parseSize(sizes[key]);
+			if (v === undefined) return { values, bad: `${SIZE_LABELS[key].label}: write a size like 750 GiB, or leave it empty for none.` };
+			if (v !== null && (key === 'quota' || key === 'refquota') && v < MIN_QUOTA) return { values, bad: `${SIZE_LABELS[key].label}: at least 1 GiB, or empty for none.` };
+			values[key] = v;
+		}
+		return { values, bad: null };
+	}
+
+	/** Only what differs from the dataset as it is now. */
+	function changes(): { body: Record<string, unknown>; bad: string | null } {
+		const body: Record<string, unknown> = {};
+		const d = detail!;
+		if (comments.trim() !== d.settings.comments) body.comments = comments.trim();
+		const { values, bad } = readSizes(SIZE_KEYS);
+		if (bad) return { body, bad };
+		for (const key of SIZE_KEYS) if (values[key] !== d.settings[key]) body[key] = values[key];
+		for (const key of Object.keys(CHOICES) as ChoiceKey[]) if (choices[key] !== d.settings[key]) body[key] = choices[key];
+		return { body, bad: null };
+	}
+
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		message = null;
+		if (creating) {
+			const { values, bad } = readSizes(['quota']);
+			if (bad) return void (message = bad);
+			const body: Record<string, unknown> = { parent: parentName.trim(), name: childName.trim(), shareType };
+			if (comments.trim()) body.comments = comments.trim();
+			if (values.quota) body.quota = values.quota;
+			if (choices.compression !== 'INHERIT') body.compression = choices.compression;
+			busy = true;
+			const result = await postJson('/api/datasets/create', body);
+			busy = false;
+			if (result.ok) onclose();
+			else message = result.message;
+			return;
+		}
+		const { body, bad } = changes();
+		if (bad) return void (message = bad);
+		if (Object.keys(body).length === 0) return onclose();
+		busy = true;
+		const result = await postJson('/api/datasets/update', { name, ...body });
+		busy = false;
+		if (result.ok) onclose();
+		else message = result.message;
+	}
+
+	async function remove() {
+		busy = true;
+		message = null;
+		const result = await postJson('/api/datasets/delete', { name, confirm: typed });
+		busy = false;
+		if (result.ok) onclose();
+		else message = result.message;
+	}
+
+	$effect(() => {
+		dialog?.showModal();
+		void load();
+		if (creating) {
+			// Dataset names as suggestions for the parent.
+			void fetch('/api/datasets?limit=500')
+				.then((r) => (r.ok ? r.json() : null))
+				.then((d: { rows?: Array<{ name?: unknown; type?: unknown }> } | null) => {
+					names = (d?.rows ?? []).filter((r) => r.type === 'FILESYSTEM').map((r) => String(r.name));
+				})
+				.catch(() => {});
+		}
+		void tick();
+	});
+
+	// svelte-ignore state_referenced_locally
+	const title = creating ? 'New dataset' : `Dataset ${name}`;
+</script>
+
+<dialog bind:this={dialog} oncancel={onclose} aria-labelledby="dataset-editor-title">
+	<form onsubmit={save}>
+		<h2 id="dataset-editor-title">{title}</h2>
+
+		{#if !creating && !detail}
+			<p class={loadError ? 'error' : 'muted'}>{loadError ?? 'Loading…'}</p>
+			<div class="buttons"><span class="spacer"></span><button type="button" onclick={onclose}>Close</button></div>
+		{:else if detail?.edit_blocked}
+			<p class="muted">{detail.edit_blocked}</p>
+			<div class="buttons"><span class="spacer"></span><button type="button" onclick={onclose}>Close</button></div>
+		{:else}
+			{#if creating}
+				<label>
+					Inside
+					<input type="text" bind:value={parentName} required list="dataset-parents" placeholder="pool/dataset" autocomplete="off" spellcheck="false" />
+					<datalist id="dataset-parents">
+						{#each names as n (n)}<option value={n}></option>{/each}
+					</datalist>
+				</label>
+				<label>
+					Name
+					<input type="text" bind:value={childName} required maxlength="128" autocomplete="off" spellcheck="false" />
+				</label>
+				<label>
+					Used for <span class="muted">(sets the permission style)</span>
+					<select bind:value={shareType}>
+						{#each SHARE_TYPES as [value, label] (value)}<option {value}>{label}</option>{/each}
+					</select>
+				</label>
+			{:else if detail}
+				<p class="facts muted">
+					{#if detail.mountpoint}<span class="mono">{detail.mountpoint}</span> · {/if}
+					{detail.used !== null ? `${formatBytes(detail.used)} used` : ''}{detail.available !== null ? `, ${formatBytes(detail.available)} free` : ''}
+					· {detail.children} below · {detail.snapshots} snapshot{detail.snapshots === 1 ? '' : 's'}
+				</p>
+			{/if}
+
+			<label>
+				Comment
+				<input type="text" bind:value={comments} maxlength="1024" />
+			</label>
+
+			{#each creating ? (['quota'] as const) : SIZE_KEYS as key (key)}
+				<label>
+					{SIZE_LABELS[key].label} <span class="muted">({SIZE_LABELS[key].hint})</span>
+					<input type="text" bind:value={sizes[key]} placeholder="none" autocomplete="off" spellcheck="false" />
+				</label>
+			{/each}
+
+			{#if creating}
+				<label>
+					Compression
+					<select bind:value={choices.compression}>
+						{#each CHOICES.compression as value (value)}<option {value}>{value === 'INHERIT' ? 'Inherit from the parent' : value}</option>{/each}
+					</select>
+				</label>
+			{:else}
+				<div class="grid">
+					{#each Object.keys(CHOICES) as key (key)}
+						{@const k = key as ChoiceKey}
+						<label>
+							{CHOICE_LABELS[k]}
+							<select bind:value={choices[k]}>
+								{#each options(k) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+							</select>
+						</label>
+					{/each}
+				</div>
+			{/if}
+
+			{#if message}<p class="error" role="alert">{message}</p>{/if}
+
+			{#if confirmingDelete && detail}
+				<div class="confirm" role="alert">
+					<p>
+						<strong>Delete {detail.name}?</strong> Everything in it is removed
+						{detail.used ? `(${formatBytes(detail.used)} used)` : ''}. This can't be undone, and it has no snapshots to bring it back from.
+					</p>
+					<label>
+						Type the name to confirm
+						<input type="text" bind:value={typed} autocomplete="off" spellcheck="false" placeholder={detail.name} />
+					</label>
+					<div class="buttons">
+						<button type="button" onclick={() => ((confirmingDelete = false), (typed = ''))} disabled={busy}>Keep it</button>
+						<button type="button" class="danger" onclick={remove} disabled={busy || typed !== detail.name}>{busy ? 'Deleting…' : 'Delete dataset'}</button>
+					</div>
+				</div>
+			{:else}
+				<div class="buttons">
+					{#if detail}
+						<button type="button" class="danger-link" onclick={() => (confirmingDelete = true)} disabled={busy || !!detail.delete_blocked} title={detail.delete_blocked ?? undefined}>Delete…</button>
+						{#if oncreate}
+							<button type="button" class="link" onclick={() => oncreate(detail!.name)} disabled={busy}>New dataset inside…</button>
+						{/if}
+					{/if}
+					<span class="spacer"></span>
+					<button type="button" onclick={onclose} disabled={busy}>Cancel</button>
+					<button type="submit" class="primary" disabled={busy}>{busy ? 'Saving…' : creating ? 'Create dataset' : 'Save'}</button>
+				</div>
+				{#if detail?.delete_blocked}<p class="muted small">Can't delete: {detail.delete_blocked}</p>{/if}
+				<p class="muted small">Encryption, permissions (ACLs), record size and other settings are in the TrueNAS UI.</p>
+			{/if}
+		{/if}
+	</form>
+</dialog>
+
+<style>
+	dialog {
+		width: min(560px, calc(100vw - 2rem));
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		background: var(--panel);
+		color: var(--text);
+	}
+	dialog::backdrop {
+		background: #0007;
+	}
+	form {
+		display: grid;
+		gap: 0.8rem;
+		padding: 1.25rem;
+	}
+	h2 {
+		margin: 0;
+		font-size: 1.05rem;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--text);
+		overflow-wrap: anywhere;
+	}
+	label {
+		display: grid;
+		gap: 0.3rem;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	label .muted {
+		font-weight: 400;
+	}
+	input[type='text'],
+	select {
+		font: inherit;
+		font-weight: 400;
+		color: inherit;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 0.45rem 0.6rem;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.8rem;
+	}
+	.facts {
+		margin: 0;
+		font-size: 0.82rem;
+		overflow-wrap: anywhere;
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.spacer {
+		flex: 1;
+	}
+	button {
+		font: inherit;
+		padding: 0.45rem 0.9rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	.danger {
+		background: var(--bad);
+		border-color: var(--bad);
+		color: #fff;
+	}
+	.danger-link,
+	.link {
+		border: none;
+		background: none;
+		padding-left: 0;
+		padding-right: 0.4rem;
+	}
+	.danger-link {
+		color: var(--bad);
+	}
+	.link {
+		color: var(--accent);
+	}
+	.confirm {
+		display: grid;
+		gap: 0.6rem;
+		padding: 0.8rem;
+		border-radius: 6px;
+		border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+		background: color-mix(in srgb, var(--bad) 8%, transparent);
+	}
+	.confirm p {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.error {
+		margin: 0;
+		color: var(--bad);
+		overflow-wrap: anywhere;
+	}
+	.small {
+		margin: 0;
+		font-size: 0.78rem;
+		overflow-wrap: anywhere;
+	}
+</style>

@@ -1,0 +1,142 @@
+/**
+ * Changing, creating and deleting datasets. Only filesystems, and only a handful of settings:
+ * comment, quotas and reservations, compression, atime, read-only and snapshot visibility.
+ * Encryption, ACLs, record size, sync and dedup stay in the official UI.
+ *
+ * Delete is never recursive and never forced, and the server checks (again) that the dataset
+ * has no children, snapshots or users before it asks TrueNAS.
+ */
+import { CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, SIZE_KEYS, type SizeKey } from '../datasets.ts';
+import { InputError } from './shares.ts';
+import { isDatasetName } from './snapshots.ts';
+import type { Actor, Writer } from './writer.ts';
+
+export interface DatasetChanges {
+	comments?: string;
+	quota?: number | null;
+	refquota?: number | null;
+	reservation?: number | null;
+	refreservation?: number | null;
+	compression?: string;
+	atime?: string;
+	readonly?: string;
+	snapdir?: string;
+}
+
+export const SHARE_TYPES = ['GENERIC', 'SMB', 'NFS', 'MULTIPROTOCOL'] as const;
+
+export interface CreateDatasetInput {
+	/** Parent dataset; the new one is `${parent}/${name}`. */
+	parent: string;
+	name: string;
+	shareType: (typeof SHARE_TYPES)[number];
+	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'compression'>;
+}
+
+function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('Expected a JSON object.');
+	const body = raw as Record<string, unknown>;
+	const unknown = Object.keys(body).filter((k) => !allowed.includes(k));
+	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
+	return body;
+}
+
+function datasetName(value: unknown, field: string): string {
+	const name = typeof value === 'string' ? value.trim() : '';
+	if (!isDatasetName(name) || name.includes(' ')) throw new InputError(`${field} is not a dataset name.`);
+	return name;
+}
+
+function size(value: unknown, field: string): number | null {
+	if (value === null || value === 0) return null;
+	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new InputError(`${field} must be a size in bytes, or empty for none.`);
+	if ((field === FIELD_NAMES.quota || field === FIELD_NAMES.refquota) && value < MIN_QUOTA) throw new InputError(`${field} must be at least 1 GiB, or empty for none.`);
+	return value;
+}
+
+const FIELD_NAMES: Record<string, string> = {
+	quota: 'Quota',
+	refquota: 'Quota for the dataset itself',
+	reservation: 'Reservation',
+	refreservation: 'Reservation for the dataset itself'
+};
+
+/** Only fields present are changed. */
+function parseChanges(body: Record<string, unknown>, allowed: readonly string[]): DatasetChanges {
+	const out: DatasetChanges = {};
+	if (allowed.includes('comments') && body.comments !== undefined) {
+		if (typeof body.comments !== 'string') throw new InputError('Comment must be text.');
+		const c = body.comments.trim();
+		if (c.length > 1024) throw new InputError('Comment is longer than 1024 characters.');
+		if (/[\u0000-\u001f]/.test(c)) throw new InputError('Comment must not contain control characters.');
+		out.comments = c;
+	}
+	for (const key of SIZE_KEYS) {
+		if (allowed.includes(key) && body[key] !== undefined) out[key as SizeKey] = size(body[key], FIELD_NAMES[key]!);
+	}
+	for (const key of Object.keys(CHOICES) as ChoiceKey[]) {
+		const v = body[key];
+		if (!allowed.includes(key) || v === undefined) continue;
+		if (typeof v !== 'string' || !CHOICES[key].includes(v)) throw new InputError(`${key} must be one of ${CHOICES[key].join(', ')}.`);
+		out[key] = v;
+	}
+	return out;
+}
+
+const EDITABLE = ['comments', ...SIZE_KEYS, ...Object.keys(CHOICES)];
+
+export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: DatasetChanges } {
+	const body = asObject(raw, ['name', ...EDITABLE]);
+	const name = datasetName(body.name, 'Dataset');
+	if (isProtectedDataset(name)) throw new InputError('Remora leaves system datasets alone.');
+	const changes = parseChanges(body, EDITABLE);
+	if (Object.keys(changes).length === 0) throw new InputError('Nothing to change.');
+	return { name, changes };
+}
+
+export function parseCreateDatasetInput(raw: unknown): CreateDatasetInput {
+	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'compression']);
+	const parent = datasetName(body.parent, 'Parent');
+	if (isProtectedDataset(parent)) throw new InputError('Remora leaves system datasets alone.');
+	const name = typeof body.name === 'string' ? body.name.trim() : '';
+	if (!isDatasetComponent(name) || name.startsWith('.')) throw new InputError('A dataset name uses letters, digits and _ . : - only (no spaces or /), and starts with a letter or digit.');
+	const shareType = body.shareType === undefined ? 'GENERIC' : body.shareType;
+	if (!SHARE_TYPES.includes(shareType as never)) throw new InputError(`Type must be one of ${SHARE_TYPES.join(', ')}.`);
+	const changes = parseChanges(body, ['comments', 'quota', 'compression']);
+	return { parent, name, shareType: shareType as CreateDatasetInput['shareType'], changes };
+}
+
+export function parseDeleteDatasetInput(raw: unknown): { name: string } {
+	const body = asObject(raw, ['name', 'confirm']);
+	const name = datasetName(body.name, 'Dataset');
+	if (!name.includes('/')) throw new InputError('Remora never deletes a pool.');
+	if (isProtectedDataset(name)) throw new InputError('Remora leaves system datasets alone.');
+	if (body.confirm !== name) throw new InputError('Type the dataset name to confirm.');
+	return { name };
+}
+
+/** What TrueNAS's update call takes: the keys it names, `comments` for the comment, sizes in bytes. */
+function toParams(changes: DatasetChanges): Record<string, unknown> {
+	const p: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(changes)) {
+		// reservations take 0 for "none"; the quotas take null
+		p[k] = v === null && (k === 'reservation' || k === 'refreservation') ? 0 : v;
+	}
+	return p;
+}
+
+export function updateDataset(writer: Writer, actor: Actor, name: string, changes: DatasetChanges) {
+	// The audit names the settings changed, never their values.
+	return writer.run(actor, 'pool.dataset.update', [name, toParams(changes)], `dataset ${name} (${Object.keys(changes).join(', ')})`);
+}
+
+export function createDataset(writer: Writer, actor: Actor, input: CreateDatasetInput) {
+	const name = `${input.parent}/${input.name}`;
+	const data = { name, type: 'FILESYSTEM' as const, share_type: input.shareType, create_ancestors: false, ...toParams(input.changes) };
+	return writer.run(actor, 'pool.dataset.create', [data], `dataset ${name}`);
+}
+
+/** No options set: not recursive, not forced. */
+export function deleteDataset(writer: Writer, actor: Actor, name: string) {
+	return writer.run(actor, 'pool.dataset.delete', [name, { recursive: false, force: false }], `dataset ${name}`);
+}

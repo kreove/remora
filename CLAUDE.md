@@ -46,6 +46,15 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
 - [x] Snapshot create/delete (user's OK 2026-12-04 for both; verified on the dev server the same day on
       `minivault/remora-scratch`: "Snapshot now" created `manual-2026-12-04_16-30`, select + Delete removed it, four
       audit entries; a stale name gets 409, boot-pool 404, extra fields 400). No rollback, no clone
+- [x] Dataset editor (user's OK 2026-12-04 for edit, create and delete; key roles `DATASET_WRITE` + `DATASET_DELETE`,
+      added by the user the same day). Verified on file03 on 2026-12-04 on the dev server, on
+      `minivault/remora-scratch` only: create `kid` (comment, quota, ZSTD, SMB type) and `kid/sub`; delete of `kid`
+      refused while `sub` existed (409); edit of comment, quotas, reservation, compression, atime, read-only,
+      snapdir and resetting them to inherit/none; `sub` deleted through the UI with the name typed back, then
+      `kid`; eleven audit entries, no values in them. Filesystems only; create one filesystem under a parent (no
+      encryption); delete only an empty one (no children, no snapshots, nothing from `pool.dataset.attachments`),
+      never recursive or forced, never a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota
+      or refquota under 1 GiB (Remora checks it first); a child shows its parent's comment (comments inherit)
 
 ### Phase 2 safety rules
 
@@ -57,11 +66,13 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
   (`TRUENAS_WRITE_API_KEY`, user `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only
   `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE`, `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with it), and since 2026-12-04
   `SNAPSHOT_WRITE` + `SNAPSHOT_DELETE`. `SNAPSHOT_WRITE` would also allow `pool.snapshot.rollback` in TrueNAS: keep
-  it off the allowlist. Never root, never a full admin.
+  it off the allowlist. `DATASET_WRITE` likewise allows rename, set_quota, change_key, promote, lock/unlock and
+  more: only `pool.dataset.create`, `update` and `delete` are on the list (`DATASET_DELETE` for the last). Never
+  root, never a full admin.
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
   only together with the feature that needs it, after checking its effect on the pinned API version. Anything
-  outside shares, apps and snapshot create/delete (datasets, pools, rollback, users, system settings) needs the
-  user's OK first.
+  outside shares, apps, snapshot create/delete and dataset create/update/delete (pools, rollback, rename,
+  encryption, users, system settings) needs the user's OK first.
 - **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters.
   The writer records `requested` before each call and refuses the change if that entry can't be written to
   `REMORA_AUDIT_FILE`; keep it that way. TrueNAS also keeps its own record of `remora-writer`'s calls for 7 days.
@@ -108,6 +119,13 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
   `pool.snapshot.query` refuses `extra.retention` without a `limit` (or an id filter), and always adds the
   dataset's `org.freenas:*` user properties, which the hub drops. A snapshot's `used` is only what it alone
   holds; snapshots that share space can each show ~0 B while together holding hundreds of GiB (`usedbysnapshots`).
+- **Dataset queries:** `~` filters are Python `re.match`, anchored at the start, so a substring search needs `.*` in
+  front (`datasetFilters`). `count: true` ignores the filters and counts every dataset, so counting matches or
+  descendants means listing `select: ['id']` and taking the length (`datasetCountQuery`, `datasetDescendantsQuery`).
+  Both bugs hid behind the fixture engine until it was made to behave the same way. A dataset's comment is under
+  `user_properties.comments` (query with `retrieve_user_props: true`). `pool.dataset.attachments` lists shares, apps
+  and so on that use a dataset (read key may call it); `pool.dataset.snapshot_count` is cheap. A name that doesn't
+  exist makes those two fail obscurely, so check it with the dataset query first.
 - `replication.query` returns `encryption_key` and `ssh_credentials`: never select them. There is no
   `core.get_events` on the versioned endpoint, and the read key may not subscribe to `zettarepl.state`.
 

@@ -1,0 +1,117 @@
+/**
+ * Turns the dataset queries into what the editor shows, and decides what may be changed or
+ * deleted. A dataset is deletable only when it is empty of everything that could be lost
+ * or break: children, snapshots, and anything TrueNAS says uses it (shares, apps, VMs).
+ */
+import { type ChoiceKey, type DatasetDetail, type DatasetSettings, isProtectedDataset } from '../datasets.ts';
+import { zfsParsed } from '../format.ts';
+
+interface Prop {
+	parsed?: unknown;
+	value?: unknown;
+	source?: unknown;
+	source_info?: unknown;
+}
+
+function prop(raw: unknown): Prop | null {
+	return raw && typeof raw === 'object' ? (raw as Prop) : null;
+}
+
+function bytes(raw: unknown): number | null {
+	const v = zfsParsed(raw);
+	const n = typeof v === 'string' ? Number(v) : v;
+	return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+const CHOICE_KEYS: ChoiceKey[] = ['compression', 'atime', 'readonly', 'snapdir'];
+
+export interface DatasetFacts {
+	raw: unknown;
+	children: number;
+	snapshots: number;
+	attachments: unknown;
+}
+
+export function toAttachments(raw: unknown): DatasetDetail['attachments'] {
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.map((a) => {
+			const o = (a ?? {}) as { type?: unknown; attachments?: unknown };
+			const names = Array.isArray(o.attachments) ? o.attachments.map(String) : [];
+			return { type: String(o.type ?? 'Something'), names };
+		})
+		.filter((a) => a.names.length > 0);
+}
+
+export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
+	const d = (facts.raw ?? {}) as Record<string, unknown>;
+	const name = String(d.name ?? d.id ?? '');
+	const type = String(d.type ?? 'FILESYSTEM');
+	const comments = prop((d.user_properties as Record<string, unknown> | undefined)?.comments);
+	const settings: DatasetSettings = {
+		comments: typeof comments?.value === 'string' ? comments.value : '',
+		quota: bytes(d.quota),
+		refquota: bytes(d.refquota),
+		reservation: bytes(d.reservation),
+		refreservation: bytes(d.refreservation),
+		compression: 'INHERIT',
+		atime: 'INHERIT',
+		readonly: 'INHERIT',
+		snapdir: 'INHERIT'
+	};
+	const effective: DatasetDetail['effective'] = {};
+	for (const key of CHOICE_KEYS) {
+		const p = prop(d[key]);
+		const value = String(p?.value ?? '').toUpperCase();
+		if (!value) continue;
+		// DEFAULT is a value nobody set: on a child that is the same as inheriting (TrueNAS reports it so after an INHERIT).
+		if ((p?.source === 'INHERITED' || p?.source === 'DEFAULT') && name.includes('/')) {
+			settings[key] = 'INHERIT';
+			effective[key] = { value, from: typeof p.source_info === 'string' ? p.source_info : null };
+		} else {
+			settings[key] = value;
+		}
+	}
+	const attachments = toAttachments(facts.attachments);
+	const mountpoint = prop(d.mountpoint) ? zfsText(d.mountpoint) : typeof d.mountpoint === 'string' ? d.mountpoint : null;
+	return {
+		name,
+		type,
+		mountpoint,
+		used: bytes(d.used),
+		available: bytes(d.available),
+		encrypted: Boolean(d.encrypted),
+		locked: Boolean(d.locked),
+		settings,
+		effective,
+		children: facts.children,
+		snapshots: facts.snapshots,
+		attachments,
+		edit_blocked: editBlocked(name, type, Boolean(d.locked)),
+		delete_blocked: deleteBlocked(name, type, Boolean(d.locked), facts.children, facts.snapshots, attachments)
+	};
+}
+
+function zfsText(raw: unknown): string | null {
+	const v = prop(raw)?.value;
+	return typeof v === 'string' && v ? v : null;
+}
+
+export function editBlocked(name: string, type: string, locked: boolean): string | null {
+	if (type !== 'FILESYSTEM') return 'Only filesystems can be changed here, not volumes.';
+	if (isProtectedDataset(name)) return 'This is a system dataset; Remora leaves it alone.';
+	if (locked) return 'This dataset is locked (encrypted); unlock it first.';
+	return null;
+}
+
+export function deleteBlocked(name: string, type: string, locked: boolean, children: number, snapshots: number, attachments: DatasetDetail['attachments']): string | null {
+	const edit = editBlocked(name, type, locked);
+	if (edit) return edit;
+	if (!name.includes('/')) return 'This is a pool, not a dataset. Remora never deletes a pool.';
+	if (children > 0) return `It has ${children} dataset${children === 1 ? '' : 's'} below it. Delete those first.`;
+	if (snapshots > 0) return `It has ${snapshots} snapshot${snapshots === 1 ? '' : 's'}. Delete those first (on the Snapshots page).`;
+	if (attachments.length) {
+		return `It is in use: ${attachments.map((a) => `${a.type.toLowerCase()} ${a.names.slice(0, 3).join(', ')}${a.names.length > 3 ? ` and ${a.names.length - 3} more` : ''}`).join('; ')}.`;
+	}
+	return null;
+}

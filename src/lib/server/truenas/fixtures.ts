@@ -101,14 +101,16 @@ export function localQuery(rows: Row[], filters: unknown[], options: Record<stri
 						pattern = pattern.slice(4);
 						flags = 'i';
 					}
-					return typeof actual === 'string' && new RegExp(pattern, flags).test(actual);
+					// Python's re.match, as TrueNAS does: anchored at the start of the value.
+					return typeof actual === 'string' && new RegExp(`^(?:${pattern})`, flags).test(actual);
 				}
 				default:
 					return true;
 			}
 		})
 	);
-	if (options.count) return out.length;
+	// TrueNAS 25.10 quirk, seen on file03: `count: true` counts every row and ignores the filters.
+	if (options.count) return rows.length;
 	const orderBy = (options.order_by as string[] | undefined) ?? [];
 	for (const key of [...orderBy].reverse()) {
 		const desc = key.startsWith('-');

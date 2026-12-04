@@ -27,6 +27,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'core.get_jobs',
 	'pool.query',
 	'pool.dataset.query',
+	// the dataset editor: what uses a dataset, and how many snapshots it has
+	'pool.dataset.attachments',
+	'pool.dataset.snapshot_count',
 	// shares (phase 2)
 	'sharing.smb.query',
 	'sharing.nfs.query',
@@ -58,7 +61,12 @@ const WRITES = {
 	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE). Never
 	// pool.snapshot.rollback, although SNAPSHOT_WRITE would allow it: it destroys newer data.
 	'pool.snapshot.create': { job: false, action: 'create snapshot' },
-	'pool.snapshot.delete': { job: false, action: 'delete snapshot' }
+	'pool.snapshot.delete': { job: false, action: 'delete snapshot' },
+	// Datasets (user's OK 2026-12-04: edit, create, delete; key roles DATASET_WRITE + DATASET_DELETE).
+	// DATASET_WRITE also allows rename, set_quota, change_key, promote and more: none of those are listed.
+	'pool.dataset.create': { job: false, action: 'create dataset' },
+	'pool.dataset.update': { job: false, action: 'change dataset' },
+	'pool.dataset.delete': { job: false, action: 'delete dataset' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

@@ -41,6 +41,27 @@ export const DATASET_FIELDS = [
 	'mountpoint'
 ] as const;
 
+/** One dataset in the editor. `user_properties` holds the comment. */
+export const DATASET_DETAIL_FIELDS = [
+	'id',
+	'name',
+	'type',
+	'encrypted',
+	'locked',
+	'used',
+	'available',
+	'mountpoint',
+	'quota',
+	'refquota',
+	'reservation',
+	'refreservation',
+	'compression',
+	'atime',
+	'readonly',
+	'snapdir',
+	'user_properties'
+] as const;
+
 /** From system.info, for the header. */
 export const SYSTEM_FIELDS = ['version', 'hostname', 'uptime_seconds', 'physmem', 'model', 'cores', 'ecc_memory'] as const;
 

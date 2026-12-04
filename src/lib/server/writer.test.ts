@@ -14,7 +14,7 @@ describe('allowlists', () => {
 		expect(isReadMethod('sharing.smb.update')).toBe(false);
 		expect(isWriteMethod('sharing.smb.update')).toBe(true);
 		expect(isWriteMethod('sharing.smb.query')).toBe(false);
-		expect(isWriteMethod('pool.dataset.delete')).toBe(false);
+		expect(isWriteMethod('pool.dataset.rename')).toBe(false);
 		expect(isWriteMethod('auth.login_with_api_key')).toBe(true);
 	});
 });

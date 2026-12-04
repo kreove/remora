@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setAuditSink } from './audit.ts';
+import { createDataset, deleteDataset, parseCreateDatasetInput, parseDeleteDatasetInput, parseUpdateDatasetInput, updateDataset } from './dataset-writes.ts';
+import { InputError } from './shares.ts';
+import { isReadMethod, isWriteMethod } from './truenas/allowlist.ts';
+import { TrueNASConnection, type Logger } from './truenas/connection.ts';
+import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
+import { Writer } from './writer.ts';
+
+describe('dataset input', () => {
+	it('takes only the settings the editor offers, for one named dataset', () => {
+		expect(parseUpdateDatasetInput({ name: 'minivault/nvr_frigate', quota: 805306368000, compression: 'ZSTD', comments: ' cameras ' })).toEqual({
+			name: 'minivault/nvr_frigate',
+			changes: { quota: 805306368000, compression: 'ZSTD', comments: 'cameras' }
+		});
+		expect(parseUpdateDatasetInput({ name: 'vault/x', quota: null, refquota: 0 }).changes).toEqual({ quota: null, refquota: null });
+		for (const extra of ['recordsize', 'sync', 'deduplication', 'acltype', 'encryption', 'user_properties', 'volsize']) {
+			expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota: null, [extra]: 'x' })).toThrow(new RegExp(`Not accepted here: ${extra}`));
+		}
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x' })).toThrow(/Nothing to change/);
+	});
+
+	it('refuses bad values, bad names and system datasets', () => {
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', compression: 'LZ5' })).toThrow(/compression must be one of/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', snapdir: 'yes' })).toThrow(InputError);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota: '750G' })).toThrow(/size in bytes/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota: -1 })).toThrow(/size in bytes/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota: 1.5 })).toThrow(/size in bytes/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', refquota: 536870912 })).toThrow(/at least 1 GiB/);
+		expect(parseUpdateDatasetInput({ name: 'vault/x', reservation: 536870912 }).changes).toEqual({ reservation: 536870912 });
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', comments: 5 })).toThrow(/Comment must be text/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', comments: 'a\nb' })).toThrow(/control characters/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/@snap', quota: null })).toThrow(/not a dataset name/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/.system', quota: null })).toThrow(/system datasets/);
+		expect(() => parseUpdateDatasetInput({ quota: null })).toThrow(/not a dataset name/);
+	});
+
+	it('creates one filesystem under a parent, with a few settings', () => {
+		expect(parseCreateDatasetInput({ parent: 'minivault/remora-scratch', name: 'kid', comments: 'test', quota: 1073741824, compression: 'LZ4' })).toEqual({
+			parent: 'minivault/remora-scratch',
+			name: 'kid',
+			shareType: 'GENERIC',
+			changes: { comments: 'test', quota: 1073741824, compression: 'LZ4' }
+		});
+		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x', shareType: 'SMB' }).shareType).toBe('SMB');
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'a/b' })).toThrow(/letters, digits/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: '.hidden' })).toThrow(/letters, digits/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', shareType: 'APPS' })).toThrow(/Type must be/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault/.system', name: 'x' })).toThrow(/system datasets/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', encryption: true })).toThrow(/Not accepted here: encryption/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', reservation: 1 })).toThrow(/Not accepted here: reservation/);
+	});
+
+	it('deletes one named dataset, only when its name is typed back, never a pool', () => {
+		expect(parseDeleteDatasetInput({ name: 'vault/x', confirm: 'vault/x' })).toEqual({ name: 'vault/x' });
+		expect(() => parseDeleteDatasetInput({ name: 'vault/x' })).toThrow(/Type the dataset name/);
+		expect(() => parseDeleteDatasetInput({ name: 'vault/x', confirm: 'vault/y' })).toThrow(/Type the dataset name/);
+		expect(() => parseDeleteDatasetInput({ name: 'vault', confirm: 'vault' })).toThrow(/never deletes a pool/);
+		expect(() => parseDeleteDatasetInput({ name: 'vault/ix-apps', confirm: 'vault/ix-apps' })).toThrow(/system datasets/);
+		expect(() => parseDeleteDatasetInput({ name: 'vault/x', confirm: 'vault/x', recursive: true })).toThrow(/Not accepted here: recursive/);
+	});
+
+	it('allows create, update and delete on the write connection, and nothing else about datasets', () => {
+		for (const m of ['pool.dataset.create', 'pool.dataset.update', 'pool.dataset.delete']) {
+			expect(isWriteMethod(m)).toBe(true);
+			expect(isReadMethod(m)).toBe(false);
+		}
+		for (const m of ['pool.dataset.rename', 'pool.dataset.set_quota', 'pool.dataset.promote', 'pool.dataset.change_key', 'pool.dataset.destroy_snapshots', 'pool.dataset.lock', 'pool.dataset.unlock']) {
+			expect(isWriteMethod(m)).toBe(false);
+			expect(isReadMethod(m)).toBe(false);
+		}
+		expect(isReadMethod('pool.dataset.attachments')).toBe(true);
+		expect(isReadMethod('pool.dataset.snapshot_count')).toBe(true);
+	});
+});
+
+describe('dataset writes against a fake TrueNAS', () => {
+	const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+	const actor = { id: 'oid-1', name: 'Kim' };
+	let server: FakeTrueNAS;
+	let conn: TrueNASConnection;
+	let writer: Writer;
+	let audit: string[];
+
+	beforeEach(async () => {
+		server = await FakeTrueNAS.start();
+		server.apiKey = 'write-key';
+		server.handlers.set('pool.dataset.update', () => ({}));
+		server.handlers.set('pool.dataset.create', () => ({}));
+		server.handlers.set('pool.dataset.delete', () => true);
+		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
+		conn.start();
+		await conn.waitUntilReady(2000);
+		writer = new Writer({ client: conn, authConfigured: true });
+		audit = [];
+		setAuditSink((l) => audit.push(l));
+	});
+
+	afterEach(async () => {
+		await conn.stop();
+		await server.close();
+		setAuditSink((l) => console.log(l));
+	});
+
+	it('updates with only the changed settings, and audits their names but not their values', async () => {
+		await updateDataset(writer, actor, 'minivault/remora-scratch', { quota: null, reservation: null, comments: 'secret-looking text' });
+		expect(server.calls.at(-1)).toEqual({ method: 'pool.dataset.update', params: ['minivault/remora-scratch', { quota: null, reservation: 0, comments: 'secret-looking text' }] });
+		const last = audit.at(-1)!;
+		expect(last).toContain('dataset minivault/remora-scratch (quota, reservation, comments)');
+		expect(last).not.toContain('secret-looking');
+		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
+	});
+
+	it('creates a filesystem without ancestors, encryption options or anything unnamed', async () => {
+		await createDataset(writer, actor, { parent: 'minivault/remora-scratch', name: 'kid', shareType: 'SMB', changes: { compression: 'LZ4', quota: 2147483648 } });
+		expect(server.calls.at(-1)).toEqual({
+			method: 'pool.dataset.create',
+			params: [{ name: 'minivault/remora-scratch/kid', type: 'FILESYSTEM', share_type: 'SMB', create_ancestors: false, compression: 'LZ4', quota: 2147483648 }]
+		});
+	});
+
+	it('deletes one dataset, not recursively and not forced', async () => {
+		await deleteDataset(writer, actor, 'minivault/remora-scratch/kid');
+		expect(server.calls.at(-1)).toEqual({ method: 'pool.dataset.delete', params: ['minivault/remora-scratch/kid', { recursive: false, force: false }] });
+		expect(audit.at(-1)).toContain('"target":"dataset minivault/remora-scratch/kid","outcome":"ok"');
+	});
+});

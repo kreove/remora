@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -37,9 +37,12 @@ function escapeRegex(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** TrueNAS filters use Python regexes; `(?i)` makes the match case-insensitive. */
+/**
+ * TrueNAS filters use Python regexes, matched from the start of the name (re.match), so a
+ * substring search needs `.*` in front. `(?i)` makes the match case-insensitive.
+ */
 export function datasetFilters(search?: string): unknown[] {
-	return search?.trim() ? [['name', '~', `(?i)${escapeRegex(search.trim())}`]] : [];
+	return search?.trim() ? [['name', '~', `(?i).*${escapeRegex(search.trim())}`]] : [];
 }
 
 const datasetExtra = { flat: true, retrieve_user_props: false, properties: DATASET_PROPERTIES };
@@ -51,13 +54,51 @@ export function datasetPageQuery(page: DatasetPage): Params<'pool.dataset.query'
 	];
 }
 
+/**
+ * How many datasets match. `count: true` ignores the filters (it counts every dataset), so a
+ * search lists the matching ids and counts those. Use with {@link datasetTotal}.
+ */
 export function datasetCountQuery(search?: string): Params<'pool.dataset.query'> {
-	return [datasetFilters(search), { count: true, extra: datasetExtra }];
+	if (search?.trim()) return [datasetFilters(search), { select: ['id'], extra: datasetExtra }];
+	return [[], { count: true, extra: datasetExtra }];
+}
+
+export function datasetTotal(result: unknown): number {
+	return Array.isArray(result) ? result.length : Number(result) || 0;
 }
 
 /** Every dataset with the table's fields, for recording fixtures. */
 export function allDatasetsQuery(): Params<'pool.dataset.query'> {
 	return [[], { select: [...DATASET_FIELDS], order_by: ['name'], extra: datasetExtra }];
+}
+
+/** ZFS properties the editor reads for one dataset. */
+export const DATASET_DETAIL_PROPERTIES = [
+	'type',
+	'used',
+	'available',
+	'mountpoint',
+	'encryption',
+	'quota',
+	'refquota',
+	'reservation',
+	'refreservation',
+	'compression',
+	'atime',
+	'readonly',
+	'snapdir'
+];
+
+const datasetDetailExtra = { flat: true, retrieve_user_props: true, properties: DATASET_DETAIL_PROPERTIES };
+
+/** One dataset with everything the editor shows. By exact id. */
+export function datasetDetailQuery(name: string): Params<'pool.dataset.query'> {
+	return [[['id', '=', name]], { select: [...DATASET_DETAIL_FIELDS], extra: datasetDetailExtra }];
+}
+
+/** The datasets below this one, any depth. Listed, not counted: `count: true` ignores the filter. */
+export function datasetDescendantsQuery(name: string): Params<'pool.dataset.query'> {
+	return [[['id', '^', `${name}/`]], { select: ['id'], extra: { flat: true, retrieve_user_props: false, properties: ['type'] } }];
 }
 
 export function smbSharesQuery(): Params<'sharing.smb.query'> {

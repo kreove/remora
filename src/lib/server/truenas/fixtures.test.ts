@@ -12,9 +12,13 @@ describe('localQuery', () => {
 	it('orders, pages and selects', () => {
 		expect(localQuery(rows, [], { order_by: ['name'], offset: 1, limit: 1, select: ['name'] })).toEqual([{ name: 'vault' }]);
 	});
-	it('supports case-insensitive regex filters and count', () => {
-		expect(localQuery(rows, [['name', '~', '(?i)BACKUP']], { count: true })).toBe(1);
-		expect(localQuery(rows, [['pool', '=', 'vault']], { count: true })).toBe(2);
+	it('matches regexes from the start, like Python re.match on TrueNAS', () => {
+		expect(localQuery(rows, [['name', '~', '(?i)BACKUP']], { select: ['id'] })).toEqual([]);
+		expect(localQuery(rows, [['name', '~', '(?i).*BACKUP']], { select: ['id'] })).toEqual([{ id: 'minivault/Backups' }]);
+		expect(localQuery(rows, [['pool', '=', 'vault']], { select: ['id'] })).toHaveLength(2);
+	});
+	it('counts every row whatever the filters, as file03 does', () => {
+		expect(localQuery(rows, [['pool', '=', 'vault']], { count: true })).toBe(3);
 	});
 });
 

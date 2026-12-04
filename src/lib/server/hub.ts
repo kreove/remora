@@ -28,7 +28,10 @@ import {
 	alertsQuery,
 	appsQuery,
 	datasetCountQuery,
+	datasetDescendantsQuery,
+	datasetDetailQuery,
 	datasetPageQuery,
+	datasetTotal,
 	datasetSnapshotsQuery,
 	LIVE_EVENTS,
 	MAX_SNAPSHOTS_PER_DATASET,
@@ -41,6 +44,8 @@ import {
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import type { DatasetDetail } from '../datasets.ts';
+import { toDatasetDetail } from './datasets.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
@@ -255,7 +260,7 @@ export class Hub {
 				rpc(client, 'pool.dataset.query', datasetPageQuery(page)),
 				rpc(client, 'pool.dataset.query', datasetCountQuery(page.search))
 			]);
-			return { total: Number(total) || 0, offset: page.offset, rows: rows as DatasetPageResponse['rows'] };
+			return { total: datasetTotal(total), offset: page.offset, rows: rows as DatasetPageResponse['rows'] };
 		})();
 		this.#datasetCache.set(key, { at: Date.now(), value });
 		value.catch(() => this.#datasetCache.delete(key));
@@ -282,6 +287,32 @@ export class Hub {
 		this.#snapshotCache.set(dataset, { at: Date.now(), value });
 		value.catch(() => this.#snapshotCache.delete(dataset));
 		return value;
+	}
+
+	/**
+	 * One dataset as the editor needs it, read fresh (never cached: the editor decides on it).
+	 * Throws UnknownDataset when it doesn't exist on the box's pools.
+	 */
+	async datasetDetail(name: string): Promise<DatasetDetail> {
+		const client = this.#requireClient();
+		this.assertDataset(name);
+		// The dataset first: the other calls fail with obscure errors for a name that doesn't exist.
+		const rows = await rpc(client, 'pool.dataset.query', datasetDetailQuery(name));
+		const raw = Array.isArray(rows) ? rows[0] : undefined;
+		if (!raw) throw new UnknownDataset(`No dataset ${name} on this box's pools`);
+		const [children, snapshots, attachments] = await Promise.all([
+			rpc(client, 'pool.dataset.query', datasetDescendantsQuery(name)),
+			rpc(client, 'pool.dataset.snapshot_count', [name]),
+			rpc(client, 'pool.dataset.attachments', [name])
+		]);
+		return toDatasetDetail({ raw, children: datasetTotal(children), snapshots: Number(snapshots) || 0, attachments });
+	}
+
+	/** After Remora created, changed or deleted a dataset: drop cached pages and tell the browsers now. */
+	datasetsChangedByWrite(): void {
+		this.#datasetsVersion++;
+		this.#datasetCache.clear();
+		this.#broadcast({ type: 'datasets-changed', data: this.#datasetsVersion });
 	}
 
 	/** Throws UnknownDataset unless the name is well-formed and on one of the box's pools (not boot-pool). */
