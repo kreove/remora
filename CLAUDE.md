@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.10.0** (Files-page export, snapshot clone, Users page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 66acda6, pinned `0.10.0@sha256:af9ea63a…`; rollout fine, `Synced Healthy`, 36 mounts with only scratch `rw`, `REMORA_FILES_EXPORT_HOSTS` set, `/healthz` 200, `/users` asks for sign-in, an unauthenticated write gets 401).
+**Released and running: 0.11.0** (group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 83b9215, pinned `0.11.0@sha256:7f490db0…`; rollout fine, `Synced Healthy`, 3 mounts at start with only scratch `rw`, a walk of `/files` reaches 36 of 37 datasets (not `vergeos/datastore2`, `mounted: NO` on file03), `/healthz` 200, unauthenticated writes get 401). Since k8s commit 31625c1 the Deployment has 3 NFS volumes, not 36 (see "Files page").
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -339,3 +339,4 @@ noted. Digests are abbreviated.
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
 | 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | 0a34253 |
 | 0.10.0 (12-05) | Files-page export from the dataset editor, snapshot clone (badge, origin), Users page with account create/edit/delete; CI-published | af9ea63a | 66acda6 |
+| 0.11.0 (12-05) | Group management on the Users page, user/group picker in the ACL editor, mirror-mounted Files page (3 volumes, export-only), unreachable-dataset hint; CI-published | 7f490db0 | 83b9215 |
