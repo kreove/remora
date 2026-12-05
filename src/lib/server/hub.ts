@@ -34,6 +34,7 @@ import {
 	datasetPageQuery,
 	datasetTotal,
 	datasetSnapshotsQuery,
+	groupsQuery,
 	LIVE_EVENTS,
 	MAX_SNAPSHOTS_PER_DATASET,
 	nfsSharesQuery,
@@ -42,10 +43,13 @@ import {
 	smbSharesQuery,
 	snapshotTasksQuery,
 	upgradeSummaryQuery,
+	usersQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import type { DatasetDetail } from '../datasets.ts';
+import { toAccounts } from './accounts.ts';
+import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
@@ -289,6 +293,13 @@ export class Hub {
 		this.#snapshotCache.set(dataset, { at: Date.now(), value });
 		value.catch(() => this.#snapshotCache.delete(dataset));
 		return value;
+	}
+
+	/** Every user and group, read fresh (a person is looking at the page to see what is true now). No password hashes. */
+	async accounts(): Promise<AccountsResponse> {
+		const client = this.#requireClient();
+		const [users, groups] = await Promise.all([rpc(client, 'user.query', usersQuery()), rpc(client, 'group.query', groupsQuery())]);
+		return toAccounts(users, groups, Date.now());
 	}
 
 	/**

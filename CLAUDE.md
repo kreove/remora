@@ -26,6 +26,11 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Files** (admins only): Explorer-style browser with real file operations over NFS, folder/selection zip
   download, preview pane (Alt+P), permissions and owner and access control lists (see "Files page").
 - **Audit** (admins only): durable audit log.
+- **Users** (admins only): local, directory and system accounts and groups with what each can do (admin roles, sudo,
+  SMB, shell, SSH password, 2FA, locked, password age) and notes on what deserves a look. Create, edit (name, SMB,
+  locked, groups, password) and delete **sharing accounts only** (see "User administration limits"). Verified on file03 (2026-12-05, `remora-writer` has
+  `ACCOUNT_WRITE`): a no-password throwaway user created, edited (name, locked, group) and deleted with its group, all audited,
+  nothing left behind. **Not exercised live:** setting a password and SMB access (no password is typed in tests).
 - **Sign-in**: Entra ID (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only.
 - **Warnings** (banners on every page, or admin-only where stated): pool capacity (80% amber, 90% red; `vault` is
   at 96%), TrueNAS certificate expiry (30 days before), Entra client secret expiry (45 days before; admins only).
@@ -52,7 +57,7 @@ Open items (none started):
   any new key with `auth.me` before using it. Writes use a separate key (`TRUENAS_WRITE_API_KEY`, user
   `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only these roles: `SHARING_SMB_WRITE`,
   `SHARING_NFS_WRITE`, `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with it), `SNAPSHOT_WRITE` + `SNAPSHOT_DELETE`,
-  `DATASET_WRITE` + `DATASET_DELETE`, `FILESYSTEM_ATTRS_WRITE`. Several roles allow more in TrueNAS than Remora
+  `DATASET_WRITE` + `DATASET_DELETE`, `FILESYSTEM_ATTRS_WRITE`, and, since 2026-12-05, `ACCOUNT_WRITE` (not there when 0.9.0 shipped). Several roles allow more in TrueNAS than Remora
   lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows rename, hold and
   release (not listed; rollback and clone are, see their limits below); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
   `pool.dataset.create`, `update`, `delete` are listed); `FILESYSTEM_ATTRS_WRITE` also allows setacl, acltemplate
@@ -87,6 +92,20 @@ Open items (none started):
   `POST /api/snapshots/rollback`, `routes/(app)/snapshots`. Test it only on scratch: snapshot, change something in
   scratch on file03 (the live site's Files page), roll back, check it is gone, delete the snapshots. Rollback of
   scratch took under a second; the NFS export kept working.
+- **User administration limits** (user's OK 2026-12-05: create, edit, delete users): `user.create`, `user.update`,
+  `user.delete` only. `ACCOUNT_WRITE` also allows group.*, privilege.*, any user's password, sudo, shell, SSH keys and API
+  keys, so a mistake here could hand out control of the box: the line is `user-writes.ts` + `userManageBlocked` /
+  `groupAssignBlockedIn` (`lib/accounts.ts`). **Remora only manages sharing accounts:** local, not builtin/immutable, no roles
+  (through any group), no sudo, no login shell, no SSH password. New users get `/usr/sbin/nologin`, `/var/empty`, no home;
+  never sent: sudo, sshpubkey, ssh_password_enabled, email, userns_idmap, random_password, shell/home changes, a primary-group
+  change, group.* or privilege.*. Only full name, SMB, locked, additional groups and password change; a user may be put only in
+  local, non-builtin groups with no roles/sudo that are not the primary group of an account Remora doesn't manage
+  (existing memberships stay). SMB needs a password. UID from 1000 up or automatic. Delete: typed username, refused with
+  API keys, optional removal of the user's *own* group (named like the user) only. Every check runs on a freshly read
+  list (`Blocked` = 409). **Passwords:** from the form only, sent once, never logged, audited, stored or returned; `Writer.run`
+  takes `redact` and scrubs them from error text before the audit log and the browser. The audit target names fields
+  ("password"), not values. Test with `password_disabled` (no-password) accounts so no password is typed in a test; never
+  touch the existing accounts. Code: `user-writes.ts`, `/api/users/{create,update,delete}`, `routes/(app)/users`.
 - **Snapshot clone limits** (user's OK 2026-12-05): `pool.snapshot.clone` is sent as `{snapshot, dataset_dst}` and
   nothing else (no `dataset_properties`: the clone takes the snapshot's; never promoted, which is not listed). Any
   snapshot of a freshly read list may be cloned. Source and parent must be ordinary, unlocked, **unencrypted**
@@ -109,6 +128,16 @@ Open items (none started):
   needs a confirmation. Plain `chown` when only owner/group change (the jobs run through TrueNAS).
 - **Apps:** upgrades go to the exact summary version and never send `values`; `config`/`notes` are never fetched,
   job results never leave the server.
+
+## Users page
+
+`user.query` and `group.query` on the read key (`ACCOUNT_READ` is in READONLY_ADMIN), admins only (`routes/(app)/users`,
+`hub.accounts()`, `lib/server/accounts.ts`, `lib/accounts.ts`). Read fresh on each load, no cache. **Never select**
+`unixhash`, `smbhash`, `password_history` (hashes) or `sshpubkey`: `USER_FIELDS` is the list and a test checks no hash
+can come out. `group.query` fails with a bare `'name'` error when `order_by` is `name`, so both lists are sorted in code. A user lists
+group **ids** (`groups`) and a group lists user **ids** (`users`, local members only); the primary group is an object
+with `bsdgrp_group`. file03 has 158 users (6 local non-system, 97 from the directory, 55 system) and 203 groups.
+Account writes: see "User administration limits" in the safety rules.
 
 ## Files page
 

@@ -14,6 +14,7 @@ import type { Params, Result } from '../api/types.ts';
 import { audit, auditStatus, AuditUnavailable, type AuditEntry } from './audit.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import { WRITE_METHODS, type WriteMethodName } from './truenas/allowlist.ts';
+import { TrueNASError } from './truenas/connection.ts';
 
 export interface Actor {
 	id: string;
@@ -21,6 +22,21 @@ export interface Actor {
 }
 
 export type WriteAvailability = { enabled: true } | { enabled: false; reason: string };
+
+/**
+ * Replaces any of `secrets` in an error's text. TrueNAS's validation messages can echo what was sent, and a
+ * password must not end up in the audit log or in the browser. Other errors pass through unchanged.
+ */
+export function scrubError(err: unknown, secrets: readonly string[]): unknown {
+	const list = secrets.filter((s) => s.length > 0);
+	if (!list.length || !(err instanceof Error)) return err;
+	const scrub = (text: string) => list.reduce((t, s) => t.split(s).join('[hidden]'), text);
+	if (scrub(err.message) === err.message && !(err instanceof TrueNASError && err.reason && scrub(err.reason) !== err.reason)) return err;
+	if (err instanceof TrueNASError) {
+		return new TrueNASError(err.method, { code: err.code, message: scrub(err.message), data: { ...(err.errname ? { errname: err.errname } : {}), reason: scrub(err.reason ?? err.message) } });
+	}
+	return new Error(scrub(err.message));
+}
 
 export class WriteRefused extends Error {
 	override name = 'WriteRefused';
@@ -104,7 +120,9 @@ export class Writer {
 		actor: Actor,
 		method: M,
 		params: Params<M>,
-		target: string
+		target: string,
+		/** Strings (passwords) that must never appear in the audit log or in a thrown error. */
+		redact: readonly string[] = []
 	): Promise<{ result: Result<M>; jobId?: number }> {
 		const spec = WRITE_METHODS.get(method);
 		if (!spec) throw new WriteRefused(`${method} is not a write method`);
@@ -126,8 +144,9 @@ export class Writer {
 			record({ ...base, outcome: spec.job ? 'started' : 'ok', ...(jobId !== undefined ? { jobId } : {}) });
 			if (jobId !== undefined) this.#jobs.set(jobId, { base, at: Date.now() });
 			return { result, ...(jobId !== undefined ? { jobId } : {}) };
-		} catch (err) {
-			record({ ...base, outcome: 'failed', error: (err as Error).message });
+		} catch (raw) {
+			const err = scrubError(raw, redact) as Error;
+			record({ ...base, outcome: 'failed', error: err.message });
 			throw err;
 		}
 	}

@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, GROUP_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -117,6 +117,15 @@ export function appsQuery(): Params<'app.query'> {
 
 export function upgradeSummaryQuery(appName: string): Params<'app.upgrade_summary'> {
 	return [appName, { app_version: 'latest' }];
+}
+
+export function usersQuery(): Params<'user.query'> {
+	// no order_by: sorted by the caller (group.query fails on order_by name)
+	return [[], { select: [...USER_FIELDS] }];
+}
+
+export function groupsQuery(): Params<'group.query'> {
+	return [[], { select: [...GROUP_FIELDS] }];
 }
 
 export function snapshotTasksQuery(): Params<'pool.snapshottask.query'> {

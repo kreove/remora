@@ -42,7 +42,10 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// snapshots (phase 2): periodic snapshot tasks, and one dataset's snapshots at a time
 	'pool.snapshottask.query',
 	'pool.snapshot.query',
-	'app.upgrade_summary'
+	'app.upgrade_summary',
+	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
+	'user.query',
+	'group.query'
 ]);
 
 export interface WriteMethod {
@@ -73,6 +76,12 @@ const WRITES = {
 	// with the snapshot and the new dataset's name, never dataset_properties (see snapshot-writes.ts). promote
 	// stays unlisted, so a clone stays tied to its snapshot.
 	'pool.snapshot.clone': { job: false, action: 'clone snapshot' },
+	// Accounts (user's OK 2026-12-05: create, edit, delete users; key role ACCOUNT_WRITE, which would also allow group.*,
+	// privilege.* and user shell/ssh/sudo/API-key changes: none of those are listed, and user-writes.ts never sends them).
+	// Only login-less sharing accounts are ever touched (no roles, sudo, shell or SSH). Passwords never reach the audit log.
+	'user.create': { job: false, action: 'create user' },
+	'user.update': { job: false, action: 'change user' },
+	'user.delete': { job: false, action: 'delete user' },
 	// Datasets (user's OK 2026-12-04: edit, create, delete; key roles DATASET_WRITE + DATASET_DELETE).
 	// DATASET_WRITE also allows rename, set_quota, change_key, promote and more: none of those are listed.
 	'pool.dataset.create': { job: false, action: 'create dataset' },

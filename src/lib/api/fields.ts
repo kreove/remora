@@ -63,6 +63,40 @@ export const DATASET_DETAIL_FIELDS = [
 	'user_properties'
 ] as const;
 
+/**
+ * Users, for the Users page (admins only). **Never** `unixhash`, `smbhash` or `password_history` (password hashes),
+ * and not `sshpubkey` (not a secret, but long and not shown). Counts only for API keys and sudo commands.
+ */
+export const USER_FIELDS = [
+	'id',
+	'uid',
+	'username',
+	'full_name',
+	'builtin',
+	'local',
+	'immutable',
+	'locked',
+	'smb',
+	'shell',
+	'home',
+	'email',
+	'group',
+	'groups',
+	'roles',
+	'password_disabled',
+	'password_change_required',
+	'password_age',
+	'last_password_change',
+	'twofactor_auth_configured',
+	'ssh_password_enabled',
+	'sudo_commands',
+	'sudo_commands_nopasswd',
+	'api_keys'
+] as const;
+
+/** Groups, for the Users page. */
+export const GROUP_FIELDS = ['id', 'gid', 'name', 'builtin', 'local', 'immutable', 'smb', 'roles', 'users', 'sudo_commands', 'sudo_commands_nopasswd'] as const;
+
 /** From system.info, for the header. */
 export const SYSTEM_FIELDS = ['version', 'hostname', 'uptime_seconds', 'physmem', 'model', 'cores', 'ecc_memory'] as const;
 
