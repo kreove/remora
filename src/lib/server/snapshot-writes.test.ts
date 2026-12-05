@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink } from './audit.ts';
 import { InputError } from './shares.ts';
-import { createSnapshot, deleteSnapshot, MAX_DELETE, parseCreateSnapshotInput, parseDeleteSnapshotsInput, parseRollbackInput, rollbackBlocked, rollbackSnapshot } from './snapshot-writes.ts';
+import {
+	cloneBlocked,
+	cloneSnapshot,
+	createSnapshot,
+	deleteSnapshot,
+	MAX_DELETE,
+	parseCloneInput,
+	parseCreateSnapshotInput,
+	parseDeleteSnapshotsInput,
+	parseRollbackInput,
+	rollbackBlocked,
+	rollbackSnapshot
+} from './snapshot-writes.ts';
 import { isReadMethod, isWriteMethod } from './truenas/allowlist.ts';
 import { TrueNASConnection, type Logger } from './truenas/connection.ts';
 import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
@@ -41,11 +53,13 @@ describe('snapshot input', () => {
 		expect(() => parseDeleteSnapshotsInput({ names: ['vault@a'], recursive: true })).toThrow(/Not accepted here: recursive/);
 	});
 
-	it('allows create, delete and rollback on the write connection, nothing else about snapshots, and keeps reads apart', () => {
+	it('allows create, delete, rollback and clone on the write connection, nothing else about snapshots, and keeps reads apart', () => {
 		expect(isWriteMethod('pool.snapshot.create')).toBe(true);
 		expect(isWriteMethod('pool.snapshot.delete')).toBe(true);
 		expect(isWriteMethod('pool.snapshot.rollback')).toBe(true);
-		for (const m of ['pool.snapshot.clone', 'pool.snapshot.rename', 'pool.snapshot.hold', 'pool.snapshot.release', 'pool.snapshot.update']) expect(isWriteMethod(m)).toBe(false);
+		expect(isWriteMethod('pool.snapshot.clone')).toBe(true);
+		for (const m of ['pool.snapshot.rename', 'pool.snapshot.hold', 'pool.snapshot.release', 'pool.snapshot.update', 'pool.dataset.promote']) expect(isWriteMethod(m)).toBe(false);
+		expect(isReadMethod('pool.snapshot.clone')).toBe(false);
 		expect(isReadMethod('pool.snapshot.create')).toBe(false);
 		expect(isReadMethod('pool.snapshot.rollback')).toBe(false);
 	});
@@ -74,6 +88,45 @@ describe('snapshot input', () => {
 		expect(() => parseRollbackInput(null)).toThrow(InputError);
 	});
 
+	it('clones a snapshot to a new name under a dataset of the same pool', () => {
+		expect(parseCloneInput({ name: 'minivault/remora-scratch@manual-1', parent: 'minivault/remora-scratch', newName: 'copy-1' })).toEqual({
+			snapshot: 'minivault/remora-scratch@manual-1',
+			dataset: 'minivault/remora-scratch',
+			parent: 'minivault/remora-scratch',
+			target: 'minivault/remora-scratch/copy-1'
+		});
+		// the parent may be anywhere in the pool, including the pool itself
+		expect(parseCloneInput({ name: 'minivault/a@s', parent: 'minivault', newName: 'b' }).target).toBe('minivault/b');
+	});
+
+	it('refuses other pools, options, bad names and system datasets for a clone', () => {
+		const ok = { name: 'minivault/a@s', parent: 'minivault', newName: 'b' };
+		for (const extra of [{ dataset_properties: { mountpoint: '/x' } }, { recursive: true }, { promote: true }, { dataset_dst: 'vault/x' }]) {
+			expect(() => parseCloneInput({ ...ok, ...extra })).toThrow(/Not accepted here/);
+		}
+		expect(() => parseCloneInput({ ...ok, parent: 'vault/x' })).toThrow("stays in the pool of its snapshot (minivault)");
+		expect(() => parseCloneInput({ ...ok, parent: 'vault' })).toThrow(/stays in the pool/);
+		for (const newName of ['', 'a/b', 'has space', '.hidden', '-x', 'a@b', 'x'.repeat(129)]) expect(() => parseCloneInput({ ...ok, newName })).toThrow(InputError);
+		expect(() => parseCloneInput({ ...ok, newName: undefined })).toThrow(InputError);
+		expect(() => parseCloneInput({ ...ok, parent: 'minivault/x y' })).toThrow(/Pick the dataset/);
+		expect(() => parseCloneInput({ ...ok, parent: 'minivault/.system' })).toThrow(/system datasets/);
+		expect(() => parseCloneInput({ ...ok, parent: 'minivault/ix-apps' })).toThrow(/system datasets/);
+		expect(() => parseCloneInput({ ...ok, name: 'minivault/.system/cores@s' })).toThrow(/system datasets/);
+		expect(() => parseCloneInput({ ...ok, name: 'minivault/a' })).toThrow(/Not a snapshot name/);
+		expect(() => parseCloneInput({ ...ok, name: 'minivault/a@b@c' })).toThrow(/Not a snapshot name/);
+		expect(() => parseCloneInput({ parent: 'minivault', newName: 'b' })).toThrow(/Pick a snapshot/);
+		expect(() => parseCloneInput([])).toThrow(InputError);
+	});
+
+	it('does not clone from or into a blocked or encrypted dataset', () => {
+		const fine = { name: 'a/b', encrypted: false, edit_blocked: null };
+		expect(cloneBlocked(fine, { ...fine, name: 'a' })).toBeNull();
+		expect(cloneBlocked({ ...fine, encrypted: true }, fine)).toContain("a/b is encrypted");
+		expect(cloneBlocked(fine, { name: 'a/c', encrypted: true, edit_blocked: null })).toContain("a/c is encrypted");
+		expect(cloneBlocked({ ...fine, edit_blocked: 'It is locked.' }, fine)).toContain("a/b: It is locked");
+		expect(cloneBlocked(fine, { name: 'a/c', encrypted: false, edit_blocked: 'Only filesystems can be changed here, not volumes.' })).toContain("a/c: Only filesystems");
+	});
+
 	it('only goes back to the newest snapshot', () => {
 		const list = [{ name: 'a/b@3' }, { name: 'a/b@2' }, { name: 'a/b@1' }];
 		expect(rollbackBlocked('a/b@3', list)).toBeNull();
@@ -98,6 +151,7 @@ describe('snapshot writes against a fake TrueNAS', () => {
 		server.handlers.set('pool.snapshot.create', ([data]) => ({ name: `${(data as { dataset: string }).dataset}@${(data as { name: string }).name}` }));
 		server.handlers.set('pool.snapshot.delete', () => true);
 		server.handlers.set('pool.snapshot.rollback', () => null);
+		server.handlers.set('pool.snapshot.clone', () => true);
 		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
 		conn.start();
 		await conn.waitUntilReady(2000);
@@ -129,6 +183,16 @@ describe('snapshot writes against a fake TrueNAS', () => {
 		expect(server.calls.at(-1)).toEqual({ method: 'pool.snapshot.rollback', params: ['minivault/remora-scratch@manual-1'] });
 		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
 		expect(audit.at(-1)).toContain('"target":"rollback to minivault/remora-scratch@manual-1"');
+	});
+
+	it('clones with exactly the snapshot and the new dataset, no properties, and audits it', async () => {
+		await cloneSnapshot(writer, actor, parseCloneInput({ name: 'minivault/remora-scratch@manual-1', parent: 'minivault/remora-scratch', newName: 'copy-1' }));
+		expect(server.calls.at(-1)).toEqual({
+			method: 'pool.snapshot.clone',
+			params: [{ snapshot: 'minivault/remora-scratch@manual-1', dataset_dst: 'minivault/remora-scratch/copy-1' }]
+		});
+		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
+		expect(audit.at(-1)).toContain('"target":"clone minivault/remora-scratch@manual-1 to minivault/remora-scratch/copy-1"');
 	});
 
 	it('does not call TrueNAS when the audit entry cannot be written', async () => {

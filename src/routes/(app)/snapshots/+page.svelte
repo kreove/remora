@@ -204,7 +204,47 @@
 		actionNote = null;
 		confirming = false;
 		rollingBack = null;
+		cloning = null;
 		creating = true;
+	}
+
+	// --- clone: a new dataset from one snapshot, in the same pool ------------------------------
+	let cloning = $state.raw<SnapshotRow | null>(null);
+	let cloneParent = $state('');
+	let cloneName = $state('');
+	const canClone = $derived(canWrite && !!selected);
+	const clonePool = $derived(cloning ? cloning.dataset.split('/')[0] : '');
+	/** Datasets of the snapshot's pool, for the parent picker. */
+	const cloneParents = $derived((datasets ?? []).map((d) => d.name).filter((n) => n.split('/')[0] === clonePool && !n.split('/').some((p) => p.startsWith('.') || p === 'ix-applications' || p === 'ix-apps')));
+	const cloneTarget = $derived(cloneParent.trim() && cloneName.trim() ? `${cloneParent.trim()}/${cloneName.trim()}` : null);
+
+	function openClone(snap: SnapshotRow): void {
+		creating = false;
+		confirming = false;
+		rollingBack = null;
+		actionError = null;
+		actionNote = null;
+		const parts = snap.dataset.split('/');
+		cloneParent = parts.length > 1 ? parts.slice(0, -1).join('/') : snap.dataset;
+		const base = parts[parts.length - 1]!;
+		cloneName = `${base}-clone-${snap.snapshotName}`.replace(/[^A-Za-z0-9_.:-]+/g, '-').slice(0, 128);
+		cloning = snap;
+	}
+
+	async function clone(): Promise<void> {
+		if (!cloning) return;
+		busy = true;
+		actionError = null;
+		const snap = cloning;
+		const r = await postJson<{ dataset: string }>('/api/snapshots/clone', { name: snap.name, parent: cloneParent.trim(), newName: cloneName.trim() });
+		busy = false;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		cloning = null;
+		actionNote = `Cloned ${snap.name} to ${r.data.dataset}.`;
+		reloadKey++;
 	}
 
 	// --- rollback: only to the newest snapshot, with the dataset name typed again --------------
@@ -217,6 +257,7 @@
 
 	async function openRollback(snap: SnapshotRow): Promise<void> {
 		creating = false;
+		cloning = null;
 		confirming = false;
 		actionError = null;
 		actionNote = null;
@@ -427,6 +468,33 @@
 			</div>
 		</div>
 	{/if}
+	{#if cloning}
+		<form class="panel form" onsubmit={(e) => { e.preventDefault(); void clone(); }}>
+			<p>
+				<strong>Clone {cloning.name}?</strong>
+				This makes a new dataset that starts as a copy of {cloning.dataset} at {dateTime(cloning.created)}. Nothing in {cloning.dataset} changes.
+			</p>
+			<label class="name">
+				<span class="muted small">Put it under</span>
+				<input class="mono" bind:value={cloneParent} list="clone-parents" autocomplete="off" spellcheck="false" aria-label="Parent dataset" />
+				<datalist id="clone-parents">{#each cloneParents as n (n)}<option value={n}></option>{/each}</datalist>
+			</label>
+			<label class="name">
+				<span class="muted small">Name of the new dataset</span>
+				<input class="mono" bind:value={cloneName} autocomplete="off" spellcheck="false" aria-label="New dataset name" />
+			</label>
+			{#if cloneTarget}<p class="muted small">Creates <span class="mono">{cloneTarget}</span>, in pool {clonePool}.</p>{/if}
+			<ul>
+				<li>It takes no space at first; it grows as it differs from the snapshot.</li>
+				<li>The snapshot can't be deleted while the clone exists. Delete the clone first (dataset editor) to free it again.</li>
+				<li>It is not shared, and not on the Files page: that is the dataset editor's job afterwards.</li>
+			</ul>
+			<div class="buttons">
+				<button type="button" onclick={() => (cloning = null)} disabled={busy}>Cancel</button>
+				<button type="submit" class="primary" disabled={busy || !cloneTarget}>{busy ? 'Cloning…' : 'Clone'}</button>
+			</div>
+		</form>
+	{/if}
 	{#if canWrite && pickedRows.length && !confirming}
 		<div class="selbar">
 			<span>{pickedRows.length} selected</span>
@@ -471,6 +539,9 @@
 					{#if canWrite}<span><input type="checkbox" checked={picked.has(snap.name)} onchange={() => toggle(snap.name)} aria-label="Select {snap.snapshotName}" /></span>{/if}
 					<span class="snapname">
 						<span class="mono ellipsis" title={snap.name}>{snap.snapshotName}</span>
+						{#if canClone}
+							<button type="button" class="link-btn" onclick={() => openClone(snap)} disabled={busy} title="New dataset from this snapshot">Clone…</button>
+						{/if}
 						{#if canWrite && i === 0 && canRollback}
 							<button type="button" class="link-btn" onclick={() => openRollback(snap)} disabled={busy} title="Return {snap.dataset} to this snapshot">Roll back…</button>
 						{/if}

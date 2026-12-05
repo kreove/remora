@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { CHOICES, type ChoiceKey, type DatasetDetail, MIN_QUOTA, parseSize, SIZE_KEYS, type SizeKey, sizeText } from '#lib/datasets.ts';
+	import type { FilesAccess } from '#lib/files-access.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
 
@@ -69,8 +70,48 @@
 			const body = await res.json().catch(() => null);
 			if (!res.ok) throw new Error(body?.message ?? `HTTP ${res.status}`);
 			fill(body as DatasetDetail);
+			void loadAccess();
 		} catch (err) {
 			loadError = (err as Error).message;
+		}
+	}
+
+	// The Files page needs an export on file03 and a mount in the pod; this shows which is missing.
+	let access = $state<FilesAccess | null>(null);
+	let exporting = $state(false);
+	let accessNote = $state<string | null>(null);
+	let accessError = $state<string | null>(null);
+	let copied = $state(false);
+
+	async function loadAccess() {
+		if (name === null) return;
+		try {
+			const res = await fetch(`/api/datasets/files-access?name=${encodeURIComponent(name)}`);
+			access = res.ok ? ((await res.json()) as FilesAccess) : null;
+		} catch {
+			access = null;
+		}
+	}
+
+	async function makeExport() {
+		exporting = true;
+		accessError = null;
+		accessNote = null;
+		const result = await postJson<{ share: number | null; hosts: string[] }>('/api/datasets/files-export', { name });
+		exporting = false;
+		if (!result.ok) return void (accessError = result.message);
+		accessNote = `Exported read-only to ${result.data.hosts.join(', ')}${result.data.share !== null ? ` (NFS share ${result.data.share})` : ''}.`;
+		await loadAccess();
+	}
+
+	async function copySnippet() {
+		if (!access?.snippet) return;
+		try {
+			await navigator.clipboard.writeText(access.snippet);
+			copied = true;
+			setTimeout(() => (copied = false), 2000);
+		} catch {
+			accessError = 'Could not copy; select the text and copy it.';
 		}
 	}
 
@@ -234,6 +275,44 @@
 				</div>
 			{/if}
 
+			{#if !creating && access?.configured && !access.blocked}
+				<section class="access" aria-label="Files page">
+					<strong>Files page</strong>
+					{#if access.mounted}
+						<p class="small">
+							Visible on the Files page{#if access.export}: NFS share {access.export.id}, {access.export.ro ? 'read-only' : 'read-write'}{/if}.
+						</p>
+					{:else}
+						{#if access.export}
+							<p class="small">
+								Exported as NFS share {access.export.id} ({access.export.ro ? 'read-only' : 'read-write'}{access.export.enabled ? '' : ', switched off'}). The Remora pod doesn't mount it yet, so it
+								isn't on the Files page.
+							</p>
+						{:else}
+							<p class="small">Not on the Files page: file03 has no NFS export of this dataset for the cluster nodes.</p>
+							{#if access.hosts.length}
+								<div class="buttons">
+									<button type="button" onclick={makeExport} disabled={exporting || busy}>{exporting ? 'Exporting…' : 'Create read-only export'}</button>
+									<span class="muted small">for {access.hosts.join(', ')}, no user mapping</span>
+								</div>
+							{:else}
+								<p class="muted small">Remora can make the export once REMORA_FILES_EXPORT_HOSTS lists the cluster nodes. Or make it on the Shares page.</p>
+							{/if}
+						{/if}
+						{#if access.snippet}
+							<p class="muted small">
+								Then the pod needs a volume for it: add this to the Remora Deployment in the k8s repo (<span class="mono">gitops/management-cluster/apps/remora/deployment.yaml</span>). After the sync the
+								pod restarts and the dataset shows up. Remora can't do this part.
+							</p>
+							<pre class="snippet">{access.snippet}</pre>
+							<div class="buttons"><button type="button" onclick={copySnippet}>{copied ? 'Copied' : 'Copy'}</button></div>
+						{/if}
+					{/if}
+					{#if accessNote}<p class="small ok-text" role="status">{accessNote}</p>{/if}
+					{#if accessError}<p class="error" role="alert">{accessError}</p>{/if}
+				</section>
+			{/if}
+
 			{#if message}<p class="error" role="alert">{message}</p>{/if}
 
 			{#if confirmingDelete && detail}
@@ -385,6 +464,28 @@
 		margin: 0;
 		color: var(--bad);
 		overflow-wrap: anywhere;
+	}
+	.access {
+		display: grid;
+		gap: 0.5rem;
+		padding: 0.7rem 0.8rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--panel-2);
+		font-size: 0.85rem;
+	}
+	.snippet {
+		margin: 0;
+		padding: 0.5rem 0.6rem;
+		border-radius: 6px;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		font-family: var(--mono);
+		font-size: 0.78rem;
+		overflow-x: auto;
+	}
+	.ok-text {
+		color: var(--ok);
 	}
 	.small {
 		margin: 0;

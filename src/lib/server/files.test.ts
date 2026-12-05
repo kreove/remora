@@ -361,3 +361,22 @@ describe('friendly errors', () => {
 		expect(friendlyError(Object.assign(new Error('x'), { code: 'EROFS' }), '/vault/media').message).toMatch(/read-only mount/);
 	});
 });
+
+describe('isMountPoint', () => {
+	it('is true for a folder on another filesystem than its parent, false for a plain folder, null for none', async () => {
+		const s = await FileStore.open(dir, { deviceOf: (p, st) => (path.basename(p) === 'mounted' ? 99 : st.dev) });
+		await mkdir(path.join(dir, 'pool/mounted'), { recursive: true });
+		await mkdir(path.join(dir, 'pool/plain'));
+		await put('pool/file.txt');
+		expect(await s.isMountPoint('/pool/mounted')).toBe(true);
+		expect(await s.isMountPoint('/pool/plain')).toBe(false);
+		expect(await s.isMountPoint('/pool/file.txt')).toBe(false);
+		expect(await s.isMountPoint('/pool/missing')).toBeNull();
+		expect(await s.isMountPoint('/')).toBe(false);
+	});
+
+	it('refuses a path that leaves the root', async () => {
+		const s = await FileStore.open(dir);
+		await expect(s.isMountPoint('/../outside')).rejects.toThrow();
+	});
+});

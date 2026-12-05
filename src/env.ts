@@ -72,6 +72,11 @@ export const variables = defineEnvVars({
 		description:
 			'Set to true in the cluster: the Files page then writes only inside mounted datasets (folders on the container’s own disk stay read-only). Leave unset in development, where the root is a plain folder.'
 	},
+	REMORA_FILES_EXPORT_HOSTS: {
+		schema: optional,
+		description:
+			'Comma-separated hosts (the cluster nodes) a read-only NFS export made from the dataset editor allows. Unset: Remora does not create exports.'
+	},
 	REMORA_DEV_USER: {
 		schema: optional,
 		description: 'Dev server only: act as this signed-in admin without an identity provider. Ignored in production builds.'

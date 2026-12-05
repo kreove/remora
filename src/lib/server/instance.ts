@@ -10,6 +10,7 @@ import {
 	REMORA_ADMIN_GROUP,
 	REMORA_AUDIT_FILE,
 	REMORA_DEV_USER,
+	REMORA_FILES_EXPORT_HOSTS,
 	REMORA_FILES_MOUNTS_ONLY,
 	REMORA_FILES_ROOT,
 	REMORA_FIXTURES,
@@ -176,6 +177,11 @@ export function getFiles(): Promise<FileOps | null> {
 		}
 	})();
 	return g[FILES_KEY];
+}
+
+/** What a read-only export made from the dataset editor allows, and the file server the Deployment's volumes name. */
+export function getExportSettings(): { hosts: string; server: string } {
+	return { hosts: REMORA_FILES_EXPORT_HOSTS ?? '', server: TRUENAS_HOST ?? '<file server address>' };
 }
 
 export async function getHub(): Promise<Hub> {

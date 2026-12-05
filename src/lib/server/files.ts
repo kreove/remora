@@ -185,6 +185,23 @@ export class FileStore {
 		}
 	}
 
+	/**
+	 * Whether the folder at `rel` is a filesystem of its own (a mounted dataset) rather than a plain folder of the
+	 * parent's. null when there is no such folder. Reads only the folder and its parent, never follows links.
+	 */
+	async isMountPoint(rel: string): Promise<boolean | null> {
+		const clean = normalizePath(rel);
+		if (clean === '/') return false;
+		const abs = this.#abs(clean);
+		try {
+			const [own, parent] = await this.#withinTime(Promise.all([lstat(abs), lstat(path.dirname(abs))]), clean);
+			return own.isDirectory() && this.#deviceOf(abs, own) !== this.#deviceOf(path.dirname(abs), parent);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+			throw err;
+		}
+	}
+
 	/** Protected: the root and the folders directly below it (the pools). */
 	#protect(rel: string, what: string): void {
 		const depth = pathParts(rel).length;

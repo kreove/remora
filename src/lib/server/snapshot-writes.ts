@@ -7,8 +7,12 @@
  * since. It is as narrow as ZFS allows: one dataset's newest snapshot only (so no newer snapshot is
  * destroyed), no children, no clones, no force, never a pool or a system dataset, and the caller
  * has to type the dataset's name. TrueNAS enforces the same limits again, because no options are sent.
+ *
+ * Clone (user's OK 2026-12-05) makes a new dataset from any snapshot of an ordinary, unencrypted filesystem,
+ * as a child of another ordinary, unencrypted filesystem in the same pool, under a name that does not exist.
+ * No properties are sent (the clone takes the snapshot's), and it is never promoted.
  */
-import { isProtectedDataset } from '../datasets.ts';
+import { isDatasetComponent, isProtectedDataset } from '../datasets.ts';
 import { isDatasetName } from './snapshots.ts';
 import { InputError } from './shares.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -83,6 +87,44 @@ export function rollbackBlocked(name: string, snapshots: ReadonlyArray<{ name: s
 	return null;
 }
 
+export interface CloneInput {
+	/** Full snapshot name, dataset@snap. */
+	snapshot: string;
+	/** The snapshot's dataset. */
+	dataset: string;
+	/** The new dataset's full name, parent/name. */
+	target: string;
+	parent: string;
+}
+
+/** A snapshot to clone, the parent for the new dataset and its name; nothing else. */
+export function parseCloneInput(raw: unknown): CloneInput {
+	const body = asObject(raw, ['name', 'parent', 'newName']);
+	if (typeof body.name !== 'string') throw new InputError('Pick a snapshot.');
+	const [dataset, snap, ...rest] = body.name.split('@');
+	if (rest.length || !dataset || !snap || !isDatasetName(dataset) || !SNAPSHOT_NAME.test(snap)) throw new InputError(`Not a snapshot name: ${body.name}`);
+	if (isProtectedDataset(dataset)) throw new InputError('Remora leaves system datasets alone.');
+	const parent = typeof body.parent === 'string' ? body.parent.trim() : '';
+	if (!isDatasetName(parent) || parent.includes(' ')) throw new InputError('Pick the dataset to put the clone under.');
+	if (isProtectedDataset(parent)) throw new InputError('Remora leaves system datasets alone.');
+	const name = typeof body.newName === 'string' ? body.newName.trim() : '';
+	if (!isDatasetComponent(name) || name.startsWith('.')) throw new InputError('A dataset name uses letters, digits and _ . : - only (no spaces or /), and starts with a letter or digit.');
+	if (dataset.split('/')[0] !== parent.split('/')[0]) throw new InputError(`A clone stays in the pool of its snapshot (${dataset.split('/')[0]}).`);
+	return { snapshot: body.name, dataset, parent, target: `${parent}/${name}` };
+}
+
+/** Why the clone can't be made, given the two datasets as TrueNAS reports them; null when it can. */
+export function cloneBlocked(
+	source: { name: string; encrypted: boolean; edit_blocked: string | null },
+	parent: { name: string; encrypted: boolean; edit_blocked: string | null }
+): string | null {
+	if (source.edit_blocked) return `${source.name}: ${source.edit_blocked}`;
+	if (parent.edit_blocked) return `${parent.name}: ${parent.edit_blocked}`;
+	if (source.encrypted) return `${source.name} is encrypted. Remora doesn't clone encrypted datasets.`;
+	if (parent.encrypted) return `${parent.name} is encrypted. Remora doesn't put clones in encrypted datasets.`;
+	return null;
+}
+
 export function createSnapshot(writer: Writer, actor: Actor, input: CreateSnapshotInput) {
 	const target = `snapshot ${input.dataset}@${input.name}${input.recursive ? ' (and the datasets below it)' : ''}`;
 	return writer.run(actor, 'pool.snapshot.create', [{ dataset: input.dataset, name: input.name, recursive: input.recursive }], target);
@@ -91,6 +133,11 @@ export function createSnapshot(writer: Writer, actor: Actor, input: CreateSnapsh
 /** No options set: not recursive (no newer snapshots or clones destroyed), no children, not forced. */
 export function rollbackSnapshot(writer: Writer, actor: Actor, name: string) {
 	return writer.run(actor, 'pool.snapshot.rollback', [name], `rollback to ${name}`);
+}
+
+/** Only the snapshot and the new name: no dataset_properties (the clone takes the snapshot's), and no promote. */
+export function cloneSnapshot(writer: Writer, actor: Actor, input: CloneInput) {
+	return writer.run(actor, 'pool.snapshot.clone', [{ snapshot: input.snapshot, dataset_dst: input.target }], `clone ${input.snapshot} to ${input.target}`);
 }
 
 /** One snapshot, by full name. No options: `recursive` would also delete same-named snapshots of children. */

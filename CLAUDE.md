@@ -20,8 +20,8 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
 - **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first).
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
-  create and delete snapshots, and roll a dataset back to its newest snapshot (see "Snapshot rollback limits").
-  No clone. (It also stands in for replication status: file03 has no
+  create and delete snapshots, roll a dataset back to its newest snapshot (see "Snapshot rollback limits"), and clone
+  a snapshot to a new dataset (see "Snapshot clone limits"). (It also stands in for replication status: file03 has no
   replication, cloud sync or rsync tasks. A replication section waits until a replication task exists.)
 - **Files** (admins only): Explorer-style browser with real file operations over NFS, folder/selection zip
   download, preview pane (Alt+P), permissions and owner and access control lists (see "Files page").
@@ -39,8 +39,8 @@ Open items (none started):
 - A replication section (waits for a replication task).
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
-- A dataset created later has no read-only NFS export for the cluster nodes and so is not visible in Files until
-  one is made.
+- A dataset created later is not visible in Files until it has a read-only export and a volume in the Deployment: the
+  dataset editor now makes the export and shows the YAML (see "Files page"); the volume is a k8s-repo change.
 
 ## Safety rules (phase 2)
 
@@ -52,16 +52,16 @@ Open items (none started):
   `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only these roles: `SHARING_SMB_WRITE`,
   `SHARING_NFS_WRITE`, `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with it), `SNAPSHOT_WRITE` + `SNAPSHOT_DELETE`,
   `DATASET_WRITE` + `DATASET_DELETE`, `FILESYSTEM_ATTRS_WRITE`. Several roles allow more in TrueNAS than Remora
-  lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows clone, rename, hold and
-  release (not listed; rollback is, see its limits below); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
+  lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows rename, hold and
+  release (not listed; rollback and clone are, see their limits below); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
   `pool.dataset.create`, `update`, `delete` are listed); `FILESYSTEM_ATTRS_WRITE` also allows setacl, acltemplate
   changes and set_zfs_attributes (only `setacl` is listed, see the ACL editor limits below; templates and ZFS attributes are not; `stripacl` and `traverse` are never sent). Never root, never a full
   admin. The user adds roles themselves. **A write connection that logged in before a role was added gets
   `[EACCES] Not authorized` until it reconnects** (restart the dev server or the pod).
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
   only together with the feature that needs it, after checking its effect on the pinned API version. Anything
-  outside shares, apps, snapshot create/delete/rollback, dataset create/update/delete and file permission/owner/ACL
-  (pools, rename, clone, encryption, users, system settings) needs the user's OK first. If a state-changing call seems
+  outside shares, apps, snapshot create/delete/rollback/clone, dataset create/update/delete and file permission/owner/ACL
+  (pools, rename, promote, encryption, users, system settings) needs the user's OK first. If a state-changing call seems
   needed outside these rules, stop and ask.
 - **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters. (One
   deliberate exception: a permission change records the new mode and owner in the target, because who set what is
@@ -86,6 +86,16 @@ Open items (none started):
   `POST /api/snapshots/rollback`, `routes/(app)/snapshots`. Test it only on scratch: snapshot, change something in
   scratch on file03 (the live site's Files page), roll back, check it is gone, delete the snapshots. Rollback of
   scratch took under a second; the NFS export kept working.
+- **Snapshot clone limits** (user's OK 2026-12-05): `pool.snapshot.clone` is sent as `{snapshot, dataset_dst}` and
+  nothing else (no `dataset_properties`: the clone takes the snapshot's; never promoted, which is not listed). Any
+  snapshot of a freshly read list may be cloned. Source and parent must be ordinary, unlocked, **unencrypted**
+  filesystems (`edit_blocked`), not system datasets, in the **same pool**; the new name is one component
+  (`parent/name`) that must not exist yet (checked first). A clone keeps its snapshot alive: TrueNAS refuses to delete
+  the snapshot (and rollback of the origin, which sends no `recursive_clones`) until the clone is deleted, which the
+  dataset editor can do (empty = no children, snapshots or users). A clone is not shared and not on the Files page.
+  Code: `snapshot-writes.ts` (`parseCloneInput`, `cloneBlocked`, `cloneSnapshot`), `POST /api/snapshots/clone`,
+  "Clone…" on each snapshot row. Test it only on scratch: clone a scratch snapshot to a child of scratch, delete the
+  clone (dataset editor), then the snapshot.
 - **Dataset editor limits:** filesystems only; create one filesystem under a parent (no encryption); delete only an
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
@@ -114,6 +124,13 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 - **Identity:** the pod runs as uid/gid 1000, which is `nfs_user:nfs_users` on file03. Some folders are not
   readable by that user (e.g. `vault/object-storage/minio` gives "No permission"). The scratch dataset's owner was
   changed to nfs_user by the user (Remora cannot do that without the permission role).
+- **Making a dataset visible:** the dataset editor has a "Files page" section (`GET /api/datasets/files-access`: mounted
+  = the folder is its own filesystem in the pod, `FileStore.isMountPoint`; export = an NFS share for exactly its path).
+  `POST /api/datasets/files-export` creates the export (`files-access.ts`): read-only, `hosts` = `REMORA_FILES_EXPORT_HOSTS`
+  (the six node IPs; wildcards refused), no user mapping, one per path, never for system, locked or oddly mounted
+  datasets. Only the name is accepted from the browser. Never writable, never `maproot`. Remora cannot add the pod volume;
+  it shows the YAML for `deployment.yaml` and the user commits it. Verified on a throwaway child of scratch (share
+  created, audited, deleted again with the dataset).
 - **Settings:** `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename,
   move or delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server
   (NFS mounts are `hard`); `BODY_SIZE_LIMIT=Infinity` is set in the Dockerfile for uploads.
