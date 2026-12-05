@@ -11,7 +11,8 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.9.0** (snapshot rollback) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 0a34253, pinned `0.9.0@sha256:30af9c5c…`; rollout fine, 36 mounts with only scratch `rw`, `/healthz` 200, and the live rollback route answers).
+**Released: 0.10.0** (Files-page export, snapshot clone, Users page), image `kreove/remora:0.10.0@sha256:af9ea63a…`, **not deployed yet**.
+**Running: 0.9.0** (snapshot rollback) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 0a34253, pinned `0.9.0@sha256:30af9c5c…`; rollout fine, 36 mounts with only scratch `rw`, `/healthz` 200, and the live rollback route answers).
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -42,6 +43,8 @@ Open items (none started):
 - No `LICENSE` yet. Ask before adding one.
 - `vault` is ~96% full (2026-12-05: 61.2 of 63.7 TiB). Snapshots are not the cause (under 10 GiB there); it is live data. The user deleted
   the `minivault/nvr_frigate` snapshots, which were on `minivault`, so that freed nothing on `vault`.
+- **Deploying 0.10.0** needs, besides the digest: env `REMORA_FILES_EXPORT_HOSTS` (the six node IPs) in `deployment.yaml`, or the export button
+  stays hidden. The Users page's writes need `ACCOUNT_WRITE` on `remora-writer` (already added).
 - A replication section (waits for a replication task).
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
@@ -323,3 +326,4 @@ noted. Digests are abbreviated.
 | 0.7.4 (12-05) | Pool capacity warning; first image published by CI (`0bf73759`) | 0bf73759 | bbf66ba |
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
 | 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | 0a34253 |
+| 0.10.0 (12-05) | Files-page export from the dataset editor, snapshot clone (badge, origin), Users page with account create/edit/delete; CI-published | af9ea63a | not deployed |
