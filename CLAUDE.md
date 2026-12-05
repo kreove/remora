@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.8.0** at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 303597b, pinned `0.8.0@sha256:c0e962d2…`; rollout fine, 36 mounts with only scratch `rw`, `/healthz` 200, and the live ACL route and dialog read scratch's real ACL).
+**Released: 0.9.0** (snapshot rollback; image `kreove/remora:0.9.0@sha256:30af9c5c…`, CI-published 2026-12-05, **not deployed yet**). **Running: 0.8.0** at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 303597b, pinned `0.8.0@sha256:c0e962d2…`; rollout fine, 36 mounts with only scratch `rw`, `/healthz` 200, and the live ACL route and dialog read scratch's real ACL).
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -272,3 +272,4 @@ noted. Digests are abbreviated.
 | 0.7.3 (12-05) | Entra secret expiry warning, CI | 64335b11 | 13e0e36 |
 | 0.7.4 (12-05) | Pool capacity warning; first image published by CI (`0bf73759`) | 0bf73759 | bbf66ba |
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
+| 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | not deployed |
