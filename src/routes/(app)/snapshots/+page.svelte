@@ -160,6 +160,8 @@
 
 	const hasChildren = $derived(!!selected && !!datasets?.some((d) => d.name.startsWith(`${selected}/`)));
 	const pickedRows = $derived(shown?.filter((s) => picked.has(s.name)) ?? []);
+	/** Picked snapshots that have clones: TrueNAS refuses to delete those. */
+	const cloned = $derived(pickedRows.filter((s) => s.clones.length > 0));
 	const allPicked = $derived(!!shown && shown.length > 0 && pickedRows.length === shown.length);
 	const freesText = $derived.by(() => {
 		if (allPicked && selectedBytes !== null) return `about ${formatBytes(selectedBytes)}`;
@@ -516,9 +518,15 @@
 				Frees {freesText}{#if !allPicked}: what each holds alone. Space they share only with each other is freed too; space shared with snapshots you keep is not{/if}.
 			</p>
 			{#if pickedRows.some((s) => s.expiresBy === 'task')}<p class="muted small">Some of them would be removed by their periodic task anyway.</p>{/if}
+			{#if cloned.length}
+				<p class="error" role="alert">
+					{cloned.map((s) => s.snapshotName).join(', ')} {cloned.length === 1 ? 'has' : 'have'} clones ({cloned.flatMap((s) => s.clones).join(', ')}). TrueNAS won't delete a snapshot
+					while a clone of it exists: delete the clone first (dataset editor), or leave {cloned.length === 1 ? 'it' : 'those'} out.
+				</p>
+			{/if}
 			<div class="buttons">
 				<button type="button" onclick={() => (confirming = false)} disabled={busy}>Keep them</button>
-				<button type="button" class="danger" onclick={remove} disabled={busy}>{busy ? 'Deleting…' : `Delete ${pickedRows.length}`}</button>
+				<button type="button" class="danger" onclick={remove} disabled={busy || cloned.length > 0}>{busy ? 'Deleting…' : `Delete ${pickedRows.length}`}</button>
 			</div>
 		</div>
 	{/if}
@@ -543,7 +551,16 @@
 							<button type="button" class="link-btn" onclick={() => openClone(snap)} disabled={busy} title="New dataset from this snapshot">Clone…</button>
 						{/if}
 						{#if canWrite && i === 0 && canRollback}
-							<button type="button" class="link-btn" onclick={() => openRollback(snap)} disabled={busy} title="Return {snap.dataset} to this snapshot">Roll back…</button>
+							<button
+								type="button"
+								class="link-btn"
+								onclick={() => openRollback(snap)}
+								disabled={busy || snap.clones.length > 0}
+								title={snap.clones.length ? 'Cloned: delete the clone first, TrueNAS will not roll back past a clone' : `Return ${snap.dataset} to this snapshot`}>Roll back…</button
+							>
+						{/if}
+						{#if snap.clones.length}
+							<span class="badge" title={snap.clones.join(', ')}>{snap.clones.length === 1 ? '1 clone' : `${snap.clones.length} clones`}</span>
 						{/if}
 					</span>
 					<span title={dateTime(snap.created)}>{formatRelative(snap.created)}</span>
@@ -602,6 +619,15 @@
 		gap: 0.6rem;
 		align-items: baseline;
 		min-width: 0;
+	}
+	.badge {
+		flex: none;
+		padding: 0.05rem 0.45rem;
+		font-size: 0.75rem;
+		border-radius: 999px;
+		border: 1px solid var(--border);
+		color: var(--muted, inherit);
+		white-space: nowrap;
 	}
 	.link-btn {
 		flex: none;

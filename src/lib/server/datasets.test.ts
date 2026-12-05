@@ -44,6 +44,14 @@ describe('dataset detail', () => {
 		expect(d.delete_blocked).toBeNull();
 	});
 
+	it('says which snapshot a clone came from, and nothing for other datasets', () => {
+		const clone = { ...scratch, origin: { parsed: 'minivault/a@s', rawvalue: 'minivault/a@s', value: 'MINIVAULT/A@S', source: 'NONE', source_info: null } };
+		expect(toDatasetDetail({ raw: clone, children: 0, snapshots: 0, attachments: [] }).origin).toBe('minivault/a@s');
+		for (const none of [undefined, { parsed: '', rawvalue: '', value: '', source: 'NONE' }, { parsed: '-', rawvalue: '-', value: '-', source: 'NONE' }]) {
+			expect(toDatasetDetail({ raw: { ...scratch, origin: none }, children: 0, snapshots: 0, attachments: [] }).origin).toBeNull();
+		}
+	});
+
 	it('keeps a local setting as its value, not as inherit', () => {
 		const d = toDatasetDetail({ raw: { ...scratch, compression: { value: 'ZSTD', source: 'LOCAL', source_info: null } }, children: 0, snapshots: 0, attachments: [] });
 		expect(d.settings.compression).toBe('ZSTD');

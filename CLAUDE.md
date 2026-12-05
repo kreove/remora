@@ -33,9 +33,10 @@ What exists, all live against file03 and verified there (writes only on `minivau
 Open items (none started):
 
 - `DOCKERHUB_TOKEN` is set and CI publishes releases. 0.8.0 was the first run of the fixed tagging: the image is
-  `kreove/remora:0.8.0` (digest `sha256:c0e962d2…`), as intended. A stray `v0.7.4` tag remains on Docker Hub.
+  `kreove/remora:0.8.0` (digest `sha256:c0e962d2…`), as intended.
 - No `LICENSE` yet. Ask before adding one.
-- `vault` is ~96% full; the three Sep 22 `nvr_frigate` snapshots hold 349 GiB. The user decides about them.
+- `vault` is ~96% full (2026-12-05: 61.2 of 63.7 TiB). Snapshots are not the cause (under 10 GiB there); it is live data. The user deleted
+  the `minivault/nvr_frigate` snapshots, which were on `minivault`, so that freed nothing on `vault`.
 - A replication section (waits for a replication task).
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
@@ -93,6 +94,8 @@ Open items (none started):
   (`parent/name`) that must not exist yet (checked first). A clone keeps its snapshot alive: TrueNAS refuses to delete
   the snapshot (and rollback of the origin, which sends no `recursive_clones`) until the clone is deleted, which the
   dataset editor can do (empty = no children, snapshots or users). A clone is not shared and not on the Files page.
+  The Snapshots page marks a snapshot that has clones (badge with their names, `clones` property), disables its
+  "Roll back…" and the delete button while one is picked; the dataset editor says "Clone of dataset@snap" (`origin`).
   Code: `snapshot-writes.ts` (`parseCloneInput`, `cloneBlocked`, `cloneSnapshot`), `POST /api/snapshots/clone`,
   "Clone…" on each snapshot row. Test it only on scratch: clone a scratch snapshot to a child of scratch, delete the
   clone (dataset editor), then the snapshot.
@@ -168,7 +171,8 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 - **Dataset queries:** `~` filters are Python `re.match`, anchored at the start, so a substring search needs `.*` in
   front (`datasetFilters`). `count: true` ignores the filters and counts every dataset, so counting matches or
   descendants means listing `select: ['id']` and taking the length (`datasetCountQuery`, `datasetDescendantsQuery`).
-  Both bugs hid behind the fixture engine until it was made to behave the same way. A dataset's comment is under
+  Both bugs hid behind the fixture engine until it was made to behave the same way. ZFS property objects have `value` (display text, which TrueNAS upper-cases for some, e.g. `origin` and `clones` become
+  `MINIVAULT/X@Y`), `rawvalue` and `parsed`: read names from `rawvalue`. A dataset's comment is under
   `user_properties.comments` (query with `retrieve_user_props: true`). `pool.dataset.attachments` lists shares, apps
   and so on that use a dataset (read key may call it); `pool.dataset.snapshot_count` is cheap. A name that doesn't
   exist makes those two fail obscurely, so check it with the dataset query first.

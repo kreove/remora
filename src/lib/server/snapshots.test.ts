@@ -29,6 +29,17 @@ const manual = {
 };
 
 describe('snapshot rows', () => {
+	it('lists the datasets cloned from a snapshot, and none when there are none', () => {
+		const withClones = { ...manual, properties: { ...manual.properties, clones: prop('minivault/a/x,minivault/b', 'minivault/a/x,minivault/b', 'minivault/a/x,minivault/b') } };
+		expect(toSnapshotRow(withClones).clones).toEqual(['minivault/a/x', 'minivault/b']);
+		expect(toSnapshotRow({ ...manual, properties: { ...manual.properties, clones: prop('', '', '') } }).clones).toEqual([]);
+		expect(toSnapshotRow({ ...manual, properties: { ...manual.properties, clones: prop('-', '-', '-') } }).clones).toEqual([]);
+		expect(toSnapshotRow({ ...manual, properties: { ...manual.properties, clones: prop('', 'minivault/c', null) } }).clones).toEqual(['minivault/c']);
+		// TrueNAS upper-cases `value` for some properties; the names come from rawvalue
+		expect(toSnapshotRow({ ...manual, properties: { ...manual.properties, clones: prop('MINIVAULT/A/X', 'minivault/a/x', 'minivault/a/x') } }).clones).toEqual(['minivault/a/x']);
+		expect(toSnapshotRow(manual).clones).toEqual([]);
+	});
+
 	it('flattens the selected properties and the retention, and nothing else', () => {
 		const row = toSnapshotRow(daily);
 		expect(row).toEqual({
@@ -40,7 +51,8 @@ describe('snapshot rows', () => {
 			referenced: 157056,
 			expires: 1796511600000,
 			expiresBy: 'task',
-			taskId: 11
+			taskId: 11,
+			clones: []
 		});
 		expect(JSON.stringify(row)).not.toContain('org.freenas');
 	});

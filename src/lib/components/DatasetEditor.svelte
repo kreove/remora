@@ -240,6 +240,12 @@
 					{detail.used !== null ? `${formatBytes(detail.used)} used` : ''}{detail.available !== null ? `, ${formatBytes(detail.available)} free` : ''}
 					· {detail.children} below · {detail.snapshots} snapshot{detail.snapshots === 1 ? '' : 's'}
 				</p>
+				{#if detail.origin}
+					<p class="facts muted">
+						Clone of <a class="mono" href="/snapshots?dataset={encodeURIComponent(detail.origin.split('@')[0] ?? '')}" title="Show the snapshots of {detail.origin.split('@')[0]}">{detail.origin}</a>.
+						That snapshot can't be deleted while this dataset exists.
+					</p>
+				{/if}
 			{/if}
 
 			<label>

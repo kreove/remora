@@ -82,6 +82,7 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		available: bytes(d.available),
 		encrypted: Boolean(d.encrypted),
 		locked: Boolean(d.locked),
+		origin: cloneOrigin(rawText(d.origin)),
 		settings,
 		effective,
 		children: facts.children,
@@ -114,4 +115,16 @@ export function deleteBlocked(name: string, type: string, locked: boolean, child
 		return `It is in use: ${attachments.map((a) => `${a.type.toLowerCase()} ${a.names.slice(0, 3).join(', ')}${a.names.length > 3 ? ` and ${a.names.length - 3} more` : ''}`).join('; ')}.`;
 	}
 	return null;
+}
+
+/** The stored text of a property. TrueNAS upper-cases `value` for some of them, which would change a dataset's name. */
+function rawText(raw: unknown): string | null {
+	const p = prop(raw) as { rawvalue?: unknown; parsed?: unknown } | null;
+	for (const v of [p?.rawvalue, p?.parsed]) if (typeof v === 'string' && v) return v;
+	return null;
+}
+
+/** The snapshot a dataset was cloned from; ZFS shows "-" or nothing for a dataset that is not a clone. */
+function cloneOrigin(value: string | null): string | null {
+	return value && value !== '-' && value.includes('@') ? value : null;
 }

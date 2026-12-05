@@ -59,6 +59,7 @@ export const DATASET_DETAIL_FIELDS = [
 	'atime',
 	'readonly',
 	'snapdir',
+	'origin',
 	'user_properties'
 ] as const;
 

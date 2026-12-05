@@ -12,6 +12,17 @@ function num(prop: unknown): number | null {
 	return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
+/** A ZFS list property ("a/b,a/c", or "-" / empty for none) as names. */
+function nameList(prop: unknown): string[] {
+	const p = prop && typeof prop === 'object' ? (prop as { value?: unknown; rawvalue?: unknown; parsed?: unknown }) : null;
+	// rawvalue first: TrueNAS upper-cases `value` for some properties
+	const text = [p?.rawvalue, p?.parsed, p?.value, prop].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+	return (text ?? '')
+		.split(',')
+		.map((n) => n.trim())
+		.filter((n) => n && n !== '-');
+}
+
 export function toSnapshotRow(raw: unknown): SnapshotRow {
 	const s = (raw ?? {}) as Record<string, unknown>;
 	const props = (s.properties ?? {}) as Record<string, unknown>;
@@ -27,7 +38,8 @@ export function toSnapshotRow(raw: unknown): SnapshotRow {
 		referenced: num(props.referenced),
 		expires: retention ? toEpochMs(retention.datetime) : null,
 		expiresBy: source === 'periodic_snapshot_task' ? 'task' : source === 'property' ? 'property' : null,
-		taskId: typeof retention?.periodic_snapshot_task_id === 'number' ? retention.periodic_snapshot_task_id : null
+		taskId: typeof retention?.periodic_snapshot_task_id === 'number' ? retention.periodic_snapshot_task_id : null,
+		clones: nameList(props.clones)
 	};
 }
 

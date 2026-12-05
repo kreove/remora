@@ -37,6 +37,7 @@ export const POST: RequestHandler = async (event) => {
 			if (!(err instanceof UnknownDataset)) throw err;
 		}
 		await cloneSnapshot(writer, actor, input);
+		hub.snapshotsChangedBy([input.dataset]);
 		hub.datasetsChangedByWrite();
 		return json({ dataset: input.target, snapshot: input.snapshot }, { status: 201 });
 	} catch (err) {

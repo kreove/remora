@@ -31,6 +31,8 @@ export interface SnapshotRow {
 	expires: number | null;
 	expiresBy: 'task' | 'property' | null;
 	taskId: number | null;
+	/** Datasets cloned from this snapshot. While there are any, the snapshot can't be deleted or rolled back to. */
+	clones: string[];
 }
 
 export interface SnapshotListResponse {

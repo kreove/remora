@@ -86,7 +86,8 @@ export const DATASET_DETAIL_PROPERTIES = [
 	'compression',
 	'atime',
 	'readonly',
-	'snapdir'
+	'snapdir',
+	'origin'
 ];
 
 const datasetDetailExtra = { flat: true, retrieve_user_props: true, properties: DATASET_DETAIL_PROPERTIES };
@@ -123,7 +124,7 @@ export function snapshotTasksQuery(): Params<'pool.snapshottask.query'> {
 }
 
 /** ZFS properties read per snapshot. Reading all of them is several times slower. */
-export const SNAPSHOT_PROPERTIES = ['creation', 'used', 'referenced'];
+export const SNAPSHOT_PROPERTIES = ['creation', 'used', 'referenced', 'clones'];
 
 /** Upper bound per dataset. TrueNAS refuses `extra.retention` without a limit (or an id filter). */
 export const MAX_SNAPSHOTS_PER_DATASET = 5000;

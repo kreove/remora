@@ -38,6 +38,8 @@ export interface DatasetDetail {
 	available: number | null;
 	encrypted: boolean;
 	locked: boolean;
+	/** The snapshot this dataset was cloned from (dataset@snap); null when it is not a clone. */
+	origin: string | null;
 	settings: DatasetSettings;
 	/** For settings that are inherited: what is in effect now, and where it comes from. */
 	effective: Partial<Record<ChoiceKey, { value: string; from: string | null }>>;
