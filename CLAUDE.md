@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.11.0** (group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 83b9215, pinned `0.11.0@sha256:7f490db0…`; rollout fine, `Synced Healthy`, 5 mounts at start, `rw` only on scratch, downloads, media and media's five children, a walk of `/files` reaches 36 of 37 datasets (not `vergeos/datastore2`, `mounted: NO` on file03), `/healthz` 200, unauthenticated writes get 401). Since k8s commit 31625c1 the Deployment has 3 NFS volumes, not 36; since ecc770a `minivault/downloads` and since a8da3dc `vault/media` are read-write volumes too (see "Files page").
+**Released and running: 0.12.1** (writable list, group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-06, k8s commit 16ef369, pinned `0.12.1@sha256:ebb92e85…`; rollout fine, `Synced Healthy`, `/data/settings.json` created from the seed with scratch, downloads and `vault/media*`, mounts unchanged, `/healthz` 200). The writable list is on but the mounts still decide too: **step 2 (pool roots read-write + read-only pins) is prepared and dry-run, not applied** (see "The writable list").
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -195,7 +195,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   (only Remora's ro export reaches them): `nvr_frigate`, `iso_files`, `docker-data`, `xen/{datastore1,iso_files}`, `backups/{morpheus,
   vcenter,veeam}`. Pool-root volumes read-write (option B) would make every dataset in the first group writable at once: don't.
   There is no trash: a delete in a writable dataset is final, so a snapshot first (Remora can take one) is the cheap safety net.
-- **The writable list (built 2026-12-05, user's decision: option 1; not yet deployed):** `lib/writable.ts` (rules and `checkWritable`),
+- **The writable list (built 2026-12-05, user's decision: option 1; step 1 deployed in 0.12.1):** `lib/writable.ts` (rules and `checkWritable`),
   `server/settings.ts` (`SettingsStore`, the JSON file), `FileStore`'s `writePolicy` (checked inside `#assertWritable`, which every
   mkdir/rename/move/copy/remove/upload goes through), `GET/POST /api/files/writable`, the dataset editor's "Writable from the Files page" control.
   A rule is a dataset below a pool plus `children`; with children off a child *dataset* (device boundary, `isMountPoint`) is not covered.
@@ -204,10 +204,15 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   `REMORA_SETTINGS_FILE` turns it on (unset: the mounts alone decide, as before); a settings file that can't be read means nothing is
   writable. `REMORA_FILES_WRITABLE_SEED` fills the list on the first start only. Each change is audited (`remora.settings`, requested first,
   refused if the audit log can't be written). The listing says `writable`/`readOnlyReason` per folder and the Files page disables the write
-  actions there. Permission/owner/ACL changes go through TrueNAS and are not limited by the list. **Rollout plan:** (1) deploy the app with
-  `REMORA_SETTINGS_FILE=/data/settings.json` and the seed set to today's writable datasets while the mounts stay as they are (no change in
-  behaviour); (2) a k8s commit that makes the pool roots read-write, adds `readOnly` pins for the datasets that must never be writable, and
-  drops the per-dataset read-write volumes; verify by walking `/files` (writes refused outside the list). Tested in dev against a local folder.
+  actions there. Permission/owner/ACL changes go through TrueNAS and are not limited by the list. **Rollout:** (1) DONE 2026-12-06 (0.12.0, then 0.12.1 which opens the
+  settings at start-up): `REMORA_SETTINGS_FILE=/data/settings.json` and the seed `minivault/remora-scratch,minivault/downloads,vault/media*`, mounts
+  unchanged, no change in behaviour. (2) NOT YET: one k8s commit that makes the pool roots read-write, adds explicit `readOnly` volumes for the
+  pins the user chose on 2026-12-06 (`minivault/backups/kubernetes`, `minivault/object-storage`, `minivault/nvr_frigate`,
+  `minivault/backups/veeam`), and drops the three per-dataset read-write volumes (scratch, downloads, media). After it, the list is the only
+  thing between Remora and every dataset the file server already allows for the nodes and uid 1000 can write to: `backups`, `archived-data`,
+  `arr-stack-data` and `kubernetes-data` are in that group and are NOT pinned. Verify by walking `/files` (pins read-only, writes refused
+  outside the list); the policy itself can only be exercised signed in. Tested in dev against a local folder. Step 2's Deployment was
+  generated by script and dry-run (5 objects, 6 NFS volumes); regenerate it from the live file, don't reuse an old copy.
 - **Settings:** `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename,
   move or delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server
   (NFS mounts are `hard`); `BODY_SIZE_LIMIT=Infinity` is set in the Dockerfile for uploads.
@@ -369,4 +374,5 @@ noted. Digests are abbreviated.
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
 | 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | 0a34253 |
 | 0.10.0 (12-05) | Files-page export from the dataset editor, snapshot clone (badge, origin), Users page with account create/edit/delete; CI-published | af9ea63a | 66acda6 |
+| 0.12.0/0.12.1 (12-06) | Writable list (settings file, editor control, per-folder read-only state); 0.12.1 opens the settings at start-up; CI-published | 7605a1ce / ebb92e85 | 1902772 / 16ef369 |
 | 0.11.0 (12-05) | Group management on the Users page, user/group picker in the ACL editor, mirror-mounted Files page (3 volumes, export-only), unreachable-dataset hint; CI-published | 7f490db0 | 83b9215 |
