@@ -15,7 +15,7 @@ Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write ope
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
-- **Overview** (pools, throughput, ARC, alerts), **Datasets** (virtualized table; editor: edit, create, delete),
+- **Overview** (pools, throughput, ARC, alerts), **Datasets** (a collapsible tree like TrueNAS's: pools open, their children closed, a count of what is below, Expand all/Collapse all, the open state remembered in the browser (`remora.datasets.open`), search that opens the way to each match; the whole list is loaded once and drawn virtualized, `lib/dataset-tree.ts`; editor: edit, create, delete, and a "+" per row for a child),
   **Alerts**, **Jobs** (tray + page), Ctrl+K palette.
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
 - **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first).
