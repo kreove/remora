@@ -82,6 +82,19 @@
 	let accessNote = $state<string | null>(null);
 	let accessError = $state<string | null>(null);
 	let checking = $state(false);
+	let writableBusy = $state(false);
+
+	/** Puts this dataset on the writable list, takes it off, or changes whether its children are included. */
+	async function setWritable(writable: boolean, children: boolean) {
+		writableBusy = true;
+		accessError = null;
+		accessNote = null;
+		const result = await postJson('/api/files/writable', { dataset: name, writable, children });
+		writableBusy = false;
+		if (!result.ok) return void (accessError = result.message);
+		accessNote = writable ? `${name} is writable from the Files page${children ? ', with the datasets below it' : ''}.` : `${name} is no longer on the writable list.`;
+		await loadAccess();
+	}
 
 	async function loadAccess() {
 		if (name === null) return;
@@ -304,6 +317,34 @@
 							<p class="muted small">Remora can make the export once REMORA_FILES_EXPORT_HOSTS lists the cluster nodes. Or make it on the Shares page.</p>
 						{/if}
 					{/if}
+					{#if access.writable?.configured}
+						{@const w = access.writable}
+						<div class="writable">
+							<strong class="small">Changes from the Files page</strong>
+							{#if w.problem}
+								<p class="error small">{w.problem}</p>
+							{:else}
+								<label class="check">
+									<input type="checkbox" checked={w.direct} disabled={writableBusy || busy} onchange={(e) => setWritable(e.currentTarget.checked, w.rule?.children ?? false)} />
+									Writable from the Files page
+								</label>
+								{#if w.direct}
+									<label class="check sub">
+										<input type="checkbox" checked={w.rule?.children ?? false} disabled={writableBusy || busy} onchange={(e) => setWritable(true, e.currentTarget.checked)} />
+										Also the datasets below it
+									</label>
+									<p class="muted small">Creating, renaming, moving, uploading and deleting work here, and there is no trash.</p>
+								{:else if w.rule}
+									<p class="small">Already writable through <span class="mono">{w.rule.dataset}</span>, which includes the datasets below it.</p>
+								{/if}
+								{#if w.ready}
+									<p class="small {w.ready.writable ? 'ok-text' : 'muted'}">
+										{#if w.ready.writable}The Remora pod can write in this folder (mount, file server and permissions allow it).{:else}Right now it can't: {w.ready.reason}{/if}
+									</p>
+								{/if}
+							{/if}
+						</div>
+					{/if}
 					{#if accessNote}<p class="small ok-text" role="status">{accessNote}</p>{/if}
 					{#if accessError}<p class="error" role="alert">{accessError}</p>{/if}
 				</section>
@@ -469,6 +510,15 @@
 		border-radius: 6px;
 		background: var(--panel-2);
 		font-size: 0.85rem;
+	}
+	.writable {
+		display: grid;
+		gap: 0.35rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--border);
+	}
+	.writable .sub {
+		margin-left: 1.4rem;
 	}
 	.ok-text {
 		color: var(--ok);

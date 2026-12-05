@@ -13,6 +13,8 @@ import {
 	REMORA_FILES_EXPORT_HOSTS,
 	REMORA_FILES_MOUNTS_ONLY,
 	REMORA_FILES_ROOT,
+	REMORA_FILES_WRITABLE_SEED,
+	REMORA_SETTINGS_FILE,
 	REMORA_FIXTURES,
 	SESSION_SECRET,
 	TRUENAS_API_KEY,
@@ -29,6 +31,8 @@ import { parseExpiryDate } from '../secret.ts';
 import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { FileOps } from './file-ops.ts';
+import { SettingsStore } from './settings.ts';
+import { checkWritable } from '../writable.ts';
 import { FileStore } from './files.ts';
 import { Hub } from './hub.ts';
 import { isWriteMethod } from './truenas/allowlist.ts';
@@ -135,7 +139,8 @@ async function createServices(auth: AuthService): Promise<Services> {
 const KEY = Symbol.for('remora.services');
 const AUTH_KEY = Symbol.for('remora.auth');
 const FILES_KEY = Symbol.for('remora.files');
-type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null> };
+const SETTINGS_KEY = Symbol.for('remora.settings');
+type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null> };
 
 /** When the Entra client secret expires (epoch ms), if OIDC_CLIENT_SECRET_EXPIRES is set to a date. */
 export function secretExpiresAt(): number | null {
@@ -161,6 +166,24 @@ export function getServices(): Promise<Services> {
 	return g[KEY];
 }
 
+/**
+ * Remora's settings (the writable-datasets list), or null when REMORA_SETTINGS_FILE is not set: then the mounts alone
+ * decide what the Files page may change.
+ */
+export function getSettings(): Promise<SettingsStore | null> {
+	const g = globalThis as Global;
+	g[SETTINGS_KEY] ??= (async () => {
+		if (!REMORA_SETTINGS_FILE) return null;
+		try {
+			return await SettingsStore.open(REMORA_SETTINGS_FILE, REMORA_FILES_WRITABLE_SEED, log);
+		} catch (err) {
+			consoleLogger.error(`settings file ${REMORA_SETTINGS_FILE}: ${(err as Error).message}. Nothing will be writable on the Files page.`);
+			return null;
+		}
+	})();
+	return g[SETTINGS_KEY];
+}
+
 /** The file operations, or null when REMORA_FILES_ROOT is not set (or can't be opened; the reason is in `filesProblem`). */
 export function getFiles(): Promise<FileOps | null> {
 	const g = globalThis as Global;
@@ -168,8 +191,17 @@ export function getFiles(): Promise<FileOps | null> {
 		if (!REMORA_FILES_ROOT) return null;
 		try {
 			const mountsOnly = ['1', 'true', 'yes'].includes((REMORA_FILES_MOUNTS_ONLY ?? '').toLowerCase());
-			const store = await FileStore.open(REMORA_FILES_ROOT, { mountsOnly });
-			log(`files root: ${store.root}${mountsOnly ? ' (writes only inside mounted datasets)' : ''}`);
+			const settings = await getSettings();
+			// With a settings file the list decides; a settings file that is set but unusable means nothing is writable.
+			const settingsWanted = !!REMORA_SETTINGS_FILE;
+			let store: FileStore | undefined;
+			store = await FileStore.open(REMORA_FILES_ROOT, {
+				mountsOnly,
+				...(settingsWanted
+					? { writePolicy: async (rel: string) => (settings ? checkWritable(settings.writable, rel, (r) => store!.isMountPoint(r)) : 'Nothing is writable: the settings file could not be opened.') }
+					: {})
+			});
+			log(`files root: ${store.root}${mountsOnly ? ' (writes only inside mounted datasets)' : ''}${settingsWanted ? ' (writes only to datasets on the writable list)' : ''}`);
 			return new FileOps(store);
 		} catch (err) {
 			consoleLogger.error(`files root ${REMORA_FILES_ROOT}: ${(err as Error).message}. The Files page is off.`);

@@ -7,7 +7,8 @@ import { error, json } from '@sveltejs/kit';
 import { requireAdmin } from '#lib/server/auth/require.ts';
 import { describeAccess, parseExportHosts } from '#lib/server/files-access.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getExportSettings, getFiles, getHub } from '#lib/server/instance.ts';
+import { getExportSettings, getFiles, getHub, getSettings } from '#lib/server/instance.ts';
+import { coverage } from '#lib/writable.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
@@ -27,6 +28,12 @@ export const GET: RequestHandler = async (event) => {
 		}
 		const mounted = files ? ((await files.store.isMountPoint(`/${name}`)) ?? false) : false;
 		const access = describeAccess({ detail, filesConfigured: files !== null, mounted, shares: hub.snapshot().nfsShares, hosts });
+		const writableList = await getSettings();
+		if (writableList) {
+			const cover = coverage(writableList.writable, name);
+			const ready = files && !access.blocked ? await files.store.accessStatus(`/${name}`).catch(() => null) : null;
+			access.writable = { configured: true, problem: writableList.problem, rule: cover.rule, direct: cover.direct, ready };
+		}
 		return json(access, { headers: { 'cache-control': 'no-store' } });
 	} catch (err) {
 		if (err instanceof UnknownDataset) error(404, err.message);

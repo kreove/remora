@@ -26,7 +26,8 @@ export const GET: RequestHandler = async (event) => {
 				}
 			}
 		}).catch(() => null);
-		return json(notice ? { ...listing, notice } : listing, { headers: { 'cache-control': 'no-store' } });
+		const status = await ops.store.writeStatus(listing.path).catch(() => null);
+		return json({ ...listing, ...(notice ? { notice } : {}), ...(status ? { writable: status.writable, readOnlyReason: status.reason } : {}) }, { headers: { 'cache-control': 'no-store' } });
 	} catch (err) {
 		return fileFailure(err);
 	}

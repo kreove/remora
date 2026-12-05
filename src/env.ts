@@ -72,6 +72,16 @@ export const variables = defineEnvVars({
 		description:
 			'Set to true in the cluster: the Files page then writes only inside mounted datasets (folders on the container’s own disk stay read-only). Leave unset in development, where the root is a plain folder.'
 	},
+	REMORA_SETTINGS_FILE: {
+		schema: optional,
+		description:
+			'File Remora keeps its own settings in, on a persistent volume (e.g. /data/settings.json). With it, the Files page may change only the datasets on the writable list (set in the dataset editor). Unset: what is writable is decided by the mounts alone.'
+	},
+	REMORA_FILES_WRITABLE_SEED: {
+		schema: optional,
+		description:
+			'The writable list on the first start only, before the settings file exists: dataset names separated by commas, a trailing * meaning "and the datasets below" (e.g. minivault/remora-scratch,vault/media*).'
+	},
 	REMORA_FILES_EXPORT_HOSTS: {
 		schema: optional,
 		description:

@@ -57,7 +57,8 @@ export function describeAccess(input: {
 		blocked,
 		mounted: input.mounted,
 		export: existing,
-		hosts: input.hosts
+		hosts: input.hosts,
+		writable: null
 	};
 }
 

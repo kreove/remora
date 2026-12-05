@@ -43,7 +43,9 @@
 	const asZip = $derived(sel.length > 1 || sel.some((e) => e.kind === 'dir'));
 	const canDownload = $derived(sel.length > 0 && sel.every((e) => e.kind === 'file' || e.kind === 'dir'));
 	const atRoot = $derived(model.path === '/');
-	const canChange = $derived(!atRoot && !model.busy);
+	/** Changes are only offered where the listing says they would be accepted (the writable list, the mount and the file server). */
+	const canChange = $derived(!atRoot && !model.busy && model.writable !== false);
+	const readOnlyHere = $derived(!atRoot && model.writable === false ? model.readOnlyReason : null);
 
 	onMount(() => {
 		// svelte-ignore state_referenced_locally
@@ -313,6 +315,10 @@
 			/>
 		</div>
 
+		{#if readOnlyHere}
+			<div class="readonly" role="status"><strong>Read-only here.</strong> {readOnlyHere}</div>
+		{/if}
+
 		{#if model.error}
 			<div class="problem" role="alert">
 				<span>{model.error}</span>
@@ -445,6 +451,18 @@
 		overflow: hidden;
 	}
 	.toolbar,
+	.readonly {
+		margin: 0 0 0.4rem;
+		padding: 0.35rem 0.7rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--panel-2);
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+	.readonly strong {
+		color: var(--text, inherit);
+	}
 	.nav {
 		display: flex;
 		align-items: center;

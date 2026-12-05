@@ -195,6 +195,19 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   (only Remora's ro export reaches them): `nvr_frigate`, `iso_files`, `docker-data`, `xen/{datastore1,iso_files}`, `backups/{morpheus,
   vcenter,veeam}`. Pool-root volumes read-write (option B) would make every dataset in the first group writable at once: don't.
   There is no trash: a delete in a writable dataset is final, so a snapshot first (Remora can take one) is the cheap safety net.
+- **The writable list (built 2026-12-05, user's decision: option 1; not yet deployed):** `lib/writable.ts` (rules and `checkWritable`),
+  `server/settings.ts` (`SettingsStore`, the JSON file), `FileStore`'s `writePolicy` (checked inside `#assertWritable`, which every
+  mkdir/rename/move/copy/remove/upload goes through), `GET/POST /api/files/writable`, the dataset editor's "Writable from the Files page" control.
+  A rule is a dataset below a pool plus `children`; with children off a child *dataset* (device boundary, `isMountPoint`) is not covered.
+  Rules only ever allow: **the mount still wins** (a read-only mount or export refuses whatever the list says), and what must never be writable
+  is pinned by an explicit `readOnly` volume in the Deployment, which no setting can override. Pools and system datasets can't be listed.
+  `REMORA_SETTINGS_FILE` turns it on (unset: the mounts alone decide, as before); a settings file that can't be read means nothing is
+  writable. `REMORA_FILES_WRITABLE_SEED` fills the list on the first start only. Each change is audited (`remora.settings`, requested first,
+  refused if the audit log can't be written). The listing says `writable`/`readOnlyReason` per folder and the Files page disables the write
+  actions there. Permission/owner/ACL changes go through TrueNAS and are not limited by the list. **Rollout plan:** (1) deploy the app with
+  `REMORA_SETTINGS_FILE=/data/settings.json` and the seed set to today's writable datasets while the mounts stay as they are (no change in
+  behaviour); (2) a k8s commit that makes the pool roots read-write, adds `readOnly` pins for the datasets that must never be writable, and
+  drops the per-dataset read-write volumes; verify by walking `/files` (writes refused outside the list). Tested in dev against a local folder.
 - **Settings:** `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename,
   move or delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server
   (NFS mounts are `hard`); `BODY_SIZE_LIMIT=Infinity` is set in the Dockerfile for uploads.

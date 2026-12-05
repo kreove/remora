@@ -15,9 +15,12 @@
  * - A mounted dataset's own folder can not be renamed, moved or deleted (that would empty it).
  * - With `mountsOnly`, nothing is ever written to a folder that is on the same filesystem as the
  *   root: those are the container's own folders, and must not fill its disk.
+ * - With a `writePolicy` (the writable-datasets setting), nothing is written to a folder it refuses, whatever the
+ *   mount allows. It is checked in the same place as `mountsOnly`, which every change goes through. A mount that is
+ *   read-only still wins: the policy can only narrow what the mount and the file server already allow.
  */
-import { createReadStream, createWriteStream, type Stats } from 'node:fs';
-import { cp, link, lstat, mkdir, open, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { constants, createReadStream, createWriteStream, type Stats } from 'node:fs';
+import { access, cp, link, lstat, mkdir, open, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -96,6 +99,8 @@ export interface FileStoreOptions {
 	mountsOnly?: boolean;
 	/** A folder listing that takes longer than this fails, instead of hanging on a stuck mount. */
 	listTimeoutMs?: number;
+	/** Decides where changes are allowed: the reason a change inside this folder (path under the root) is refused, or null. */
+	writePolicy?: (rel: string) => Promise<string | null>;
 }
 
 /** Most entries one zip holds; past this the zip ends with a note saying what was left out. */
@@ -106,6 +111,7 @@ export class FileStore {
 	readonly #deviceOf: (absPath: string, stats: Stats) => number;
 	readonly #mountsOnly: boolean;
 	readonly #listTimeoutMs: number;
+	readonly #writePolicy: ((rel: string) => Promise<string | null>) | null;
 	#rootDevice = 0;
 
 	private constructor(root: string, options: FileStoreOptions) {
@@ -113,6 +119,7 @@ export class FileStore {
 		this.#deviceOf = options.deviceOf ?? ((_p, s) => s.dev);
 		this.#mountsOnly = options.mountsOnly ?? false;
 		this.#listTimeoutMs = options.listTimeoutMs ?? 30_000;
+		this.#writePolicy = options.writePolicy ?? null;
 	}
 
 	/** The root must exist and be a folder. */
@@ -169,10 +176,43 @@ export class FileStore {
 
 	/** With mountsOnly: refuse to write into a folder that is on the root's own filesystem. */
 	async #assertWritable(dirAbs: string): Promise<void> {
-		if (!this.#mountsOnly) return;
-		if (this.#deviceOf(dirAbs, await lstat(dirAbs)) !== this.#rootDevice) return;
 		const shown = '/' + path.relative(this.root, dirAbs).split(path.sep).filter(Boolean).join('/');
-		throw new FileError(403, `${shown === '/' ? 'The top level' : shown} is not a mounted dataset, so nothing can be changed there. Open a folder inside a pool.`);
+		if (this.#mountsOnly && this.#deviceOf(dirAbs, await lstat(dirAbs)) === this.#rootDevice) {
+			throw new FileError(403, `${shown === '/' ? 'The top level' : shown} is not a mounted dataset, so nothing can be changed there. Open a folder inside a pool.`);
+		}
+		if (this.#writePolicy) {
+			const why = await this.#writePolicy(shown);
+			if (why) throw new FileError(403, why);
+		}
+	}
+
+	/**
+	 * Whether a change inside the folder at `rel` would be accepted right now, and if not why: the writable-datasets
+	 * policy first, then what the mount and the file server say (an access check as Remora's own user, nothing written).
+	 */
+	async writeStatus(rel: string): Promise<{ writable: boolean; reason: string | null }> {
+		const clean = normalizePath(rel);
+		if (pathParts(clean).length < 2) return { writable: false, reason: 'The top level and the pools can not be changed from here.' };
+		if (this.#writePolicy) {
+			const why = await this.#writePolicy(clean);
+			if (why) return { writable: false, reason: why };
+		}
+		return this.accessStatus(clean);
+	}
+
+	/** What the mount and the file server say about changing things in the folder at `rel`: an access check as Remora's own user, nothing written. */
+	async accessStatus(rel: string): Promise<{ writable: boolean; reason: string | null }> {
+		const clean = normalizePath(rel);
+		try {
+			await this.#withinTime(access(this.#abs(clean), constants.W_OK), clean);
+			return { writable: true, reason: null };
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code === 'EROFS') return { writable: false, reason: "Read-only: the mount, or the file server's export for this dataset, does not allow changes." };
+			if (code === 'EACCES' || code === 'EPERM') return { writable: false, reason: "Remora's user (uid 1000, nfs_user on file03) has no permission to change things in this folder." };
+			if (code === 'ENOENT') return { writable: false, reason: 'This folder does not exist.' };
+			throw err;
+		}
 	}
 
 	/** The folder of a mounted dataset itself: removing or renaming it would empty the dataset. */

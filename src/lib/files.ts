@@ -28,6 +28,10 @@ export interface FileListing {
 	truncated: boolean;
 	/** Something worth saying about this folder, e.g. that it is a dataset Remora can't reach. */
 	notice?: string | null;
+	/** Whether changes inside this folder would be accepted (the writable list, the mount and the file server). */
+	writable?: boolean;
+	/** Why not, when it is not writable. */
+	readOnlyReason?: string | null;
 }
 
 /** Most entries one folder listing returns. */

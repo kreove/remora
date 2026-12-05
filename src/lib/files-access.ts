@@ -6,6 +6,22 @@
  * export on file03 for the cluster nodes, which Remora can make. There is no volume per dataset any more.
  */
 
+import type { WritableRule } from './writable.ts';
+
+/** Whether the Files page may change this dataset (the writable list), and whether the mount and file server would let it. */
+export interface WritableInfo {
+	/** Remora has a settings file, so the list can be changed. */
+	configured: boolean;
+	/** Set when the settings file couldn't be used (nothing is writable then). */
+	problem: string | null;
+	/** The rule that makes this dataset writable, or null. */
+	rule: WritableRule | null;
+	/** True when the rule is on this dataset itself, false when it comes from a dataset above it. */
+	direct: boolean;
+	/** An access check as Remora's own user on the dataset's folder: null when it could not be made. */
+	ready: { writable: boolean; reason: string | null } | null;
+}
+
 export interface FilesAccess {
 	/** The Files page is set up on this Remora (REMORA_FILES_ROOT). When false nothing else matters. */
 	configured: boolean;
@@ -17,4 +33,6 @@ export interface FilesAccess {
 	export: { id: number; enabled: boolean; ro: boolean; hosts: string[] } | null;
 	/** The hosts a new export would allow (REMORA_FILES_EXPORT_HOSTS); empty: Remora can't make one. */
 	hosts: string[];
+	/** The writable list as it applies to this dataset; null when the list is not set up on this Remora. */
+	writable: WritableInfo | null;
 }

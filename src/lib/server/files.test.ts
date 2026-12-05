@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { checkWritable, type WritableRule } from '../writable.ts';
 import { FileError, FileStore, friendlyError } from './files.ts';
 import { readZip } from './testing/read-zip.ts';
 
@@ -378,5 +379,70 @@ describe('isMountPoint', () => {
 	it('refuses a path that leaves the root', async () => {
 		const s = await FileStore.open(dir);
 		await expect(s.isMountPoint('/../outside')).rejects.toThrow();
+	});
+});
+
+describe('write policy', () => {
+	// pool/mnt and pool/media are datasets of their own, pool/mnt/child is a dataset inside mnt.
+	const deviceOf = (p: string, s: { dev: number }) => (p.split(path.sep).includes('child') ? 99 : p.split(path.sep).includes('mnt') ? 77 : p.split(path.sep).includes('media') ? 88 : s.dev);
+	let rules: WritableRule[];
+	let w: FileStore;
+
+	beforeEach(async () => {
+		rules = [{ dataset: 'pool/mnt', children: false }];
+		w = await FileStore.open(dir, { deviceOf, writePolicy: (rel) => checkWritable(rules, rel, (r) => w.isMountPoint(r)) });
+		await put('pool/mnt/keep.txt', 'keep');
+		await put('pool/mnt/plain/inner.txt', 'inner');
+		await put('pool/mnt/child/c.txt', 'c');
+		await put('pool/media/film.txt', 'film');
+	});
+
+	it('changes things only in datasets on the list', async () => {
+		expect(await w.mkdir('/pool/mnt', 'new')).toBe('/pool/mnt/new');
+		expect((await w.upload('/pool/mnt/plain', 'up.txt', Readable.from(['x']))).name).toBe('up.txt');
+		await fails(w.mkdir('/pool/media', 'x'), 403, /not on the writable list/);
+		await fails(w.upload('/pool/media', 'x.txt', Readable.from(['x'])), 403, /not on the writable list/);
+		await fails(w.rename('/pool/media/film.txt', 'other.txt'), 403, /not on the writable list/);
+		await fails(w.remove(['/pool/media/film.txt']), 403, /not on the writable list/);
+		await fails(w.copy(['/pool/mnt/keep.txt'], '/pool/media'), 403, /not on the writable list/);
+		expect(await names('pool/media')).toEqual(['film.txt']);
+	});
+
+	it('refuses a move that would take something out of, or put something into, a dataset that is not listed', async () => {
+		await fails(w.move(['/pool/media/film.txt'], '/pool/mnt'), 403, /not on the writable list/);
+		await fails(w.move(['/pool/mnt/keep.txt'], '/pool/media'), 403, /not on the writable list/);
+		expect(await names('pool/media')).toEqual(['film.txt']);
+		expect(await readFile(path.join(dir, 'pool/mnt/keep.txt'), 'utf8')).toBe('keep');
+	});
+
+	it('leaves a child dataset alone unless the entry includes children', async () => {
+		await fails(w.mkdir('/pool/mnt/child', 'x'), 403, /dataset of its own/);
+		await fails(w.remove(['/pool/mnt/child/c.txt']), 403, /dataset of its own/);
+		rules = [{ dataset: 'pool/mnt', children: true }];
+		expect(await w.mkdir('/pool/mnt/child', 'x')).toBe('/pool/mnt/child/x');
+		expect(await w.remove(['/pool/mnt/child/c.txt'])).toBe(1);
+	});
+
+	it('follows the list as it changes, with no restart', async () => {
+		await fails(w.mkdir('/pool/media', 'x'), 403, /not on the writable list/);
+		rules = [...rules, { dataset: 'pool/media', children: false }];
+		expect(await w.mkdir('/pool/media', 'x')).toBe('/pool/media/x');
+		rules = [];
+		await fails(w.mkdir('/pool/mnt', 'y'), 403, /not on the writable list/);
+	});
+
+	it('is only a limit: with no policy the mount decides, as before', async () => {
+		const plain = await FileStore.open(dir, { deviceOf });
+		expect(await plain.mkdir('/pool/media', 'free')).toBe('/pool/media/free');
+	});
+
+	it('says whether a folder is writable, and why not', async () => {
+		expect(await w.writeStatus('/pool/mnt')).toEqual({ writable: true, reason: null });
+		expect(await w.writeStatus('/pool/mnt/plain')).toEqual({ writable: true, reason: null });
+		expect((await w.writeStatus('/pool/media')).reason).toMatch(/not on the writable list/);
+		expect((await w.writeStatus('/pool/mnt/child')).reason).toMatch(/dataset of its own/);
+		expect((await w.writeStatus('/pool')).reason).toMatch(/pools can not be changed/);
+		expect((await w.writeStatus('/')).reason).toMatch(/pools can not be changed/);
+		expect((await w.writeStatus('/pool/mnt/missing')).writable).toBe(false);
 	});
 });
