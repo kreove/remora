@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.11.0** (group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 83b9215, pinned `0.11.0@sha256:7f490db0…`; rollout fine, `Synced Healthy`, 4 mounts at start, `rw` only on scratch and downloads, a walk of `/files` reaches 36 of 37 datasets (not `vergeos/datastore2`, `mounted: NO` on file03), `/healthz` 200, unauthenticated writes get 401). Since k8s commit 31625c1 the Deployment has 3 NFS volumes, not 36; since ecc770a `minivault/downloads` is a read-write fourth (see "Files page").
+**Released and running: 0.11.0** (group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-05, k8s commit 83b9215, pinned `0.11.0@sha256:7f490db0…`; rollout fine, `Synced Healthy`, 5 mounts at start, `rw` only on scratch, downloads, media and media's five children, a walk of `/files` reaches 36 of 37 datasets (not `vergeos/datastore2`, `mounted: NO` on file03), `/healthz` 200, unauthenticated writes get 401). Since k8s commit 31625c1 the Deployment has 3 NFS volumes, not 36; since ecc770a `minivault/downloads` and since a8da3dc `vault/media` are read-write volumes too (see "Files page").
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -154,7 +154,10 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 
 - **Mounts in the cluster (since k8s commit 31625c1, 2026-12-05):** in-tree `nfs:` volumes in the Deployment: `/files/vault`
   and `/files/minivault` (the pool roots, `readOnly`) plus one read-write volume for each **writable dataset**, nested in them. **Writable
-  datasets: `minivault/remora-scratch` and, since k8s commit ecc770a (2026-12-05), `minivault/downloads`.** Everything else is read-only,
+  datasets: `minivault/remora-scratch`, `minivault/downloads` (k8s commit ecc770a) and `vault/media` (a8da3dc), all 2026-12-05. A
+  read-write mount is inherited by the child datasets mirror-mounted below it, so `vault/media`'s five children (`movies`, `shows`,
+  `miniseries`, `books`, `music`) are writable too (checked), whether or not they have a volume of their own; to keep a child
+  read-only it would need its own `readOnly` volume.** Everything else is read-only,
   enforced by the mount and not only by Remora (user's decision, 2026-12-04; widened 2026-12-05 to "option A": a dataset becomes
   writable only by an explicit read-write volume, one k8s commit each, never by making a pool-root volume read-write). Every other dataset is a **mirror mount**:
   the NFS 4.2 client mounts an exported child dataset by itself the first time it is opened (any `lstat` triggers it, so
@@ -328,7 +331,7 @@ The client secret (one, description `remora.doman.dk_2…`) **expires 2028-12-02
   `docker.io/kreove/remora:<version>` and prints the `image: …@sha256:…` line to pin in the run summary. Then pin
   that line in `deployment.yaml` of the k8s repo (only when the user asks to deploy) and check the rollout:
   `Synced Healthy`, the pod's image digest, `/healthz`, the mounts (3 at start, then one per opened dataset; `grep " /files/" /proc/mounts`,
-  only scratch and downloads `rw`; compare what a walk reaches with the datasets, see "Mirror mounts"), and the live site. Image by hand, if CI can't be used (Windows has no Docker; WSL `Ubuntu-24.04` does):
+  only scratch, downloads and `vault/media` (and its children) `rw`; compare what a walk reaches with the datasets, see "Mirror mounts"), and the live site. Image by hand, if CI can't be used (Windows has no Docker; WSL `Ubuntu-24.04` does):
   `git archive vX.Y.Z | wsl -d Ubuntu-24.04 -- docker build -q -t docker.io/kreove/remora:<version> -`, then push
   (the user does `docker login` themselves).
 
