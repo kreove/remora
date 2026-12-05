@@ -62,10 +62,14 @@ const WRITES = {
 	'app.start': { job: true, action: 'start app' },
 	'app.stop': { job: true, action: 'stop app' },
 	'app.upgrade': { job: true, action: 'upgrade app' },
-	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE). Never
-	// pool.snapshot.rollback, although SNAPSHOT_WRITE would allow it: it destroys newer data.
+	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE).
 	'pool.snapshot.create': { job: false, action: 'create snapshot' },
 	'pool.snapshot.delete': { job: false, action: 'delete snapshot' },
+	// Rollback (user's OK 2026-12-05, same role): it destroys everything written since the snapshot. Only ever
+	// sent with the snapshot's name and no options (no recursive, recursive_clones, recursive_rollback or
+	// force), and only for a dataset's newest snapshot (see snapshot-writes.ts). clone, rename, hold and
+	// release stay unlisted.
+	'pool.snapshot.rollback': { job: false, action: 'roll back to snapshot' },
 	// Datasets (user's OK 2026-12-04: edit, create, delete; key roles DATASET_WRITE + DATASET_DELETE).
 	// DATASET_WRITE also allows rename, set_quota, change_key, promote and more: none of those are listed.
 	'pool.dataset.create': { job: false, action: 'create dataset' },

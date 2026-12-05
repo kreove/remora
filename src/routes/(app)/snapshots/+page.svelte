@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { formatBytes, formatRelative, zfsParsed } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
+	import type { DatasetDetail } from '#lib/datasets.ts';
 	import type { DatasetPageResponse, SnapshotListResponse, SnapshotRow } from '#lib/live.ts';
 	import { coverageGaps, describeLifetime, describeSchedule, taskState, taskStateTone, type Gap } from '#lib/snapshots.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -170,6 +171,7 @@
 		void selected;
 		creating = false;
 		confirming = false;
+		rollingBack = null;
 		picked = new Set();
 		actionError = null;
 		actionNote = null;
@@ -201,7 +203,51 @@
 		actionError = null;
 		actionNote = null;
 		confirming = false;
+		rollingBack = null;
 		creating = true;
+	}
+
+	// --- rollback: only to the newest snapshot, with the dataset name typed again --------------
+	let rollingBack = $state.raw<SnapshotRow | null>(null);
+	let rollbackTyped = $state('');
+	let rollbackDetail = $state.raw<DatasetDetail | null>(null);
+	let rollbackDetailError = $state<string | null>(null);
+	/** Offered for a pool's datasets, not for the pool's own root dataset. */
+	const canRollback = $derived(canWrite && !!selected && selected.includes('/'));
+
+	async function openRollback(snap: SnapshotRow): Promise<void> {
+		creating = false;
+		confirming = false;
+		actionError = null;
+		actionNote = null;
+		rollbackTyped = '';
+		rollbackDetail = null;
+		rollbackDetailError = null;
+		rollingBack = snap;
+		try {
+			const r = await fetch(`/api/datasets/item?name=${encodeURIComponent(snap.dataset)}`);
+			if (!r.ok) throw await failure(r);
+			const detail = (await r.json()) as DatasetDetail;
+			if (rollingBack?.name === snap.name) rollbackDetail = detail;
+		} catch (err) {
+			if (rollingBack?.name === snap.name) rollbackDetailError = (err as Error).message;
+		}
+	}
+
+	async function rollBack(): Promise<void> {
+		if (!rollingBack) return;
+		busy = true;
+		actionError = null;
+		const snap = rollingBack;
+		const r = await postJson<{ rolledBack: string }>('/api/snapshots/rollback', { name: snap.name, confirm: rollbackTyped });
+		busy = false;
+		reloadKey++;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		rollingBack = null;
+		actionNote = `Rolled ${snap.dataset} back to ${snap.snapshotName}.`;
 	}
 
 	async function create(): Promise<void> {
@@ -351,6 +397,36 @@
 			</div>
 		</form>
 	{/if}
+	{#if rollingBack}
+		<div class="panel confirm" role="alert">
+			<p>
+				<strong>Roll back {rollingBack.dataset} to {rollingBack.snapshotName}?</strong>
+				Everything written to it since {dateTime(rollingBack.created)} is destroyed and can't be recovered: new and changed files are gone, deleted ones come back.
+			</p>
+			<ul>
+				<li>The snapshot itself and the older ones stay. It is the newest, so none is destroyed.</li>
+				{#if rollbackDetail?.children}<li>The {rollbackDetail.children} dataset{rollbackDetail.children === 1 ? '' : 's'} below it are not touched.</li>{/if}
+				{#if rollbackDetail?.attachments.length}
+					<li>
+						<strong>In use:</strong>
+						{rollbackDetail.attachments.map((a) => `${a.type.toLowerCase()} ${a.names.slice(0, 3).join(', ')}${a.names.length > 3 ? ` and ${a.names.length - 3} more` : ''}`).join('; ')}.
+						Clients with files open may get errors; stop an app that uses it first.
+					</li>
+				{:else if !rollbackDetail && !rollbackDetailError}
+					<li class="muted">Checking what uses it…</li>
+				{/if}
+				{#if rollbackDetailError}<li class="muted">Could not check what uses it: {rollbackDetailError}</li>{/if}
+			</ul>
+			<label class="name">
+				<span class="muted small">Type <span class="mono">{rollingBack.dataset}</span> to confirm</span>
+				<input class="mono" bind:value={rollbackTyped} autocomplete="off" spellcheck="false" aria-label="Dataset name" />
+			</label>
+			<div class="buttons">
+				<button type="button" onclick={() => (rollingBack = null)} disabled={busy}>Keep it as it is</button>
+				<button type="button" class="danger" onclick={rollBack} disabled={busy || rollbackTyped !== rollingBack.dataset}>{busy ? 'Rolling back…' : 'Roll back'}</button>
+			</div>
+		</div>
+	{/if}
 	{#if canWrite && pickedRows.length && !confirming}
 		<div class="selbar">
 			<span>{pickedRows.length} selected</span>
@@ -390,10 +466,15 @@
 			<span>Snapshot</span><span>Created</span><span>Used</span><span>Referenced</span><span>Expires</span>
 		</div>
 		{#if shown}
-			{#each shown as snap (snap.name)}
+			{#each shown as snap, i (snap.name)}
 				<div class="row snaps" class:selectable={canWrite} class:picked={picked.has(snap.name)} role="row">
 					{#if canWrite}<span><input type="checkbox" checked={picked.has(snap.name)} onchange={() => toggle(snap.name)} aria-label="Select {snap.snapshotName}" /></span>{/if}
-					<span class="mono ellipsis" title={snap.name}>{snap.snapshotName}</span>
+					<span class="snapname">
+						<span class="mono ellipsis" title={snap.name}>{snap.snapshotName}</span>
+						{#if canWrite && i === 0 && canRollback}
+							<button type="button" class="link-btn" onclick={() => openRollback(snap)} disabled={busy} title="Return {snap.dataset} to this snapshot">Roll back…</button>
+						{/if}
+					</span>
 					<span title={dateTime(snap.created)}>{formatRelative(snap.created)}</span>
 					<span title="Space only this snapshot holds">{formatBytes(snap.used)}</span>
 					<span>{formatBytes(snap.referenced)}</span>
@@ -444,6 +525,18 @@
 	}
 	.row.snaps.selectable {
 		grid-template-columns: 24px minmax(200px, 2.2fr) 110px 90px 100px minmax(130px, 1fr);
+	}
+	.snapname {
+		display: flex;
+		gap: 0.6rem;
+		align-items: baseline;
+		min-width: 0;
+	}
+	.link-btn {
+		flex: none;
+		padding: 0.15rem 0.5rem;
+		font-size: 0.82rem;
+		color: var(--bad);
 	}
 	.row.picked {
 		background: color-mix(in srgb, var(--accent) 8%, transparent);

@@ -3,8 +3,12 @@
  * the datasets below it) under an explicit name; delete removes single snapshots by full
  * name, never recursively, and only ones Remora has just listed.
  *
- * Rollback is deliberately not offered: it destroys everything written since the snapshot.
+ * Rollback (user's OK 2026-12-05) returns a dataset to a snapshot and destroys everything written
+ * since. It is as narrow as ZFS allows: one dataset's newest snapshot only (so no newer snapshot is
+ * destroyed), no children, no clones, no force, never a pool or a system dataset, and the caller
+ * has to type the dataset's name. TrueNAS enforces the same limits again, because no options are sent.
  */
+import { isProtectedDataset } from '../datasets.ts';
 import { isDatasetName } from './snapshots.ts';
 import { InputError } from './shares.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -56,9 +60,37 @@ export function parseDeleteSnapshotsInput(raw: unknown): { dataset: string; name
 	return { dataset: [...datasets][0]!, names };
 }
 
+/** A full snapshot name and the dataset's name typed again as confirmation; nothing else. */
+export function parseRollbackInput(raw: unknown): { dataset: string; name: string } {
+	const body = asObject(raw, ['name', 'confirm']);
+	if (typeof body.name !== 'string') throw new InputError('Pick a snapshot.');
+	const [dataset, snap, ...rest] = body.name.split('@');
+	if (rest.length || !dataset || !snap || !isDatasetName(dataset) || !SNAPSHOT_NAME.test(snap)) throw new InputError(`Not a snapshot name: ${body.name}`);
+	if (!dataset.includes('/')) throw new InputError('Remora never rolls back a pool.');
+	if (isProtectedDataset(dataset)) throw new InputError('Remora leaves system datasets alone.');
+	if (body.confirm !== dataset) throw new InputError('Type the dataset name to confirm.');
+	return { dataset, name: body.name };
+}
+
+/** Why this snapshot can't be rolled back to, given a freshly read list (newest first); null when it can. */
+export function rollbackBlocked(name: string, snapshots: ReadonlyArray<{ name: string }>): string | null {
+	const newest = snapshots[0];
+	if (!newest || !snapshots.some((s) => s.name === name)) return 'That snapshot is no longer there. Reload the list.';
+	if (newest.name !== name) {
+		const newer = snapshots.findIndex((s) => s.name === name);
+		return `${newer} newer snapshot${newer === 1 ? '' : 's'} would be destroyed. Rolling back only goes to the newest snapshot: delete the newer ones first if you mean that.`;
+	}
+	return null;
+}
+
 export function createSnapshot(writer: Writer, actor: Actor, input: CreateSnapshotInput) {
 	const target = `snapshot ${input.dataset}@${input.name}${input.recursive ? ' (and the datasets below it)' : ''}`;
 	return writer.run(actor, 'pool.snapshot.create', [{ dataset: input.dataset, name: input.name, recursive: input.recursive }], target);
+}
+
+/** No options set: not recursive (no newer snapshots or clones destroyed), no children, not forced. */
+export function rollbackSnapshot(writer: Writer, actor: Actor, name: string) {
+	return writer.run(actor, 'pool.snapshot.rollback', [name], `rollback to ${name}`);
 }
 
 /** One snapshot, by full name. No options: `recursive` would also delete same-named snapshots of children. */

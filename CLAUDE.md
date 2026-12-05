@@ -20,7 +20,8 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
 - **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first).
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
-  create and delete snapshots. No rollback, no clone. (It also stands in for replication status: file03 has no
+  create and delete snapshots, and roll a dataset back to its newest snapshot (see "Snapshot rollback limits").
+  No clone. (It also stands in for replication status: file03 has no
   replication, cloud sync or rsync tasks. A replication section waits until a replication task exists.)
 - **Files** (admins only): Explorer-style browser with real file operations over NFS, folder/selection zip
   download, preview pane (Alt+P), permissions and owner and access control lists (see "Files page").
@@ -51,16 +52,16 @@ Open items (none started):
   `remora-writer`, group `remora-writers`, privilege `Remora writes`) with only these roles: `SHARING_SMB_WRITE`,
   `SHARING_NFS_WRITE`, `APPS_WRITE` (TrueNAS adds `CATALOG_WRITE` with it), `SNAPSHOT_WRITE` + `SNAPSHOT_DELETE`,
   `DATASET_WRITE` + `DATASET_DELETE`, `FILESYSTEM_ATTRS_WRITE`. Several roles allow more in TrueNAS than Remora
-  lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows `pool.snapshot.rollback` (keep it
-  off); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
+  lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows clone, rename, hold and
+  release (not listed; rollback is, see its limits below); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
   `pool.dataset.create`, `update`, `delete` are listed); `FILESYSTEM_ATTRS_WRITE` also allows setacl, acltemplate
   changes and set_zfs_attributes (only `setacl` is listed, see the ACL editor limits below; templates and ZFS attributes are not; `stripacl` and `traverse` are never sent). Never root, never a full
   admin. The user adds roles themselves. **A write connection that logged in before a role was added gets
   `[EACCES] Not authorized` until it reconnects** (restart the dev server or the pod).
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
   only together with the feature that needs it, after checking its effect on the pinned API version. Anything
-  outside shares, apps, snapshot create/delete, dataset create/update/delete and file permission/owner (pools,
-  rollback, rename, encryption, users, system settings) needs the user's OK first. If a state-changing call seems
+  outside shares, apps, snapshot create/delete/rollback, dataset create/update/delete and file permission/owner/ACL
+  (pools, rename, clone, encryption, users, system settings) needs the user's OK first. If a state-changing call seems
   needed outside these rules, stop and ask.
 - **Every write is audited** (`audit.ts`): who, what, which object, outcome. Never log call parameters. (One
   deliberate exception: a permission change records the new mode and owner in the target, because who set what is
@@ -76,6 +77,15 @@ Open items (none started):
   `minivault/remora-scratch` only. **Apps have no scratch equivalent:** develop against fixtures and the fake
   server, and ask the user before every start, stop or upgrade of a real app. Bulk probes against real datasets
   (even refusals) get blocked; cover refusals with unit tests.
+- **Snapshot rollback limits** (user's OK 2026-12-05): `pool.snapshot.rollback` is sent with the snapshot name and
+  **no options** (no `recursive`, `recursive_clones`, `recursive_rollback` or `force`), so TrueNAS also refuses
+  anything that would destroy a newer snapshot, a bookmark or a clone. Remora adds: only the newest snapshot of a
+  freshly read list (older ones: "delete the newer ones first"), never a pool, never a system dataset (`.system`,
+  `ix-*`), only an unlocked filesystem, and the caller must type the dataset's name (`confirm`, checked on the server
+  too). The dialog lists what uses the dataset (`pool.dataset.attachments`). Code: `snapshot-writes.ts`,
+  `POST /api/snapshots/rollback`, `routes/(app)/snapshots`. Test it only on scratch: snapshot, change something in
+  scratch on file03 (the live site's Files page), roll back, check it is gone, delete the snapshots. Rollback of
+  scratch took under a second; the NFS export kept working.
 - **Dataset editor limits:** filesystems only; create one filesystem under a parent (no encryption); delete only an
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
