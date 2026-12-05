@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import { certificateNotice } from '#lib/certificate.ts';
+	import { secretNotice } from '#lib/secret.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
 	import JobTray from '#lib/components/JobTray.svelte';
@@ -27,6 +28,7 @@
 		return () => clearInterval(timer);
 	});
 	const certNotice = $derived(certificateNotice(live.connection.certificate, now));
+	const secretWarn = $derived(secretNotice(data.secretExpiresAt, now));
 
 	let paletteOpen = $state(false);
 	const isMac = $derived(typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform));
@@ -107,6 +109,12 @@
 			<div class="cert {certNotice.tone}" role="status">
 				<strong>{certNotice.text}</strong>
 				<span>{certNotice.advice}</span>
+			</div>
+		{/if}
+		{#if secretWarn}
+			<div class="cert {secretWarn.tone}" role="status">
+				<strong>{secretWarn.text}</strong>
+				<span>{secretWarn.advice}</span>
 			</div>
 		{/if}
 		<main>

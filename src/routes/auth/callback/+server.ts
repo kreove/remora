@@ -1,6 +1,7 @@
 /** Finishes sign-in: checks state, exchanges the code, validates the ID token, sets the session cookie. */
 import { redirect } from '@sveltejs/kit';
 import { FLOW_COOKIE, SESSION_COOKIE, SESSION_TTL_SECONDS } from '#lib/server/auth/service.ts';
+import { isClientSecretProblem } from '#lib/server/auth/errors.ts';
 import { userFromClaims } from '#lib/server/auth/user.ts';
 import { getAuth } from '#lib/server/instance.ts';
 import { consoleLogger } from '#lib/server/truenas/connection.ts';
@@ -27,6 +28,10 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		user = userFromClaims(claims, auth.adminGroup);
 	} catch (err) {
 		consoleLogger.warn(`sign-in failed: ${(err as Error).message}`);
+		if (isClientSecretProblem(err)) {
+			consoleLogger.error('Entra rejected the client secret: it has probably expired or been replaced. Create a new one (App registrations > Remora > Certificates & secrets) and update the Secret with tools/remora-secrets.sh --replace.');
+			redirect(303, '/auth/error?code=secret');
+		}
 		redirect(303, '/auth/error?code=failed');
 	}
 

@@ -5,6 +5,7 @@
 import {
 	OIDC_CLIENT_ID,
 	OIDC_CLIENT_SECRET,
+	OIDC_CLIENT_SECRET_EXPIRES,
 	OIDC_ISSUER,
 	REMORA_ADMIN_GROUP,
 	REMORA_AUDIT_FILE,
@@ -23,6 +24,7 @@ import { dev } from '$app/env';
 import { resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
 import { auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
+import { parseExpiryDate } from '../secret.ts';
 import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { FileOps } from './file-ops.ts';
@@ -133,6 +135,15 @@ const KEY = Symbol.for('remora.services');
 const AUTH_KEY = Symbol.for('remora.auth');
 const FILES_KEY = Symbol.for('remora.files');
 type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null> };
+
+/** When the Entra client secret expires (epoch ms), if OIDC_CLIENT_SECRET_EXPIRES is set to a date. */
+export function secretExpiresAt(): number | null {
+	const at = parseExpiryDate(OIDC_CLIENT_SECRET_EXPIRES);
+	if (at === null && OIDC_CLIENT_SECRET_EXPIRES?.trim()) {
+		consoleLogger.warn(`OIDC_CLIENT_SECRET_EXPIRES is "${OIDC_CLIENT_SECRET_EXPIRES}", which is not a date like 2028-12-02; no expiry warning will be shown.`);
+	}
+	return at;
+}
 
 export function getAuth(): AuthService {
 	const g = globalThis as Global;

@@ -44,6 +44,11 @@ export const variables = defineEnvVars({
 		schema: optional,
 		description: 'Client secret of the Entra app registration. Never logged.'
 	},
+	OIDC_CLIENT_SECRET_EXPIRES: {
+		schema: optional,
+		description:
+			'Optional. The date (YYYY-MM-DD) the Entra client secret expires, from App registrations > Certificates & secrets. Admins get a warning from 45 days before it, because after it nobody can sign in.'
+	},
 	REMORA_ADMIN_GROUP: {
 		schema: optional,
 		description: 'Object id of the Entra group whose members may make changes. Everyone else who signs in is read-only.'
