@@ -68,14 +68,14 @@ describe('what TrueNAS says about the path', () => {
 });
 
 describe('the allowlists', () => {
-	it('allows setperm and chown on the write connection only, and stat for reading; never ACL calls', () => {
+	it('allows setperm and chown on the write connection only, and stat for reading; never ACL templates or ZFS attributes', () => {
 		for (const m of ['filesystem.setperm', 'filesystem.chown']) {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
 		expect(isReadMethod('filesystem.stat')).toBe(true);
 		expect(isWriteMethod('filesystem.stat')).toBe(false);
-		for (const m of ['filesystem.setacl', 'filesystem.acltemplate.create', 'filesystem.set_zfs_attributes', 'filesystem.put', 'filesystem.get']) {
+		for (const m of ['filesystem.acltemplate.create', 'filesystem.acltemplate.update', 'filesystem.acltemplate.delete', 'filesystem.set_zfs_attributes', 'filesystem.put', 'filesystem.get']) {
 			expect(isWriteMethod(m)).toBe(false);
 			expect(isReadMethod(m)).toBe(false);
 		}

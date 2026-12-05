@@ -6,6 +6,7 @@
 	import FileIcon from '#lib/components/files/FileIcon.svelte';
 	import FileList from '#lib/components/files/FileList.svelte';
 	import FilePreview from '#lib/components/files/FilePreview.svelte';
+	import AclEditor from '#lib/components/files/AclEditor.svelte';
 	import PermissionsEditor from '#lib/components/files/PermissionsEditor.svelte';
 	import FolderTree from '#lib/components/files/FolderTree.svelte';
 	import { describeType, type FileEntry, modeString, parentPath as parentOf, pathParts } from '#lib/files.ts';
@@ -18,6 +19,8 @@
 
 	const live = getLive();
 	const model = new FilesModel();
+	/** Bumped after an ACL changed, so the permissions section above it reads the item again (an ACL turns its plain mode off). */
+	let aclVersion = $state(0);
 	let treeVersion = $state(0);
 	model.onChanged = () => treeVersion++;
 
@@ -386,7 +389,7 @@
 
 	{#if model.dialog}
 		<div class="backdrop" role="presentation" onmousedown={() => (model.dialog = null)}></div>
-		<div class="dialog" role="dialog" aria-modal="true" aria-label="Confirm">
+		<div class="dialog" class:wide={model.dialog.kind === 'properties'} role="dialog" aria-modal="true" aria-label="Confirm">
 			{#if model.dialog.kind === 'delete'}
 				<h2>Delete {model.dialog.label}?</h2>
 				<p>This deletes for good: there is no recycle bin, and the files can't be brought back{model.dialog.paths.length ? ' (unless a snapshot has them)' : ''}.</p>
@@ -421,7 +424,8 @@
 					{#if e.target !== undefined}<dt>Points to</dt><dd class="mono">{e.target}</dd>{/if}
 				</dl>
 				{#if (e.kind === 'file' || e.kind === 'dir') && !atRoot}
-					{#key model.dialog.path}<PermissionsEditor path={model.dialog.path} isDir={e.kind === 'dir'} onchanged={() => void model.refresh()} />{/key}
+					{#key `${model.dialog.path}#${aclVersion}`}<PermissionsEditor path={model.dialog.path} isDir={e.kind === 'dir'} onchanged={() => void model.refresh()} />{/key}
+					{#key model.dialog.path}<AclEditor path={model.dialog.path} isDir={e.kind === 'dir'} onchanged={() => { aclVersion++; void model.refresh(); }} />{/key}
 				{/if}
 				<div class="buttons"><button type="button" onclick={() => (model.dialog = null)}>Close</button></div>
 			{/if}
@@ -688,6 +692,9 @@
 		border-radius: 10px;
 		display: grid;
 		gap: 0.8rem;
+	}
+	.dialog.wide {
+		width: min(760px, calc(100vw - 2rem));
 	}
 	.dialog h2 {
 		margin: 0;

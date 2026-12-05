@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { waitForJob } from '#lib/job-wait.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { postJson } from '#lib/write.ts';
 
@@ -83,24 +84,6 @@
 
 	const pending = $derived(Object.keys(changes()).length > 0);
 
-	async function waitForJob(id: number): Promise<{ ok: boolean; text: string }> {
-		const deadline = Date.now() + 10 * 60_000;
-		let seen = false;
-		const started = Date.now();
-		while (Date.now() < deadline) {
-			const job = live.jobs.find((j) => Number(j.id) === id);
-			if (job) {
-				seen = true;
-				if (job.state === 'SUCCESS') return { ok: true, text: 'Changed.' };
-				if (job.state === 'FAILED' || job.state === 'ABORTED') return { ok: false, text: typeof job.error === 'string' && job.error.trim() ? job.error.trim() : `The change ${String(job.state).toLowerCase()}.` };
-			} else if (!seen && Date.now() - started > 20_000) {
-				return { ok: true, text: 'Started. Follow it in the jobs tray.' };
-			}
-			await new Promise((r) => setTimeout(r, 400));
-		}
-		return { ok: true, text: 'Still running. Follow it in the jobs tray.' };
-	}
-
 	async function apply() {
 		confirming = false;
 		const body = { path, ...changes(), ...(recursive && isDir ? { recursive: true } : {}) };
@@ -112,7 +95,7 @@
 			message = { tone: 'bad', text: r.message };
 			return;
 		}
-		const done = r.data.jobId === null ? { ok: true, text: 'Changed.' } : await waitForJob(r.data.jobId);
+		const done = r.data.jobId === null ? { ok: true, text: 'Changed.' } : await waitForJob(r.data.jobId, () => live.jobs);
 		busy = false;
 		message = { tone: done.ok ? 'ok' : 'bad', text: done.text };
 		recursive = false;

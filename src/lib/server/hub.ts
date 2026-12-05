@@ -4,6 +4,7 @@
  * and fans changes out to SSE listeners. A new browser gets the full state immediately.
  */
 import { APP_FIELDS, JOB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
+import { normalizeAcl, type AclDoc } from '../acl.ts';
 import { toEpochMs } from '../format.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
@@ -328,6 +329,17 @@ export class Hub {
 			acl: Boolean(s.acl),
 			mountpoint: Boolean(s.is_mountpoint)
 		};
+	}
+
+	/**
+	 * One path's ACL, every permission bit spelled out (not TrueNAS's "simplified" labels) and owner/group names
+	 * resolved. Read fresh. Only paths on the box's own pools.
+	 */
+	async aclInfo(path: string): Promise<AclDoc> {
+		const client = this.#requireClient();
+		const pool = path.split('/').filter(Boolean)[0] ?? '';
+		this.assertDataset(pool);
+		return normalizeAcl(await rpc(client, 'filesystem.getacl', [`/mnt${path}`, false, true]));
 	}
 
 	/** After Remora created, changed or deleted a dataset: drop cached pages and tell the browsers now. */

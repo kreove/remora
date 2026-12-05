@@ -32,6 +32,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'pool.dataset.snapshot_count',
 	// the Files page's permissions dialog: one path's type, owner, mode and whether it has an ACL
 	'filesystem.stat',
+	// ... and the ACL editor reads one path's ACL (never `simplified`/`resolve_ids` expansions beyond what it shows)
+	'filesystem.getacl',
 	// shares (phase 2)
 	'sharing.smb.query',
 	'sharing.nfs.query',
@@ -72,7 +74,10 @@ const WRITES = {
 	// File permissions (user's OK 2026-12-05; key role FILESYSTEM_ATTRS_WRITE, which would also allow setacl,
 	// acltemplate changes and set_zfs_attributes: none of those are listed). Both run as jobs.
 	'filesystem.setperm': { job: true, action: 'change file permissions' },
-	'filesystem.chown': { job: true, action: 'change file owner' }
+	'filesystem.chown': { job: true, action: 'change file owner' },
+	// ACLs (user's OK 2026-12-05, same role). setacl is only ever sent the ACL's own type, never with stripacl
+	// or traverse, and never with an owner (see file-acl.ts). acltemplate changes and set_zfs_attributes stay unlisted.
+	'filesystem.setacl': { job: true, action: 'change file ACL' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

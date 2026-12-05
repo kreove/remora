@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.7.4** at https://remora.doman.dk on `cluster-management`.
+**Released and running: 0.7.4** at https://remora.doman.dk on `cluster-management`. Not yet released: the ACL editor (below).
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -22,8 +22,8 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
   create and delete snapshots. No rollback, no clone. (It also stands in for replication status: file03 has no
   replication, cloud sync or rsync tasks. A replication section waits until a replication task exists.)
-- **Files** (admins only): Explorer-style browser with real file operations over NFS, folder/selection zip
-  download, preview pane (Alt+P), permissions and owner (see "Files page").
+- **Files** (admins only; the ACL editor in Properties is built and verified on file03 but unreleased): Explorer-style browser with real file operations over NFS, folder/selection zip
+  download, preview pane (Alt+P), permissions and owner and access control lists (see "Files page").
 - **Audit** (admins only): durable audit log.
 - **Sign-in**: Entra ID (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only.
 - **Warnings** (banners on every page, or admin-only where stated): pool capacity (80% amber, 90% red; `vault` is
@@ -36,7 +36,6 @@ Open items (none started):
   A stray `v0.7.4` tag remains on Docker Hub.
 - No `LICENSE` yet. Ask before adding one.
 - `vault` is ~96% full; the three Sep 22 `nvr_frigate` snapshots hold 349 GiB. The user decides about them.
-- ACL editing in the Files page (ACL items are refused today and left to the TrueNAS UI).
 - A replication section (waits for a replication task).
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
@@ -56,7 +55,7 @@ Open items (none started):
   lists, so the allowlist is what holds the line: `SNAPSHOT_WRITE` also allows `pool.snapshot.rollback` (keep it
   off); `DATASET_WRITE` also allows rename, set_quota, change_key, promote, lock/unlock and more (only
   `pool.dataset.create`, `update`, `delete` are listed); `FILESYSTEM_ATTRS_WRITE` also allows setacl, acltemplate
-  changes and set_zfs_attributes (none listed; `stripacl` and `traverse` are never sent). Never root, never a full
+  changes and set_zfs_attributes (only `setacl` is listed, see the ACL editor limits below; templates and ZFS attributes are not; `stripacl` and `traverse` are never sent). Never root, never a full
   admin. The user adds roles themselves. **A write connection that logged in before a role was added gets
   `[EACCES] Not authorized` until it reconnects** (restart the dev server or the pod).
 - **Named write methods only.** `src/lib/server/truenas/allowlist.ts` lists every write method by name. Add one
@@ -82,6 +81,7 @@ Open items (none started):
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
   first); a child shows its parent's comment (comments inherit).
+- **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, `canonicalize: false` so the arranged order is kept; max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars).
 - **Permission editor limits:** only the nine rwx bits (never setuid/setgid/sticky); never an item with an ACL, a
   symlink, a pool folder or a system dataset; recursion stays inside the one dataset (`traverse` never set) and
   needs a confirmation. Plain `chown` when only owner/group change (the jobs run through TrueNAS).
@@ -162,6 +162,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   (`npm run tls:fingerprint`). **That certificate expires 2027-01-30**; after TrueNAS renews it, update the
   fingerprint (in the cluster: `deployment.yaml`). Remora reads the expiry on connect
   (`TrueNASConnection.certificate`) and shows a banner and a sidebar line from 30 days before (`certificate.ts`).
+- The dev server's files root (`REMORA_FILES_ROOT=.data/files-root`) is a plain local folder, but permission and ACL changes go to TrueNAS by path: to try them on file03, make the item inside `minivault/remora-scratch` on file03 (live site, Files page) **and** an empty folder of the same name under `.data/files-root/minivault/remora-scratch/`, so the dialog can open it. NFSv4 ACLs only exist on datasets of the SMB type: test them on a throwaway child dataset of scratch (dataset editor, "Used for: SMB shares"), and delete it afterwards. Git Bash rewrites arguments that start with `/mnt`: set `MSYS_NO_PATHCONV=1`.
 - The dev server runs on **5174** (the user's switchboard dev server holds 5173). `REMORA_DEV_USER=<name>` in
   `.env` bypasses sign-in on the dev server only. Development needs a machine on the home LAN to reach file03.
   When it can't be reached, build against recorded fixtures (`npm run api:fixtures`, then

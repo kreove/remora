@@ -27,7 +27,7 @@ export interface PermissionInput {
 }
 
 /** User and group names as TrueNAS knows them: local, DOMAIN\name or name@domain. */
-const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.@\\-]{0,63}\$?$/;
+export const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.@\\-]{0,63}\$?$/;
 
 function owner(value: unknown, field: string): string | undefined {
 	if (value === undefined || value === null) return undefined;
@@ -76,7 +76,7 @@ export interface PathInfo {
 /** Why a path can't be changed given what TrueNAS says about it (null: it can). */
 export function blockedByInfo(info: PathInfo): string | null {
 	if (info.type === 'SYMLINK') return 'This is a shortcut. Remora does not follow those; change the thing it points to.';
-	if (info.acl) return 'This item has an access control list (ACL). Edit it in the TrueNAS UI; Remora only changes plain Unix permissions.';
+	if (info.acl) return 'This item has an access control list (ACL), so a plain mode would not mean what it says. Edit the ACL below instead.';
 	if (info.type !== 'FILE' && info.type !== 'DIRECTORY') return 'Only files and folders can be changed.';
 	return null;
 }
