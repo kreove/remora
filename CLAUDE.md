@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.7.4** at https://remora.doman.dk on `cluster-management`. Not yet released: the ACL editor (below).
+**Released: 0.8.0** (image published by CI; **running in the cluster: 0.7.4**, 0.8.0 is not pinned or deployed yet) at https://remora.doman.dk on `cluster-management`.
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -22,7 +22,7 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
   create and delete snapshots. No rollback, no clone. (It also stands in for replication status: file03 has no
   replication, cloud sync or rsync tasks. A replication section waits until a replication task exists.)
-- **Files** (admins only; the ACL editor in Properties is built and verified on file03 but unreleased): Explorer-style browser with real file operations over NFS, folder/selection zip
+- **Files** (admins only): Explorer-style browser with real file operations over NFS, folder/selection zip
   download, preview pane (Alt+P), permissions and owner and access control lists (see "Files page").
 - **Audit** (admins only): durable audit log.
 - **Sign-in**: Entra ID (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only.
@@ -31,9 +31,8 @@ What exists, all live against file03 and verified there (writes only on `minivau
 
 Open items (none started):
 
-- `DOCKERHUB_TOKEN` is set, and CI published 0.7.4. The fix that makes CI tag the image `0.7.5` rather than
-  `v0.7.5` (it tagged 0.7.4 as `v0.7.4`, and `0.7.4` was added by hand) is untested until the next tag.
-  A stray `v0.7.4` tag remains on Docker Hub.
+- `DOCKERHUB_TOKEN` is set and CI publishes releases. 0.8.0 was the first run of the fixed tagging: the image is
+  `kreove/remora:0.8.0` (digest `sha256:c0e962d2…`), as intended. A stray `v0.7.4` tag remains on Docker Hub.
 - No `LICENSE` yet. Ask before adding one.
 - `vault` is ~96% full; the three Sep 22 `nvr_frigate` snapshots hold 349 GiB. The user decides about them.
 - A replication section (waits for a replication task).
@@ -262,3 +261,4 @@ noted. Digests are abbreviated.
 | 0.7.2 (12-05) | Preview pane, file permissions and owner | 3ae72139 | f73b2fe |
 | 0.7.3 (12-05) | Entra secret expiry warning, CI | 64335b11 | 13e0e36 |
 | 0.7.4 (12-05) | Pool capacity warning; first image published by CI (`0bf73759`) | 0bf73759 | bbf66ba |
+| 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | not deployed |
