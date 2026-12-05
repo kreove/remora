@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
+	import { capacityNotices } from '#lib/capacity.ts';
 	import { certificateNotice } from '#lib/certificate.ts';
 	import { secretNotice } from '#lib/secret.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
@@ -29,6 +30,7 @@
 	});
 	const certNotice = $derived(certificateNotice(live.connection.certificate, now));
 	const secretWarn = $derived(secretNotice(data.secretExpiresAt, now));
+	const capacity = $derived(capacityNotices(live.pools));
 
 	let paletteOpen = $state(false);
 	const isMac = $derived(typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform));
@@ -111,6 +113,12 @@
 				<span>{certNotice.advice}</span>
 			</div>
 		{/if}
+		{#each capacity as notice (notice.pool)}
+			<div class="cert {notice.tone}" role="status">
+				<strong><a href="/#pool-{notice.pool}">{notice.text}</a></strong>
+				<span>{notice.advice}</span>
+			</div>
+		{/each}
 		{#if secretWarn}
 			<div class="cert {secretWarn.tone}" role="status">
 				<strong>{secretWarn.text}</strong>
@@ -256,6 +264,13 @@
 		padding: 0.6rem 1.5rem;
 		font-size: 0.85rem;
 		border-bottom: 1px solid var(--border);
+	}
+	.cert a {
+		color: inherit;
+		text-decoration: none;
+	}
+	.cert a:hover {
+		text-decoration: underline;
 	}
 	.cert.warn {
 		background: color-mix(in srgb, var(--warn) 14%, transparent);

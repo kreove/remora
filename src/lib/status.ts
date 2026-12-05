@@ -1,3 +1,5 @@
+import { CAPACITY_CRITICAL, CAPACITY_WARN } from './capacity.ts';
+
 /** Maps TrueNAS states to badge tones. */
 export type Tone = 'ok' | 'warn' | 'bad' | 'info' | '';
 
@@ -41,7 +43,7 @@ export function jobTone(state: unknown): Tone {
 }
 
 export function usageTone(fraction: number): Tone {
-	if (fraction >= 0.9) return 'bad';
-	if (fraction >= 0.8) return 'warn';
+	if (fraction >= CAPACITY_CRITICAL) return 'bad';
+	if (fraction >= CAPACITY_WARN) return 'warn';
 	return '';
 }
