@@ -33,6 +33,8 @@ export class FilesModel {
 	path = $state('/');
 	entries = $state.raw<FileEntry[]>([]);
 	truncated = $state(false);
+	/** A hint about the folder shown (e.g. a dataset Remora can't reach), from the listing. */
+	notice = $state<string | null>(null);
 	loading = $state(false);
 	/** A problem with the folder itself (does not exist, no permission). */
 	loadError = $state<string | null>(null);
@@ -136,11 +138,13 @@ export class FilesModel {
 			if (!res.ok) {
 				this.loadError = (body as { message?: string } | null)?.message ?? `HTTP ${res.status}`;
 				this.entries = [];
+				this.notice = null;
 				return;
 			}
 			const listing = body as FileListing;
 			this.entries = listing.entries;
 			this.truncated = listing.truncated;
+			this.notice = listing.notice ?? null;
 			this.loadError = null;
 			// Selection can only hold names that still exist.
 			const names = new Set(listing.entries.map((e) => e.name));

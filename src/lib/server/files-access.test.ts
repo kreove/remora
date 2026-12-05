@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink } from './audit.ts';
-import { accessBlocked, createReadOnlyExport, describeAccess, EXPORT_COMMENT, findExport, parseExportHosts, parseExportRequest } from './files-access.ts';
+import { accessBlocked, createReadOnlyExport, describeAccess, EXPORT_COMMENT, findExport, folderNotice, NOT_REACHABLE_NOTICE, parseExportHosts, parseExportRequest } from './files-access.ts';
 import { InputError } from './shares.ts';
 import { isWriteMethod } from './truenas/allowlist.ts';
 import { TrueNASConnection, type Logger } from './truenas/connection.ts';
@@ -53,28 +53,25 @@ describe('what is missing', () => {
 		expect(findExport([share('/mnt/minivault/new-data', { id: 1, enabled: false }), share('/mnt/minivault/new-data', { id: 2 })], '/mnt/minivault/new-data')?.id).toBe(2);
 	});
 
-	const base = { detail: dataset, filesConfigured: true, mounted: false, shares: [], hosts: nodes, server: '10.2.110.23' };
+	const base = { detail: dataset, filesConfigured: true, mounted: false, shares: [], hosts: nodes };
 
 	it('not exported, not mounted: offers the export and the volume', () => {
 		const a = describeAccess(base);
 		expect(a).toMatchObject({ configured: true, blocked: null, mounted: false, export: null, hosts: nodes });
-		expect(a.snippet).toContain('mountPath: /files/minivault/new-data');
-		expect(a.snippet).toContain('server: 10.2.110.23');
 	});
 
 	it('exported but not mounted: shows the share and still the volume', () => {
 		const a = describeAccess({ ...base, shares: [share('/mnt/minivault/new-data')] });
 		expect(a.export?.id).toBe(7);
-		expect(a.snippet).not.toBeNull();
 	});
 
-	it('mounted: nothing missing, no snippet', () => {
-		expect(describeAccess({ ...base, mounted: true }).snippet).toBeNull();
+	it('mounted: nothing missing', () => {
+		expect(describeAccess({ ...base, mounted: true })).toMatchObject({ mounted: true, blocked: null });
 	});
 
-	it('blocked: no export looked up, no snippet', () => {
+	it('blocked: no export looked up', () => {
 		const a = describeAccess({ ...base, detail: { ...dataset, locked: true }, shares: [share('/mnt/minivault/new-data')] });
-		expect(a).toMatchObject({ blocked: expect.stringMatching(/locked/), export: null, snippet: null });
+		expect(a).toMatchObject({ blocked: expect.stringMatching(/locked/), export: null });
 	});
 });
 
@@ -116,5 +113,35 @@ describe('creating the export against a fake TrueNAS', () => {
 	it('refuses to make an export for no hosts', () => {
 		expect(() => createReadOnlyExport(writer, actor, 'minivault/new-data', [])).toThrow(/No hosts/);
 		expect(server.calls.some((c) => c.method === 'sharing.nfs.create')).toBe(false);
+	});
+});
+
+describe('folderNotice', () => {
+	const ok = (mount: boolean | null, dataset: boolean) => ({ isMount: async () => mount, isDataset: async () => dataset });
+	const empty = { path: '/minivault/new-data', entries: 0, truncated: false };
+	it('says so for an empty folder that is a dataset but not a mount of its own', async () => {
+		expect(await folderNotice({ ...empty, ...ok(false, true) })).toBe(NOT_REACHABLE_NOTICE);
+	});
+	it('says nothing for anything else', async () => {
+		expect(await folderNotice({ ...empty, ...ok(true, true) })).toBeNull(); // a mounted (empty) dataset
+		expect(await folderNotice({ ...empty, ...ok(false, false) })).toBeNull(); // a plain empty folder
+		expect(await folderNotice({ ...empty, ...ok(null, true) })).toBeNull();
+		expect(await folderNotice({ ...empty, entries: 3, ...ok(false, true) })).toBeNull();
+		expect(await folderNotice({ ...empty, truncated: true, ...ok(false, true) })).toBeNull();
+		expect(await folderNotice({ ...empty, path: '/minivault', ...ok(false, true) })).toBeNull(); // a pool
+		expect(await folderNotice({ ...empty, path: '/', ...ok(false, true) })).toBeNull();
+	});
+	it('does not ask TrueNAS unless the folder is empty, below a pool, and not a mount', async () => {
+		let asked = 0;
+		const dataset = async () => {
+			asked++;
+			return true;
+		};
+		await folderNotice({ ...empty, entries: 5, isMount: async () => false, isDataset: dataset });
+		await folderNotice({ ...empty, isMount: async () => true, isDataset: dataset });
+		await folderNotice({ ...empty, path: '/vault', isMount: async () => false, isDataset: dataset });
+		expect(asked).toBe(0);
+		await folderNotice({ ...empty, isMount: async () => false, isDataset: dataset });
+		expect(asked).toBe(1);
 	});
 });

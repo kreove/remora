@@ -26,6 +26,8 @@ export interface FileListing {
 	entries: FileEntry[];
 	/** More entries than listed. */
 	truncated: boolean;
+	/** Something worth saying about this folder, e.g. that it is a dataset Remora can't reach. */
+	notice?: string | null;
 }
 
 /** Most entries one folder listing returns. */

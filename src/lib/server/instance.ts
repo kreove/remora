@@ -179,9 +179,9 @@ export function getFiles(): Promise<FileOps | null> {
 	return g[FILES_KEY];
 }
 
-/** What a read-only export made from the dataset editor allows, and the file server the Deployment's volumes name. */
-export function getExportSettings(): { hosts: string; server: string } {
-	return { hosts: REMORA_FILES_EXPORT_HOSTS ?? '', server: TRUENAS_HOST ?? '<file server address>' };
+/** What a read-only export made from the dataset editor allows. */
+export function getExportSettings(): { hosts: string } {
+	return { hosts: REMORA_FILES_EXPORT_HOSTS ?? '' };
 }
 
 export async function getHub(): Promise<Hub> {

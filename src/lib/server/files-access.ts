@@ -1,13 +1,13 @@
 /**
- * Making a dataset visible on the Files page: the NFS export on file03 (the part Remora can do), and
- * the facts about what is still missing (the Deployment's volume, which only the k8s repo can change).
+ * Making a dataset visible on the Files page: the read-only NFS export on file03 is all it takes (the pod mounts
+ * child datasets by itself, see lib/files-access.ts), and the facts about what is missing when it isn't there.
  *
  * The export is always read-only, for the hosts in REMORA_FILES_EXPORT_HOSTS only (the cluster nodes), with
  * no user mapping. A dataset that already has a share for its exact path never gets a second one.
  * Writable access (like scratch has) is not offered from here.
  */
 import { isProtectedDataset, type DatasetDetail } from '../datasets.ts';
-import { volumeSnippet, type FilesAccess } from '../files-access.ts';
+import type { FilesAccess } from '../files-access.ts';
 import type { NfsShare } from '../live.ts';
 import { createNfs, hosts as checkHosts, InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
@@ -48,7 +48,6 @@ export function describeAccess(input: {
 	mounted: boolean;
 	shares: Parameters<typeof findExport>[0];
 	hosts: string[];
-	server: string;
 }): FilesAccess {
 	const blocked = accessBlocked(input.detail);
 	const mountpoint = `/mnt/${input.detail.name}`;
@@ -58,8 +57,7 @@ export function describeAccess(input: {
 		blocked,
 		mounted: input.mounted,
 		export: existing,
-		hosts: input.hosts,
-		snippet: blocked || input.mounted ? null : volumeSnippet(input.detail.name, input.server)
+		hosts: input.hosts
 	};
 }
 
@@ -78,4 +76,25 @@ export function parseExportRequest(raw: unknown): { name: string } {
 export function createReadOnlyExport(writer: Writer, actor: Actor, dataset: string, allowedHosts: string[]) {
 	if (allowedHosts.length === 0) throw new InputError('No hosts are set for new exports (REMORA_FILES_EXPORT_HOSTS).');
 	return createNfs(writer, actor, { path: `/mnt/${dataset}`, ro: true, enabled: true, hosts: allowedHosts, comment: EXPORT_COMMENT });
+}
+
+export const NOT_REACHABLE_NOTICE =
+	"This is a dataset, but Remora can't see it as its own folder: it has no read-only export for the cluster nodes yet (the dataset editor's \"Files page\" section makes one), or it isn't mounted on the file server. What is shown here is only the empty folder it sits in.";
+
+/**
+ * A hint for an empty folder that is really a dataset Remora can't reach (no export). Mirror mounts make an unexported
+ * dataset look like an empty folder instead of failing, so the page says why. Only asked for empty folders below a
+ * pool: `isMount` and `isDataset` are looked at only then.
+ */
+export async function folderNotice(input: {
+	path: string;
+	entries: number;
+	truncated: boolean;
+	isMount: () => Promise<boolean | null>;
+	isDataset: (name: string) => Promise<boolean>;
+}): Promise<string | null> {
+	const parts = input.path.split('/').filter(Boolean);
+	if (parts.length < 2 || input.entries > 0 || input.truncated) return null;
+	if ((await input.isMount()) !== false) return null;
+	return (await input.isDataset(parts.join('/'))) ? NOT_REACHABLE_NOTICE : null;
 }

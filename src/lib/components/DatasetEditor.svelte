@@ -76,12 +76,12 @@
 		}
 	}
 
-	// The Files page needs an export on file03 and a mount in the pod; this shows which is missing.
+	// The Files page needs a read-only export on file03; the pod mounts the dataset by itself once it is there.
 	let access = $state<FilesAccess | null>(null);
 	let exporting = $state(false);
 	let accessNote = $state<string | null>(null);
 	let accessError = $state<string | null>(null);
-	let copied = $state(false);
+	let checking = $state(false);
 
 	async function loadAccess() {
 		if (name === null) return;
@@ -104,15 +104,13 @@
 		await loadAccess();
 	}
 
-	async function copySnippet() {
-		if (!access?.snippet) return;
-		try {
-			await navigator.clipboard.writeText(access.snippet);
-			copied = true;
-			setTimeout(() => (copied = false), 2000);
-		} catch {
-			accessError = 'Could not copy; select the text and copy it.';
-		}
+	async function recheck() {
+		checking = true;
+		accessError = null;
+		accessNote = null;
+		await loadAccess();
+		checking = false;
+		if (access?.mounted) accessNote = 'It is on the Files page now.';
 	}
 
 	function options(key: ChoiceKey): Array<{ value: string; label: string }> {
@@ -288,30 +286,22 @@
 						<p class="small">
 							Visible on the Files page{#if access.export}: NFS share {access.export.id}, {access.export.ro ? 'read-only' : 'read-write'}{/if}.
 						</p>
+					{:else if access.export}
+						<p class="small">
+							Exported as NFS share {access.export.id} ({access.export.ro ? 'read-only' : 'read-write'}{access.export.enabled ? '' : ', switched off'}), but the Remora pod doesn't see it as its own
+							folder yet. A new export usually shows up within a minute: check again. If it stays like this, the export's hosts probably don't include the cluster nodes, or the dataset isn't mounted on
+							the file server.
+						</p>
+						<div class="buttons"><button type="button" onclick={recheck} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button></div>
 					{:else}
-						{#if access.export}
-							<p class="small">
-								Exported as NFS share {access.export.id} ({access.export.ro ? 'read-only' : 'read-write'}{access.export.enabled ? '' : ', switched off'}). The Remora pod doesn't mount it yet, so it
-								isn't on the Files page.
-							</p>
+						<p class="small">Not on the Files page: file03 has no NFS export of this dataset for the cluster nodes. A read-only export is all it needs; there is nothing to add to the Deployment.</p>
+						{#if access.hosts.length}
+							<div class="buttons">
+								<button type="button" onclick={makeExport} disabled={exporting || busy}>{exporting ? 'Exporting…' : 'Create read-only export'}</button>
+								<span class="muted small">for {access.hosts.join(', ')}, no user mapping</span>
+							</div>
 						{:else}
-							<p class="small">Not on the Files page: file03 has no NFS export of this dataset for the cluster nodes.</p>
-							{#if access.hosts.length}
-								<div class="buttons">
-									<button type="button" onclick={makeExport} disabled={exporting || busy}>{exporting ? 'Exporting…' : 'Create read-only export'}</button>
-									<span class="muted small">for {access.hosts.join(', ')}, no user mapping</span>
-								</div>
-							{:else}
-								<p class="muted small">Remora can make the export once REMORA_FILES_EXPORT_HOSTS lists the cluster nodes. Or make it on the Shares page.</p>
-							{/if}
-						{/if}
-						{#if access.snippet}
-							<p class="muted small">
-								Then the pod needs a volume for it: add this to the Remora Deployment in the k8s repo (<span class="mono">gitops/management-cluster/apps/remora/deployment.yaml</span>). After the sync the
-								pod restarts and the dataset shows up. Remora can't do this part.
-							</p>
-							<pre class="snippet">{access.snippet}</pre>
-							<div class="buttons"><button type="button" onclick={copySnippet}>{copied ? 'Copied' : 'Copy'}</button></div>
+							<p class="muted small">Remora can make the export once REMORA_FILES_EXPORT_HOSTS lists the cluster nodes. Or make it on the Shares page.</p>
 						{/if}
 					{/if}
 					{#if accessNote}<p class="small ok-text" role="status">{accessNote}</p>{/if}
@@ -479,16 +469,6 @@
 		border-radius: 6px;
 		background: var(--panel-2);
 		font-size: 0.85rem;
-	}
-	.snippet {
-		margin: 0;
-		padding: 0.5rem 0.6rem;
-		border-radius: 6px;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		font-family: var(--mono);
-		font-size: 0.78rem;
-		overflow-x: auto;
 	}
 	.ok-text {
 		color: var(--ok);

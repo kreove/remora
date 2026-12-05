@@ -191,7 +191,7 @@
 		{:else if model.loadError}
 			<div class="empty error">{model.loadError}</div>
 		{:else if rows.length === 0}
-			<div class="empty muted">{model.filter ? `Nothing here matches “${model.filter}”.` : 'This folder is empty.'}</div>
+			<div class="empty muted">{model.filter ? `Nothing here matches “${model.filter}”.` : (model.notice ?? 'This folder is empty.')}</div>
 		{/if}
 	</div>
 </div>

@@ -26,7 +26,7 @@ export const GET: RequestHandler = async (event) => {
 			// a bad setting means no exports can be made; the page shows "not set up"
 		}
 		const mounted = files ? ((await files.store.isMountPoint(`/${name}`)) ?? false) : false;
-		const access = describeAccess({ detail, filesConfigured: files !== null, mounted, shares: hub.snapshot().nfsShares, hosts, server: settings.server });
+		const access = describeAccess({ detail, filesConfigured: files !== null, mounted, shares: hub.snapshot().nfsShares, hosts });
 		return json(access, { headers: { 'cache-control': 'no-store' } });
 	} catch (err) {
 		if (err instanceof UnknownDataset) error(404, err.message);

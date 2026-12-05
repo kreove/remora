@@ -46,8 +46,6 @@ Open items (none started):
 - A replication section (waits for a replication task).
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
-- A dataset created later is not visible in Files until it has a read-only export and a volume in the Deployment: the
-  dataset editor now makes the export and shows the YAML (see "Files page"); the volume is a k8s-repo change.
 
 ## Safety rules (phase 2)
 
@@ -154,10 +152,14 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 `/mnt` (`src/lib/server/files.ts`, `file-ops.ts`, `file-routes.ts`, `file-http.ts`, `zip.ts`,
 `file-permissions.ts`; `/api/files/*`; `routes/(app)/files`; components in `lib/components/files/`).
 
-- **Mounts in the cluster:** `/files`, 36 in-tree `nfs:` volumes in the k8s Deployment, one per dataset and pool
-  root. **Only `minivault/remora-scratch` is read-write; every other mount is `readOnly: true`**, enforced by the
-  mount and not only by Remora (user's decision, 2026-12-04). A pod whose NFS mount fails does not start, so check
-  the exports before a rollout.
+- **Mounts in the cluster (since k8s commit 31625c1, 2026-12-05):** three in-tree `nfs:` volumes in the Deployment: `/files/vault`
+  and `/files/minivault` (the pool roots, `readOnly`) and `/files/minivault/remora-scratch` (read-write, nested). **Only scratch is
+  read-write**, enforced by the mount and not only by Remora (user's decision, 2026-12-04). Every other dataset is a **mirror mount**:
+  the NFS 4.2 client mounts an exported child dataset by itself the first time it is opened (any `lstat` triggers it, so
+  `isMountPoint`'s device check works), read-only like its parent, and unmounts it after 500 s idle. So **a new dataset needs only its
+  export** (the dataset editor makes it); no volume, no k8s commit, no restart. A dataset with no export, or one that is `mounted: NO` on
+  file03, shows as an empty folder (the Files page says so, `folderNotice`). Before 31625c1 there were 36 volumes, one per dataset;
+  a pod whose NFS volume fails to mount does not start, which is why the roots and scratch must stay exported.
 - **Exports on file03:** the originals were left alone. Remora created NFS share 37 (scratch, rw) and 38-58
   (read-only exports of the rest), all with hosts = the six cluster node IPs (10.2.110.221-225 and .192) and no
   user mapping. Never maproot root without asking.
@@ -168,9 +170,14 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   = the folder is its own filesystem in the pod, `FileStore.isMountPoint`; export = an NFS share for exactly its path).
   `POST /api/datasets/files-export` creates the export (`files-access.ts`): read-only, `hosts` = `REMORA_FILES_EXPORT_HOSTS`
   (the six node IPs; wildcards refused), no user mapping, one per path, never for system, locked or oddly mounted
-  datasets. Only the name is accepted from the browser. Never writable, never `maproot`. Remora cannot add the pod volume;
-  it shows the YAML for `deployment.yaml` and the user commits it. Verified on a throwaway child of scratch (share
-  created, audited, deleted again with the dataset).
+  datasets. Only the name is accepted from the browser. Never writable, never `maproot`. Nothing else is needed for the pod to see
+  it. A new export can take about a minute to show (the client's directory cache); the editor has "Check again". Verified on a
+  throwaway child of scratch (share created, audited, deleted again with the dataset).
+- **Mirror mounts, as tested (2026-12-05):** throwaway read-only pods that mounted only `10.2.110.23:/mnt/minivault` and `/mnt/vault` reached
+  26 of 28 datasets under minivault (the other two: an unexported clone, an empty folder, and `vergeos/datastore2`, `mounted: NO` on
+  file03) and 9 of 9 under vault; crossed mounts inherited `ro` (a write to scratch through the read-only parent gave EROFS). The live
+  pod after the change reached 36 of the 37 datasets (only `datastore2`). **To check a rollout:** walk `/files` and compare with
+  `pool.dataset.query`, don't count mounts (the count grows as folders are opened: 3 at start).
 - **Settings:** `REMORA_FILES_MOUNTS_ONLY=true` makes Remora write only inside mounted datasets and never rename,
   move or delete a dataset's own folder; `UV_THREADPOOL_SIZE=32` keeps a stuck mount from starving the server
   (NFS mounts are `hard`); `BODY_SIZE_LIMIT=Infinity` is set in the Dockerfile for uploads.
@@ -306,8 +313,8 @@ The client secret (one, description `remora.doman.dk_2…`) **expires 2028-12-02
   handle the token), refuses to overwrite a published version, publishes
   `docker.io/kreove/remora:<version>` and prints the `image: …@sha256:…` line to pin in the run summary. Then pin
   that line in `deployment.yaml` of the k8s repo (only when the user asks to deploy) and check the rollout:
-  `Synced Healthy`, the pod's image digest, `/healthz`, the 36 mounts (`grep " /files/" /proc/mounts`, only scratch
-  `rw`), and the live site. Image by hand, if CI can't be used (Windows has no Docker; WSL `Ubuntu-24.04` does):
+  `Synced Healthy`, the pod's image digest, `/healthz`, the mounts (3 at start, then one per opened dataset; `grep " /files/" /proc/mounts`,
+  only scratch `rw`; compare what a walk reaches with the datasets, see "Mirror mounts"), and the live site. Image by hand, if CI can't be used (Windows has no Docker; WSL `Ubuntu-24.04` does):
   `git archive vX.Y.Z | wsl -d Ubuntu-24.04 -- docker build -q -t docker.io/kreove/remora:<version> -`, then push
   (the user does `docker login` themselves).
 
