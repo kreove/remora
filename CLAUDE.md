@@ -156,7 +156,8 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   and `/files/minivault` (the pool roots, `readOnly`) and `/files/minivault/remora-scratch` (read-write, nested). **Only scratch is
   read-write**, enforced by the mount and not only by Remora (user's decision, 2026-12-04). Every other dataset is a **mirror mount**:
   the NFS 4.2 client mounts an exported child dataset by itself the first time it is opened (any `lstat` triggers it, so
-  `isMountPoint`'s device check works), read-only like its parent, and unmounts it after 500 s idle. So **a new dataset needs only its
+  `isMountPoint`'s device check works), read-only like its parent. (`nfs_mountpoint_timeout` is 500 s, but the 36 mounts were all still there ~17 min after a rollout with
+  no traffic, so don't count on idle expiry either way; it would remount on access.) So **a new dataset needs only its
   export** (the dataset editor makes it); no volume, no k8s commit, no restart. A dataset with no export, or one that is `mounted: NO` on
   file03, shows as an empty folder (the Files page says so, `folderNotice`). Before 31625c1 there were 36 volumes, one per dataset;
   a pod whose NFS volume fails to mount does not start, which is why the roots and scratch must stay exported.
