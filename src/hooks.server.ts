@@ -1,12 +1,13 @@
 import { json, redirect } from '@sveltejs/kit';
 import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { decideAccess } from '#lib/server/auth/guard.ts';
-import { disposeServices, getAuth, getServices } from '#lib/server/instance.ts';
+import { disposeServices, getAuth, getFiles, getServices } from '#lib/server/instance.ts';
 
-/** Connect to TrueNAS when the server starts, not on the first page view. */
+/** Connect to TrueNAS and open the file store (and with it the settings) when the server starts, not on the first page view. */
 export const init: ServerInit = async () => {
 	getAuth();
 	await getServices();
+	await getFiles();
 };
 
 /** Every request: who is signed in, and whether they may see this path. */
