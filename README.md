@@ -91,6 +91,17 @@ The image runs as a non-root user, listens on port 3000 and has a health check o
 It works with a read-only root filesystem (mount an `emptyDir` at `/tmp`). Behind a reverse
 proxy, set `ORIGIN` to the public URL, e.g. `ORIGIN=https://remora.example.com`.
 
+### Releasing the image
+
+`.github/workflows/build.yml` runs on every push and pull request: type-check, the tests (on Linux), then
+a build of the image and a smoke test that the server starts and answers `/healthz`. Pushing a version
+tag (`git tag v0.7.3 && git push origin v0.7.3`) also publishes it as `docker.io/kreove/remora:0.7.3`,
+refuses if the tag does not match `package.json` or the version was already published (published tags
+are never overwritten), and prints the `image: …@sha256:…` line to pin in the deployment in the run
+summary. Publishing needs one repository secret, `DOCKERHUB_TOKEN` (a Docker Hub access token that can
+push to `kreove/remora`); without it the run still tests and builds, and says it did not publish. The
+actions it uses are pinned to commit SHAs and Dependabot proposes updates.
+
 ## Kubernetes
 
 Any cluster works. The essentials: one replica (it holds one shared connection to the NAS), the
@@ -111,6 +122,7 @@ meets the `restricted` Pod Security level.
 | `REMORA_FIXTURES` | no | Serve recorded fixtures from this directory instead of a live box. |
 | `TRUENAS_WRITE_API_KEY` | no | Key for changes: a TrueNAS user with only `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE`, `APPS_WRITE`. Without it Remora is read-only. |
 | `OIDC_ISSUER` | for sign-in | e.g. `https://login.microsoftonline.com/<tenant-id>/v2.0`. Setting any `OIDC_*` turns sign-in on. |
+| `OIDC_CLIENT_SECRET_EXPIRES` | recommended with sign-in | The date (`YYYY-MM-DD`) the Entra client secret expires (App registrations → Certificates & secrets). Admins get a banner from 45 days before; after that date nobody can sign in. If Entra rejects the secret anyway, the sign-in error page says so instead of "failed". |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | for sign-in | The Entra app registration (redirect URI `<your URL>/auth/callback`, groups claim "Groups assigned to the application"). |
 | `REMORA_ADMIN_GROUP` | for sign-in | Object id of the Entra group whose members may make changes. |
 | `SESSION_SECRET` | for sign-in | At least 32 random characters; encrypts the session cookie (`openssl rand -base64 48`). |

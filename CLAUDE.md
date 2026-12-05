@@ -30,6 +30,7 @@ was folded into a Snapshots page (decided 2026-12-04). A replication section wai
       with host paths snapshotted first; progress on the card and in the job tray; audit has started + ok.
       Upgrades go to the exact summary version, never send `values`; `config`/`notes` never fetched, job results
       never leave the server)
+- [x] Entra client secret expiry warning (2026-12-05): `OIDC_CLIENT_SECRET_EXPIRES` (YYYY-MM-DD; read from the Entra portal, one secret, expires 2028-12-02, description `remora.doman.dk_2…`), `lib/secret.ts`, an admin-only banner from 45 days before, and a `/auth/error?code=secret` page when Entra answers `invalid_client` / AADSTS7000222 / 7000215 (`server/auth/errors.ts`). Built and checked on the dev server (banner shown with a date 20 days out, error page); not yet released or set in the cluster. To renew: new secret in Entra, `tools/remora-secrets.sh cluster-management --replace`, then the new date in `deployment.yaml`
 - [x] Release 0.2.0 to cluster-management (released 2026-12-04: tag `v0.2.0`, image digest
       `sha256:26cdf37e…`, k8s commit 7094d94. Verified: sign-in through Entra at https://remora.doman.dk, the
       user shown as "Can make changes", both TrueNAS connections up, unauthenticated API calls get 401. Writes
@@ -216,7 +217,10 @@ The user signed off on phase 1 on 2026-12-03 and started phase 2.
 - Image **`docker.io/kreove/remora:<version>`**, pinned by digest in `deployment.yaml`. Built in WSL
   (`Ubuntu-24.04` has Docker; Windows has none) from the committed tree:
   `git archive HEAD | wsl -d Ubuntu-24.04 -- docker build -t docker.io/kreove/remora:<version> -`.
-  The user does `docker login` themselves.
+  The user does `docker login` themselves. Since 2026-12-05 `.github/workflows/build.yml` also tests and builds every push
+  and, on a `vX.Y.Z` tag, publishes the image and prints the digest line to pin, **once the user adds the repository
+  secret `DOCKERHUB_TOKEN`** (never ask for or handle the token; without it a tag run builds and smoke-tests only).
+  It never overwrites a published tag, so an image pushed by hand stays the one that exists.
 - In the cluster Remora reaches file03 at `10.2.110.23` (same address as the NFS volumes). The Secret
   `remora/remora-secrets` holds `truenas-api-key`, `truenas-write-api-key`, `oidc-client-secret` and
   `session-secret` (generated, kept on `--replace`). The user creates and updates it with
