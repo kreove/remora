@@ -28,7 +28,8 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **Audit** (admins only): durable audit log.
 - **Users** (admins only): local, directory and system accounts and groups with what each can do (admin roles, sudo,
   SMB, shell, SSH password, 2FA, locked, password age) and notes on what deserves a look. Create, edit (name, SMB,
-  locked, groups, password) and delete **sharing accounts only** (see "User administration limits"). Verified on file03 (2026-12-05, `remora-writer` has
+  locked, groups, password) and delete **sharing accounts only**, and create, edit (SMB, members) and delete **sharing
+  groups** (see "User administration limits"). Verified on file03 (2026-12-05, `remora-writer` has
   `ACCOUNT_WRITE`): a no-password throwaway user created, edited (name, locked, group) and deleted with its group, all audited,
   nothing left behind. **Not exercised live:** setting a password and SMB access (no password is typed in tests).
 - **Sign-in**: Entra ID (OIDC) built into Remora; one Entra group may make changes, everyone else is read-only.
@@ -106,6 +107,13 @@ Open items (none started):
   takes `redact` and scrubs them from error text before the audit log and the browser. The audit target names fields
   ("password"), not values. Test with `password_disabled` (no-password) accounts so no password is typed in a test; never
   touch the existing accounts. Code: `user-writes.ts`, `/api/users/{create,update,delete}`, `routes/(app)/users`.
+- **Group administration limits** (user's OK 2026-12-05, "users page followup"): `group.create`, `group.update`, `group.delete`,
+  `group-writes.ts`, `/api/groups/{create,update,delete}`. A group is managed only if `groupManageBlocked` allows: local, not
+  builtin/immutable, no roles, no sudo, not the primary group of an account Remora doesn't manage. Never sent: sudo commands,
+  roles/privileges (`privilege.*` stays unlisted), `userns_idmap`, a rename, `delete_users` (always false). Only the SMB flag and
+  the members change; members are local sharing accounts, and members Remora doesn't manage (an administrator in the group)
+  are kept in the list it sends. Delete: typed name, refused for any user's primary group. GID from 1000 up or automatic.
+  Test only with a throwaway group and a no-password throwaway user, never an existing group. Verified on file03 2026-12-05: a throwaway group created, given SMB and a member through the UI, deleted (its user's own group was refused), then its user deleted with its own group; all audited, nothing left (6 users, 8 groups).
 - **Snapshot clone limits** (user's OK 2026-12-05): `pool.snapshot.clone` is sent as `{snapshot, dataset_dst}` and
   nothing else (no `dataset_properties`: the clone takes the snapshot's; never promoted, which is not listed). Any
   snapshot of a freshly read list may be cloned. Source and parent must be ordinary, unlocked, **unencrypted**
@@ -122,7 +130,7 @@ Open items (none started):
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
   first); a child shows its parent's comment (comments inherit).
-- **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, `canonicalize: false` so the arranged order is kept; max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars).
+- **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, `canonicalize: false` so the arranged order is kept; max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars). The name field is a text input with a `<datalist>` of users or groups (`GET /api/accounts/names`, admins, names and a hint only, from `aclNames()`); a typed name or id still works, and TrueNAS still looks it up.
 - **Permission editor limits:** only the nine rwx bits (never setuid/setgid/sticky); never an item with an ACL, a
   symlink, a pool folder or a system dataset; recursion stays inside the one dataset (`traverse` never set) and
   needs a confirmation. Plain `chown` when only owner/group change (the jobs run through TrueNAS).

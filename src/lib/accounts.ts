@@ -4,6 +4,8 @@
  * the rows) and the page (which filters and explains them).
  */
 
+import { ACL_NAME } from './acl.ts';
+
 export interface UserRow {
 	id: number;
 	uid: number;
@@ -47,6 +49,8 @@ export interface GroupRow {
 	roles: string[];
 	/** Usernames of local members (TrueNAS doesn't list a directory group's members). */
 	members: string[];
+	/** The same members as user ids, as group.update takes them. */
+	userIds: number[];
 	sudoCommands: string[];
 	sudoNoPasswd: string[];
 }
@@ -107,6 +111,14 @@ export function ageText(days: number | null): string {
 	return `${days} day${days === 1 ? '' : 's'}`;
 }
 
+/**
+ * Why Remora won't change or delete this group (null: it will): the same groups it will put users in. A group with
+ * roles or sudo, a system or directory group, or an account's own group that Remora doesn't manage is left alone.
+ */
+export function groupManageBlocked(group: GroupRow, users: readonly UserRow[]): string | null {
+	return groupAssignBlockedIn(group, users);
+}
+
 /** What Remora creates accounts with: no login shell, no home. It manages accounts for sharing files, not logins. */
 export const MANAGED_SHELL = '/usr/sbin/nologin';
 export const MANAGED_HOME = '/var/empty';
@@ -149,4 +161,35 @@ export function groupAssignBlocked(group: GroupRow): string | null {
 	if (group.roles.length) return 'It carries administrator roles.';
 	if (group.sudoCommands.length || group.sudoNoPasswd.length) return 'It can use sudo.';
 	return null;
+}
+
+export interface AclName {
+	name: string;
+	/** What helps tell it apart in a list: id, full name, where it comes from. */
+	hint: string;
+}
+
+/** The users and groups an ACL entry can name, for the picker in the ACL editor. */
+export interface AclNames {
+	users: AclName[];
+	groups: AclName[];
+}
+
+function origin(a: { local: boolean; builtin: boolean }): 'local' | 'directory' | 'system' {
+	return a.builtin ? 'system' : a.local ? 'local' : 'directory';
+}
+
+const ORDER = { local: 0, directory: 1, system: 2 } as const;
+
+/** Local accounts first, then directory ones, then the system's; only names the ACL editor can use. */
+export function aclNames(accounts: Pick<AccountsResponse, 'users' | 'groups'>): AclNames {
+	const sorted = <T extends { local: boolean; builtin: boolean }>(list: T[], name: (x: T) => string) =>
+		list.filter((x) => ACL_NAME.test(name(x))).sort((a, b) => ORDER[origin(a)] - ORDER[origin(b)] || name(a).localeCompare(name(b)));
+	return {
+		users: sorted(accounts.users, (u) => u.username).map((u) => ({
+			name: u.username,
+			hint: [`uid ${u.uid}`, u.fullName && u.fullName !== u.username ? u.fullName : null, origin(u)].filter(Boolean).join(' · ')
+		})),
+		groups: sorted(accounts.groups, (g) => g.name).map((g) => ({ name: g.name, hint: [`gid ${g.gid}`, origin(g)].join(' · ') }))
+	};
 }

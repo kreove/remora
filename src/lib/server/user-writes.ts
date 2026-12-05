@@ -36,7 +36,7 @@ export class Blocked extends Error {
 	override name = 'Blocked';
 }
 
-function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
+export function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('Expected a JSON object.');
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => !allowed.includes(k));
@@ -45,7 +45,7 @@ function asObject(raw: unknown, allowed: readonly string[]): Record<string, unkn
 }
 
 /** POSIX portable characters, as TrueNAS asks for local accounts; not all digits, at most 32. */
-const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/;
+export const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/;
 
 function username(value: unknown): string {
 	const name = typeof value === 'string' ? value.trim() : '';
@@ -70,7 +70,7 @@ function password(value: unknown): string {
 	return value;
 }
 
-function id(value: unknown, what: string): number {
+export function id(value: unknown, what: string): number {
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new InputError(`${what} is not valid.`);
 	return value;
 }
@@ -83,7 +83,7 @@ function groupIds(value: unknown): number[] {
 	return ids;
 }
 
-function bool(value: unknown, what: string): boolean {
+export function bool(value: unknown, what: string): boolean {
 	if (typeof value !== 'boolean') throw new InputError(`${what} must be true or false.`);
 	return value;
 }

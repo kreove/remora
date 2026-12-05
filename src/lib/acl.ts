@@ -186,3 +186,6 @@ export function describeAce(ace: Nfs4Ace | PosixAce): string {
 	if ('type' in ace) return `${ace.type === 'DENY' ? 'deny' : 'allow'} ${aceSubject(ace)} ${permsLabel(ace.perms).toLowerCase()}`;
 	return `${ace.default ? 'default ' : ''}${aceSubject(ace)} ${rwx(ace.perms)}`;
 }
+
+/** Names as ACLs see them: local, DOMAIN\name or name@domain, and AD groups often have spaces ("AD\domain users"). */
+export const ACL_NAME = /^[A-Za-z0-9_]([A-Za-z0-9_.@\\ -]{0,62}[A-Za-z0-9_.$])?$/;

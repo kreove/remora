@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { AclNames } from '#lib/accounts.ts';
 	import {
 		NFS4_FLAGS,
 		NFS4_FLAG_LABELS,
@@ -27,6 +28,20 @@
 	let { path, isDir, onchanged }: Props = $props();
 
 	const live = getLive();
+	/** Makes the ids of this editor's lists unique on the page. */
+	const listId = $props.id();
+
+	/** Users and groups to pick from; without them the fields are plain text, as before. */
+	let names = $state<AclNames | null>(null);
+	async function loadNames() {
+		if (names) return;
+		try {
+			const res = await fetch('/api/accounts/names');
+			if (res.ok) names = (await res.json()) as AclNames;
+		} catch {
+			// typing a name or id still works
+		}
+	}
 
 	type Loaded = AclDoc & { blocked?: string | null; type?: string };
 
@@ -91,6 +106,7 @@
 	function show() {
 		shown = true;
 		void load();
+		void loadNames();
 	}
 
 	const nfs = (i: number) => entries[i] as Nfs4Ace;
@@ -231,7 +247,7 @@
 									{#each NFS4_TAGS as t (t)}<option value={t}>{NFS4_TAG_LABELS[t]}</option>{/each}
 								</select>
 								{#if named(e)}
-									<input type="text" class="who" value={whoText(e)} oninput={(ev) => setWho(e, ev.currentTarget.value)} placeholder="name or id" spellcheck="false" autocomplete="off" disabled={!!blockedBy || busy} aria-label="User or group" />
+									<input type="text" class="who" value={whoText(e)} oninput={(ev) => setWho(e, ev.currentTarget.value)} list="{listId}-{e.tag === 'GROUP' ? 'groups' : 'users'}" placeholder={e.tag === 'GROUP' ? 'pick or type a group' : 'pick or type a user'} spellcheck="false" autocomplete="off" disabled={!!blockedBy || busy} aria-label="User or group" />
 								{:else if e.who}
 									<span class="muted who" title="The current owner or group">{e.who}</span>
 								{:else}
@@ -272,7 +288,7 @@
 										<option value="USER">{POSIX_TAG_LABELS.USER}</option>
 										<option value="GROUP">{POSIX_TAG_LABELS.GROUP}</option>
 									</select>
-									<input type="text" class="who" value={whoText(e)} oninput={(ev) => setWho(e, ev.currentTarget.value)} placeholder="name or id" spellcheck="false" autocomplete="off" disabled={!!blockedBy || busy} aria-label="User or group" />
+									<input type="text" class="who" value={whoText(e)} oninput={(ev) => setWho(e, ev.currentTarget.value)} list="{listId}-{e.tag === 'GROUP' ? 'groups' : 'users'}" placeholder={e.tag === 'GROUP' ? 'pick or type a group' : 'pick or type a user'} spellcheck="false" autocomplete="off" disabled={!!blockedBy || busy} aria-label="User or group" />
 								{:else}
 									<span class="tag">{POSIX_TAG_LABELS[e.tag]}</span>
 								{/if}
@@ -329,6 +345,11 @@
 				</div>
 			{/if}
 		</form>
+		{#if names}
+			<!-- Picked from here or typed; TrueNAS looks a typed name up either way. -->
+			<datalist id="{listId}-users">{#each names.users as u (u.name)}<option value={u.name} label={u.hint}></option>{/each}</datalist>
+			<datalist id="{listId}-groups">{#each names.groups as g (g.name)}<option value={g.name} label={g.hint}></option>{/each}</datalist>
+		{/if}
 	{/if}
 </section>
 

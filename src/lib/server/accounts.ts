@@ -24,6 +24,7 @@ export function toGroupRow(raw: unknown, usernames: Map<number, string>): GroupR
 			.map((id) => usernames.get(id))
 			.filter((n): n is string => !!n)
 			.sort((a, b) => a.localeCompare(b)),
+		userIds: ids(g.users),
 		sudoCommands: strings(g.sudo_commands),
 		sudoNoPasswd: strings(g.sudo_commands_nopasswd)
 	};

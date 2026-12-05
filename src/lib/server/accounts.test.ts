@@ -130,3 +130,32 @@ describe('account helpers', () => {
 		expect(ageText(800)).toBe('2 years');
 	});
 });
+
+describe('names for the ACL picker', async () => {
+	const { aclNames } = await import('../accounts.ts');
+	const named = toAccounts(
+		[
+			user(1, 0, 'root', { builtin: true }),
+			user(72, 1000, 'nfs_user', { full_name: 'NFS files' }),
+			user(90, 20001, 'ADDOMAIN\\bob', { local: false, full_name: 'Bob B' }),
+			user(91, 20002, 'bad:name', { local: false })
+		],
+		[group(5, 0, 'root', { builtin: true }), group(111, 1000, 'nfs_users'), group(140, 20000, 'ADDOMAIN\\domain users', { local: false })],
+		0
+	);
+
+	it('lists local, then directory, then system accounts, with hints', () => {
+		const n = aclNames(named);
+		expect(n.users.map((u) => u.name)).toEqual(['nfs_user', 'ADDOMAIN\\bob', 'root']);
+		expect(n.users[0]).toEqual({ name: 'nfs_user', hint: 'uid 1000 · NFS files · local' });
+		expect(n.users[1]!.hint).toBe('uid 20001 · Bob B · directory');
+		expect(n.groups.map((g) => g.name)).toEqual(['nfs_users', 'ADDOMAIN\\domain users', 'root']);
+		expect(n.groups[2]!.hint).toBe('gid 0 · system');
+	});
+
+	it('leaves out names the editor could not use, and any other detail', () => {
+		const n = aclNames(named);
+		expect(n.users.some((u) => u.name === 'bad:name')).toBe(false);
+		expect(JSON.stringify(n)).not.toMatch(/shell|roles|home|email|password/i);
+	});
+});

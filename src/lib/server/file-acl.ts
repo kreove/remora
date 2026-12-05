@@ -9,6 +9,7 @@
  * - Never a pool folder, a system dataset, a shortcut, or anything but a file or folder.
  */
 import {
+	ACL_NAME,
 	describeAce,
 	NFS4_FLAGS,
 	NFS4_PERMS,
@@ -26,8 +27,6 @@ import type { Actor, Writer } from './writer.ts';
 
 export const MAX_ACES = 100;
 const MAX_ID = 4294967294;
-/** Names as ACLs see them: local, DOMAIN\name or name@domain, and AD groups often have spaces ("AD\domain users"). */
-const ACL_NAME = /^[A-Za-z0-9_]([A-Za-z0-9_.@\\ -]{0,62}[A-Za-z0-9_.$])?$/;
 
 export type AclInput = { path: string; recursive: boolean } & (
 	| { acltype: 'NFS4'; entries: Nfs4Ace[]; flags: { autoinherit: boolean; protected: boolean } }

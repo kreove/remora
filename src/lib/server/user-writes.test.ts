@@ -221,7 +221,7 @@ describe('the allowlist', () => {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['group.create', 'group.update', 'group.delete', 'privilege.create', 'privilege.update', 'user.set_password', 'api_key.create', 'user.setup_local_administrator']) expect(isWriteMethod(m)).toBe(false);
+		for (const m of ['privilege.create', 'privilege.update', 'user.set_password', 'api_key.create', 'user.setup_local_administrator']) expect(isWriteMethod(m)).toBe(false);
 		expect(isReadMethod('user.query')).toBe(true);
 		expect(isReadMethod('group.query')).toBe(true);
 	});

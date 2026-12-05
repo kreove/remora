@@ -82,6 +82,11 @@ const WRITES = {
 	'user.create': { job: false, action: 'create user' },
 	'user.update': { job: false, action: 'change user' },
 	'user.delete': { job: false, action: 'delete user' },
+	// Groups (user's OK 2026-12-05, same role): only plain sharing groups, members and the SMB flag (see group-writes.ts).
+	// Never sudo commands, roles (privilege.*), or delete_users.
+	'group.create': { job: false, action: 'create group' },
+	'group.update': { job: false, action: 'change group' },
+	'group.delete': { job: false, action: 'delete group' },
 	// Datasets (user's OK 2026-12-04: edit, create, delete; key roles DATASET_WRITE + DATASET_DELETE).
 	// DATASET_WRITE also allows rename, set_quota, change_key, promote and more: none of those are listed.
 	'pool.dataset.create': { job: false, action: 'create dataset' },

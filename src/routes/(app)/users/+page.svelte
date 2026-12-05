@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import { ageText, groupAssignBlockedIn, hasShell, isAdminRole, MAX_PASSWORD, MIN_PASSWORD, MIN_UID, roleLabel, userManageBlocked, userNotes, type GroupRow, type UserRow } from '#lib/accounts.ts';
+	import { ageText, groupAssignBlockedIn, groupManageBlocked, hasShell, isAdminRole, MAX_PASSWORD, MIN_PASSWORD, MIN_UID, roleLabel, userManageBlocked, userNotes, type GroupRow, type UserRow } from '#lib/accounts.ts';
 	import { formatRelative } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -160,6 +160,86 @@
 		return null;
 	});
 
+	// --- groups: new, members and SMB, delete ---------------------------------------------------------------------
+	type GMode = null | { kind: 'create' } | { kind: 'edit'; id: number } | { kind: 'delete'; id: number };
+	let gMode = $state<GMode>(null);
+	let gOpen = $state<number | null>(null);
+	let gName = $state('');
+	let gGid = $state('');
+	let gSmb = $state(false);
+	let gMembers = $state<number[]>([]);
+	let gConfirm = $state('');
+
+	/** Users Remora may put in a group: local sharing accounts. */
+	const manageableUsers = $derived((accounts?.users ?? []).filter((u) => !userManageBlocked(u)));
+
+	function resetGroupForm(): void {
+		gName = gGid = gConfirm = '';
+		gSmb = false;
+		gMembers = [];
+		error = null;
+	}
+
+	function toggleGroupRow(id: number): void {
+		gOpen = gOpen === id ? null : id;
+		gMode = null;
+	}
+
+	function openGroupCreate(): void {
+		resetGroupForm();
+		note = null;
+		gOpen = null;
+		gMode = { kind: 'create' };
+	}
+
+	function openGroupEdit(g: GroupRow): void {
+		resetGroupForm();
+		note = null;
+		gSmb = g.smb;
+		gMembers = g.userIds.filter((id) => manageableUsers.some((u) => u.id === id));
+		gMode = { kind: 'edit', id: g.id };
+	}
+
+	function openGroupDelete(g: GroupRow): void {
+		resetGroupForm();
+		note = null;
+		gMode = { kind: 'delete', id: g.id };
+	}
+
+	function closeGroupForm(): void {
+		resetGroupForm();
+		gMode = null;
+	}
+
+	function toggleMember(id: number): void {
+		gMembers = gMembers.includes(id) ? gMembers.filter((m) => m !== id) : [...gMembers, id];
+	}
+
+	const groupCreateProblem = $derived.by(() => {
+		if (!gName.trim()) return 'Enter a group name.';
+		if (gGid.trim() && (!Number.isInteger(Number(gGid.trim())) || Number(gGid.trim()) < MIN_UID)) return `A GID is a number from ${MIN_UID} up.`;
+		return null;
+	});
+
+	function createGroup(): Promise<void> {
+		const gid = gGid.trim() ? Number(gGid.trim()) : undefined;
+		return submit<{ group: string }>('/api/groups/create', { name: gName.trim(), smb: gSmb, users: gMembers, ...(gid !== undefined ? { gid } : {}) }, (d) => `Created group ${d.group}.`);
+	}
+
+	function saveGroup(g: GroupRow): Promise<void> {
+		const before = g.userIds.filter((id) => manageableUsers.some((u) => u.id === id));
+		const sameMembers = gMembers.length === before.length && gMembers.every((m) => before.includes(m));
+		return submit<{ group: string }>(
+			'/api/groups/update',
+			{ id: g.id, ...(gSmb !== g.smb ? { smb: gSmb } : {}), ...(!sameMembers ? { users: gMembers } : {}) },
+			(d) => `Saved group ${d.group}.`
+		);
+	}
+
+	function removeGroup(g: GroupRow): Promise<void> {
+		return submit<{ deleted: string }>('/api/groups/delete', { id: g.id, confirm: gConfirm }, (d) => `Deleted group ${d.deleted}.`);
+	}
+
 	async function submit<T>(url: string, body: unknown, done: (data: T) => string): Promise<void> {
 		busy = true;
 		error = null;
@@ -174,6 +254,9 @@
 		mode = null;
 		resetForm();
 		open = null;
+		gMode = null;
+		resetGroupForm();
+		gOpen = null;
 		await invalidate('remora:users');
 	}
 
@@ -236,9 +319,35 @@
 	<input type="search" bind:value={filter} placeholder="Filter by name, group, role…" aria-label="Filter" />
 	<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	{#if canWrite && accounts && tab === 'users'}<button type="button" class="primary" onclick={openCreate}>New user</button>{/if}
+	{#if canWrite && accounts && tab === 'groups'}<button type="button" class="primary" onclick={openGroupCreate}>New group</button>{/if}
 </div>
 
 {#if note}<p class="notice ok-text" role="status">{note}</p>{/if}
+
+{#if gMode?.kind === 'create' && accounts}
+	<form class="panel form" onsubmit={(e) => { e.preventDefault(); void createGroup(); }} autocomplete="off">
+		<h2>New group</h2>
+		<p class="muted small">For sharing files: it has no sudo and no administrator roles.</p>
+		<div class="grid">
+			<label>Group name<input bind:value={gName} required maxlength="32" spellcheck="false" autocomplete="off" aria-label="Group name" /></label>
+			<label>GID <span class="muted">(optional)</span><input bind:value={gGid} inputmode="numeric" placeholder="next free one" aria-label="GID" /></label>
+		</div>
+		<label class="check"><input type="checkbox" bind:checked={gSmb} /> Can be used in SMB share permissions</label>
+		<fieldset>
+			<legend class="small muted">Members</legend>
+			<div class="checks">
+				{#each manageableUsers as u (u.id)}
+					<label class="check"><input type="checkbox" checked={gMembers.includes(u.id)} onchange={() => toggleMember(u.id)} /> {u.username}</label>
+				{:else}<span class="muted small">No suitable users.</span>{/each}
+			</div>
+		</fieldset>
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
+		<div class="buttons">
+			<button type="button" onclick={closeGroupForm} disabled={busy}>Cancel</button>
+			<button type="submit" class="primary" disabled={busy || !!groupCreateProblem} title={groupCreateProblem ?? ''}>{busy ? 'Creating…' : 'Create group'}</button>
+		</div>
+	</form>
+{/if}
 
 {#if mode?.kind === 'create' && accounts}
 	<form class="panel form" onsubmit={(e) => { e.preventDefault(); void create(); }} autocomplete="off">
@@ -406,7 +515,7 @@
 		<div class="panel table">
 			<div class="row head groups" role="row"><span>Group</span><span>GID</span><span>Members</span><span>Roles</span><span>Other</span></div>
 			{#each groups as g (g.id)}
-				<div class="row groups static" role="row">
+				<button type="button" class="row groups" class:open={gOpen === g.id} onclick={() => toggleGroupRow(g.id)} aria-expanded={gOpen === g.id}>
 					<strong class="ellipsis" title={g.name}>{g.name}</strong>
 					<span class="mono">{g.gid}</span>
 					<span class="members" title={g.members.join(', ')}>
@@ -418,14 +527,76 @@
 						{#if g.sudoNoPasswd.length}<span class="badge bad" title={g.sudoNoPasswd.join(', ')}>sudo, no password</span>
 						{:else if g.sudoCommands.length}<span class="badge warn" title={g.sudoCommands.join(', ')}>sudo</span>{/if}
 					</span>
-				</div>
+				</button>
+				{#if gOpen === g.id}
+					{@const blocked = groupManageBlocked(g, accounts?.users ?? [])}
+					{@const owner = accounts?.users.find((u) => u.primaryGroup === g.name)}
+					<div class="detail">
+						<dl>
+							<dt>Members</dt><dd>{g.members.length ? g.members.join(', ') : g.local ? 'none' : 'not listed for a directory group'}</dd>
+							<dt>Roles</dt><dd>{g.roles.length ? g.roles.map(roleLabel).join(', ') : 'none'}</dd>
+							<dt>Comes from</dt><dd>{g.local ? (g.builtin ? 'TrueNAS itself (system group)' : 'this box') : 'a directory service; change it there'}</dd>
+							{#if owner}<dt>Primary group of</dt><dd>{owner.username}</dd>{/if}
+						</dl>
+						{#if canWrite}
+							{#if blocked}
+								<p class="muted small">Remora doesn't change this group: {blocked}</p>
+							{:else if gMode?.kind === 'edit' && gMode.id === g.id}
+								<form class="subform" onsubmit={(e) => { e.preventDefault(); void saveGroup(g); }} autocomplete="off">
+									<label class="check"><input type="checkbox" bind:checked={gSmb} /> Can be used in SMB share permissions</label>
+									<fieldset>
+										<legend class="small muted">Members</legend>
+										<div class="checks">
+											{#each manageableUsers as u (u.id)}
+												<label class="check"><input type="checkbox" checked={gMembers.includes(u.id)} onchange={() => toggleMember(u.id)} /> {u.username}</label>
+											{:else}<span class="muted small">No suitable users.</span>{/each}
+										</div>
+										{#if g.members.some((m) => !manageableUsers.some((u) => u.username === m))}
+											<p class="muted small">
+												Also in it, and kept as they are: {g.members.filter((m) => !manageableUsers.some((u) => u.username === m)).join(', ')}.
+											</p>
+										{/if}
+									</fieldset>
+									{#if error}<p class="error" role="alert">{error}</p>{/if}
+									<div class="buttons">
+										<button type="button" onclick={closeGroupForm} disabled={busy}>Cancel</button>
+										<button type="submit" class="primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+									</div>
+								</form>
+							{:else if gMode?.kind === 'delete' && gMode.id === g.id}
+								<div class="subform confirm" role="alert">
+									<p>
+										<strong>Delete group {g.name}?</strong> It can't be brought back.
+										{#if g.members.length}Its {g.members.length} member{g.members.length === 1 ? ' is' : 's are'} not deleted, only taken out of it.{/if}
+										Files and share permissions that name it keep GID {g.gid}.
+									</p>
+									{#if owner}<p class="error">It is the primary group of {owner.username}: delete or change that account first.</p>{/if}
+									<label class="name">
+										<span class="muted small">Type <span class="mono">{g.name}</span> to confirm</span>
+										<input class="mono" bind:value={gConfirm} autocomplete="off" spellcheck="false" aria-label="Group name to confirm" />
+									</label>
+									{#if error}<p class="error" role="alert">{error}</p>{/if}
+									<div class="buttons">
+										<button type="button" onclick={closeGroupForm} disabled={busy}>Keep it</button>
+										<button type="button" class="danger" onclick={() => removeGroup(g)} disabled={busy || gConfirm !== g.name || !!owner}>{busy ? 'Deleting…' : 'Delete group'}</button>
+									</div>
+								</div>
+							{:else}
+								<div class="buttons left">
+									<button type="button" onclick={() => openGroupEdit(g)}>Edit…</button>
+									<button type="button" class="danger" onclick={() => openGroupDelete(g)}>Delete…</button>
+								</div>
+							{/if}
+						{/if}
+					</div>
+				{/if}
 			{:else}
 				<div class="empty">{filter ? 'No groups match.' : 'No groups in this view.'}</div>
 			{/each}
 		</div>
 	{/if}
 	<p class="muted small">
-		{#if canWrite}Remora creates, edits and deletes accounts for sharing files only. Accounts with administrator roles, sudo or a shell, system accounts and directory accounts are changed in TrueNAS.{:else}Looking only: changing accounts needs sign-in as an admin.{/if}
+		{#if canWrite}Remora creates, edits and deletes users and groups for sharing files only. Accounts and groups with administrator roles or sudo, accounts with a shell, system and directory ones are changed in TrueNAS.{:else}Looking only: changing accounts needs sign-in as an admin.{/if}
 	</p>
 {/if}
 
