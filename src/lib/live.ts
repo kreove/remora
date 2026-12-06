@@ -5,7 +5,8 @@
 import type { APP_FIELDS, DATASET_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from './api/fields.ts';
 import type { QueryItem, Result, Selected } from './api/types.ts';
 
-export type Pool = Selected<'pool.query', (typeof POOL_FIELDS)[number]>;
+/** `usable_left`: what datasets can still write (the root dataset's available space, after RAIDZ parity); `free` is raw disk space. Absent when it could not be read. */
+export type Pool = Selected<'pool.query', (typeof POOL_FIELDS)[number]> & { usable_left?: number | null };
 export type Job = Selected<'core.get_jobs', (typeof JOB_FIELDS)[number]>;
 export type Alert = QueryItem<'alert.list'>;
 export type Dataset = Selected<'pool.dataset.query', (typeof DATASET_FIELDS)[number]>;

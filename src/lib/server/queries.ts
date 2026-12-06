@@ -231,6 +231,16 @@ export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 
 	return [requests.map((r) => ({ ...r })) as never, { unit, aggregate: true }];
 }
 
+/** One pool's name, state and latest scan, read fresh before a scrub is started or stopped. */
+export function poolScanQuery(name: string): Params<'pool.query'> {
+	return [[['name', '=', name]], { select: ['name', 'status', 'scan'] }];
+}
+
+/** The root datasets' space left, for the pool tiles and warnings: what can still be written, which is less than the pool's raw free space. */
+export function poolRootsAvailableQuery(pools: readonly string[]): Params<'pool.dataset.query'> {
+	return [[['id', 'in', [...pools]]], { select: ['id', 'available'], extra: { flat: true, retrieve_user_props: false, properties: ['available'] } }];
+}
+
 /** The space properties the Space page reads from every dataset. `used` = usedbydataset + usedbysnapshots + usedbychildren + usedbyrefreservation. */
 export const SPACE_PROPERTIES = ['used', 'available', 'usedbydataset', 'usedbysnapshots', 'usedbychildren', 'usedbyrefreservation'] as const;
 

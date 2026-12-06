@@ -20,7 +20,7 @@ What exists, all live against file03 and verified there (writes only on `minivau
 - **ZFS** (read-only, all signed-in users; released in 0.16.0): per pool the health and notes worth a look (errors, no scrub scheduled, old scrub,
   no redundancy, `sync=disabled`), last scan, scrub schedule, vdev tree with each disk's model, size, temperature, error counters and bytes
   read/written, pool properties (ashift, autotrim, dedup table, fragmentation), where the space goes, and the root dataset's settings with where each
-  comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads only; new read methods
+  comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads, plus start/stop scrub (see "Scrub limits"); new read methods
   `pool.scrub.query`, `disk.query` (selected fields in `DISK_FIELDS`: **never** serial, lunid, identifier or zfs_guid) and `disk.temperatures`. Read fresh on
   each load (a part that fails is listed under `problems`, the rest still shows). Checked live against file03 (both pools, 9 disks).
 - **Space** (read-only, all signed-in users; released in 0.18.0): per pool what is used and left **for data** (the root dataset's
@@ -159,6 +159,12 @@ Open items (none started):
   Code: `snapshot-writes.ts` (`parseCloneInput`, `cloneBlocked`, `cloneSnapshot`), `POST /api/snapshots/clone`,
   "Clone…" on each snapshot row. Test it only on scratch: clone a scratch snapshot to a child of scratch, delete the
   clone (dataset editor), then the snapshot.
+- **Scrub limits** (user's OK 2026-12-07, after being told the role is broad; **needs `POOL_WRITE` on `remora-writer`, added by the user 2026-12-07**; a write connection that logged in earlier needs a reconnect/pod restart): `pool.scrub.scrub` only, sent as `[pool name, "START" | "STOP"]`.
+  TrueNAS accepts no narrower role for any scrub start/stop method (`pool.scrub`, `pool.scrub.scrub`, `pool.scrub.run`), and `POOL_WRITE` also allows creating, exporting and destroying pools and replacing,
+  removing or detaching disks (`pool.export`, `pool.create`, `pool.update`, `pool.replace`, `pool.remove`, `pool.detach`, `pool.attach`, `pool.offline`, `pool.expand`, `boot.scrub`: none listed,
+  a test asserts it), so **the allowlist is the only line**. PAUSE is never sent. Rules (`scrub-writes.ts`, on a pool read fresh by `hub.scrubTarget`): a start only on an ONLINE or DEGRADED pool that is not
+  scanning; a stop only while a *scrub* runs (never a resilver). `POST /api/zfs/scrub` (admins), Start/Stop buttons with a confirmation on the ZFS page, which refreshes every 30 s while a scan runs. The call is a
+  job that lasts as long as the scrub; the writer audits `requested`, then `started`, then the job's outcome. **Verified live 2026-12-07** (role `POOL_WRITE` added by the user, dev server on file03): a scrub started and stopped on `minivault` through the page, all six audit entries present (`requested`, `started` and `ok` for each job); the pool's last-scan line then reads "canceled" (the earlier finished scrub of 2026-11-29 is unaffected). TrueNAS reports an absurd time left at 0% ("96694131d") and a full `bytes_processed` for a canceled scan: the page hides both. Never test on `vault` (61 TiB, days of disk load on the pool that is 96% full) without asking.
 - **Dataset editor limits:** filesystems only; create one filesystem under a parent (no encryption); delete only an
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
@@ -301,6 +307,12 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 - TrueNAS accepts a second NFS share on a path that is already exported.
 - `replication.query` returns `encryption_key` and `ssh_credentials`: never select them. There is no
   `core.get_events` on the versioned endpoint, and the read key may not subscribe to `zettarepl.state`.
+
+- **No SMART in the API (25.10, learned 2026-12-07):** the schema has no `smart.*` method at all (`smart.test.results`, `smart.test.disk_choices`, `disk.smart_attributes` all answer "Method does not exist" on file03), so
+  Remora cannot show SMART attributes or self-test history. What exists: `disk.query`/`disk.details`/`device.get_info` (model, size, bus, rotation; the last two carry serials: do not use), `disk.temperatures`,
+  `disk.temperature_agg`, `disk.temperature_alerts`, reporting graphs; smartd's own warnings arrive as alerts (Alerts page). A "Disks" page would only repeat the ZFS and Monitoring pages.
+- **Pool vs usable space (learned 2026-12-07):** `pool.query` size/allocated/free are raw disk space including RAIDZ parity; the root dataset's `used`+`available` is what can be written (`vault`: 48.9 of 50.7 TiB used,
+  1.87 TiB left, while the pool says 61.2 of 63.7 TiB and 2.50 TiB free). The overview banner shows the usable left (`Pool.usable_left`, from `pool.dataset.query` in the hub's `#loadPools`); the Overview and ZFS pages still show raw figures.
 
 ## Development target
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAPACITY_CRITICAL, CAPACITY_WARN, capacityNotices, poolUsage } from './capacity.ts';
+import { CAPACITY_CRITICAL, CAPACITY_WARN, capacityNotices, isDismissed, parseDismissed, poolUsage } from './capacity.ts';
 import { usageTone } from './status.ts';
 
 const TIB = 1024 ** 4;
@@ -20,7 +20,7 @@ describe('capacityNotices', () => {
 	it('names the pool, rounds the percentage down and says what is left', () => {
 		const [n] = capacityNotices([pool('vault', 0.964)]);
 		expect(n?.text).toBe('Pool vault is 96% full. 368.6 GiB left.');
-		expect(n?.advice).toMatch(/Snapshots/);
+		expect(n?.advice).toMatch(/Space page/);
 	});
 
 	it('lists the fullest pool first', () => {
@@ -47,5 +47,41 @@ describe('poolUsage', () => {
 		expect(poolUsage({ size: 200, allocated: 50 })).toBe(0.25);
 		expect(poolUsage({ size: 0, allocated: 50 })).toBe(0);
 		expect(poolUsage({})).toBe(0);
+	});
+});
+
+describe('usable space in the notice', () => {
+	it('says what is left for data when the pool reports it, not the raw free space', () => {
+		const [n] = capacityNotices([{ ...pool('vault', 0.963, 63.7 * TIB), usable_left: 1.87 * TIB }]);
+		expect(n?.text).toBe('Pool vault is 96% full. 1.87 TiB left for data.');
+	});
+
+	it('falls back to the raw free space when the usable figure is missing or unusable', () => {
+		expect(capacityNotices([{ ...pool('a', 0.9), usable_left: null }])[0]?.text).toMatch(/1.00 TiB left\.$/);
+		expect(capacityNotices([{ ...pool('a', 0.9), usable_left: 'x' }])[0]?.text).toMatch(/1.00 TiB left\.$/);
+	});
+});
+
+describe('closing a notice', () => {
+	it('keeps an amber notice closed while it stays amber, and a red one closed always', () => {
+		expect(isDismissed({ pool: 'a', tone: 'warn' }, { a: 'warn' })).toBe(true);
+		expect(isDismissed({ pool: 'a', tone: 'bad' }, { a: 'bad' })).toBe(true);
+		expect(isDismissed({ pool: 'a', tone: 'warn' }, { a: 'bad' })).toBe(true);
+	});
+
+	it('brings it back when the pool turns red after being closed amber', () => {
+		expect(isDismissed({ pool: 'a', tone: 'bad' }, { a: 'warn' })).toBe(false);
+	});
+
+	it('only affects the pool that was closed', () => {
+		expect(isDismissed({ pool: 'b', tone: 'warn' }, { a: 'bad' })).toBe(false);
+		expect(isDismissed({ pool: 'a', tone: 'warn' }, {})).toBe(false);
+	});
+
+	it('reads what was stored and ignores anything else', () => {
+		expect(parseDismissed('{"a":"warn","b":"bad","c":"x","d":1}')).toEqual({ a: 'warn', b: 'bad' });
+		expect(parseDismissed(null)).toEqual({});
+		expect(parseDismissed('nope')).toEqual({});
+		expect(parseDismissed('[1]')).toEqual({});
 	});
 });

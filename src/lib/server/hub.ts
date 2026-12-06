@@ -41,6 +41,8 @@ import {
 	nfsSharesQuery,
 	poolQuery,
 	poolRootQuery,
+	poolRootsAvailableQuery,
+	poolScanQuery,
 	reportingDataQuery,
 	reportingGraphsQuery,
 	recentJobsQuery,
@@ -55,6 +57,7 @@ import {
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
 import type { SpaceResponse } from '../space.ts';
@@ -366,6 +369,11 @@ export class Hub {
 		return toSpace({ pools, datasets, samples: this.#space.samples(), historyNote: this.#space.note });
 	}
 
+	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
+	async scrubTarget(name: string): Promise<ScrubTarget | null> {
+		return toScrubTarget(await rpc(this.#requireClient(), 'pool.query', poolScanQuery(name)), name);
+	}
+
 	/** Takes a space sample when one is due. Quiet on failure: the next check tries again. */
 	async #sampleSpace(): Promise<void> {
 		const client = this.#opts.client;
@@ -558,9 +566,30 @@ export class Hub {
 
 	#loadPools(): Promise<void> {
 		return this.#guard('pools', async () => {
-			this.#pools = (await rpc(this.#requireClient(), 'pool.query', poolQuery())) as Pool[];
+			const client = this.#requireClient();
+			const pools = (await rpc(client, 'pool.query', poolQuery())) as Pool[];
+			this.#pools = await this.#withUsableLeft(client, pools);
 			this.#broadcast({ type: 'pools', data: this.#pools });
 		});
+	}
+
+	/** Adds each pool's usable space left (its root dataset's available). A failure only leaves the field out. */
+	async #withUsableLeft(client: RpcClient, pools: Pool[]): Promise<Pool[]> {
+		const names = pools.map((p) => String(p.name ?? '')).filter(Boolean);
+		if (!names.length) return pools;
+		try {
+			const rows = await rpc(client, 'pool.dataset.query', poolRootsAvailableQuery(names));
+			const left = new Map<string, number>();
+			for (const r of Array.isArray(rows) ? rows : []) {
+				const row = r as { id?: unknown; available?: { parsed?: unknown } };
+				const n = Number(row.available?.parsed);
+				if (typeof row.id === 'string' && Number.isFinite(n)) left.set(row.id, n);
+			}
+			return pools.map((p) => (left.has(String(p.name)) ? { ...p, usable_left: left.get(String(p.name))! } : p));
+		} catch (err) {
+			this.#opts.log?.(`loading the pools' usable space failed: ${(err as Error).message}`);
+			return pools;
+		}
 	}
 
 	#loadShares(): Promise<void> {

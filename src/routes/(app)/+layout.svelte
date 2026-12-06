@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
-	import { capacityNotices } from '#lib/capacity.ts';
+	import { capacityNotices, isDismissed, parseDismissed, type CapacityNotice, type Dismissed } from '#lib/capacity.ts';
 	import { certificateNotice } from '#lib/certificate.ts';
 	import { secretNotice } from '#lib/secret.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
@@ -30,7 +30,25 @@
 	});
 	const certNotice = $derived(certificateNotice(live.connection.certificate, now));
 	const secretWarn = $derived(secretNotice(data.secretExpiresAt, now));
-	const capacity = $derived(capacityNotices(live.pools));
+	// A closed pool warning stays closed in this browser, until that pool turns from amber to red.
+	const DISMISS_KEY = 'remora.capacity.dismissed';
+	let dismissed = $state<Dismissed>({});
+	$effect(() => {
+		try {
+			dismissed = parseDismissed(localStorage.getItem(DISMISS_KEY));
+		} catch {
+			// storage blocked: the warning just can't be remembered as closed
+		}
+	});
+	const capacity = $derived(capacityNotices(live.pools).filter((n) => !isDismissed(n, dismissed)));
+	function dismiss(notice: CapacityNotice): void {
+		dismissed = { ...dismissed, [notice.pool]: notice.tone };
+		try {
+			localStorage.setItem(DISMISS_KEY, JSON.stringify(dismissed));
+		} catch {
+			// closed for this visit only
+		}
+	}
 
 	let paletteOpen = $state(false);
 	const isMac = $derived(typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform));
@@ -117,9 +135,10 @@
 			</div>
 		{/if}
 		{#each capacity as notice (notice.pool)}
-			<div class="cert {notice.tone}" role="status">
-				<strong><a href="/#pool-{notice.pool}">{notice.text}</a></strong>
+			<div class="cert closable {notice.tone}" role="status">
+				<strong><a href="/space#pool-{notice.pool}">{notice.text}</a></strong>
 				<span>{notice.advice}</span>
+				<button type="button" class="close" aria-label="Close this warning for {notice.pool}" title="Close (it comes back if {notice.pool} turns red)" onclick={() => dismiss(notice)}>×</button>
 			</div>
 		{/each}
 		{#if secretWarn}
@@ -274,6 +293,28 @@
 	}
 	.cert a:hover {
 		text-decoration: underline;
+	}
+	.cert.closable {
+		position: relative;
+		padding-right: 3rem;
+	}
+	.close {
+		position: absolute;
+		top: 0.35rem;
+		right: 1rem;
+		font-size: 1.2rem;
+		line-height: 1;
+		padding: 0.15rem 0.45rem;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+		opacity: 0.7;
+	}
+	.close:hover {
+		opacity: 1;
+		background: color-mix(in srgb, currentColor 12%, transparent);
 	}
 	.cert.warn {
 		background: color-mix(in srgb, var(--warn) 14%, transparent);

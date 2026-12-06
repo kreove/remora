@@ -3,10 +3,43 @@
 	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
 	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
 	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let loading = $state(false);
+
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	// --- scrub: start or stop, after a confirmation. The server checks the pool's state again. ---
+	let scrubAsk = $state<{ pool: string; action: 'START' | 'STOP' } | null>(null);
+	let scrubBusy = $state(false);
+	let scrubNote = $state<{ pool: string; ok: boolean; text: string } | null>(null);
+
+	async function scrub(): Promise<void> {
+		if (!scrubAsk) return;
+		const { pool, action } = scrubAsk;
+		scrubBusy = true;
+		const r = await postJson('/api/zfs/scrub', { pool, action });
+		scrubBusy = false;
+		scrubAsk = null;
+		scrubNote = r.ok
+			? { pool, ok: true, text: action === 'START' ? 'Scrub started. It runs in the background: watch it in the job tray or here.' : 'Stopping the scrub…' }
+			: { pool, ok: false, text: r.message };
+		if (r.ok) setTimeout(() => void refresh(), 2500);
+	}
+
+	const scanning = $derived(!!data.zfs?.pools.some((p) => p.scan?.state === 'SCANNING'));
+	// While a scrub or resilver runs, keep its progress current.
+	$effect(() => {
+		if (!scanning) return;
+		const timer = setInterval(() => void refresh(), 30_000);
+		return () => clearInterval(timer);
+	});
 
 	async function refresh(): Promise<void> {
 		loading = true;
@@ -104,8 +137,9 @@
 						<dt>Last scan</dt>
 						<dd>
 							{scanText(pool.scan)}
-							{#if pool.scan?.state === 'SCANNING' && pool.scan.secondsLeft}· about {formatDuration(pool.scan.secondsLeft)} left{/if}
-							{#if pool.scan?.endedAt}<span class="muted"> ({formatDateTime(pool.scan.endedAt)}{pool.scan.bytesProcessed ? `, ${formatBytes(pool.scan.bytesProcessed)} checked` : ''})</span>{/if}
+							<!-- TrueNAS reports an absurd time left right after a scan starts (0%): only show one that is believable -->
+							{#if pool.scan?.state === 'SCANNING' && pool.scan.secondsLeft && (pool.scan.percentage ?? 0) >= 1 && pool.scan.secondsLeft < 30 * 86400}· about {formatDuration(pool.scan.secondsLeft)} left{/if}
+							{#if pool.scan?.endedAt}<span class="muted"> ({formatDateTime(pool.scan.endedAt)}{pool.scan.state === 'FINISHED' && pool.scan.bytesProcessed ? `, ${formatBytes(pool.scan.bytesProcessed)} checked` : ''})</span>{/if}
 						</dd>
 						<dt>Scrub schedule</dt>
 						<dd>{scrubScheduleText(pool.scrub)}</dd>
@@ -114,6 +148,32 @@
 							<dd class={k === 'GUID' || k === 'Mountpoint' ? 'mono' : ''}>{v}</dd>
 						{/each}
 					</dl>
+					{#if pool.scan?.state === 'SCANNING' && pool.scan.percentage !== null}
+						<div class="bar slim" role="img" aria-label="{pool.scan.percentage.toFixed(0)}% scanned"><span style:width="{pool.scan.percentage}%"></span></div>
+					{/if}
+					{#if canWrite && (pool.status === 'ONLINE' || pool.status === 'DEGRADED')}
+						<div class="scrub">
+							{#if pool.scan?.state === 'SCANNING'}
+								{#if pool.scan.kind === 'SCRUB'}<button type="button" onclick={() => (scrubAsk = { pool: pool.name, action: 'STOP' })} disabled={scrubBusy}>Stop scrub…</button>{/if}
+							{:else}
+								<button type="button" onclick={() => (scrubAsk = { pool: pool.name, action: 'START' })} disabled={scrubBusy}>Start scrub…</button>
+							{/if}
+						</div>
+					{/if}
+					{#if scrubAsk?.pool === pool.name}
+						<div class="panel confirm" role="alertdialog" aria-label="Confirm">
+							{#if scrubAsk.action === 'START'}
+								<p>Scrub <strong>{pool.name}</strong> now? A scrub reads every block of the pool and checks it against its checksum, repairing what it can from parity. It can take hours{pool.allocated ? ` (${formatBytes(pool.allocated)} to read)` : ''} and slows everything that uses the pool while it runs. You can stop it again here.</p>
+							{:else}
+								<p>Stop the scrub on <strong>{pool.name}</strong>? What it has checked so far is not kept: the next scrub starts over.</p>
+							{/if}
+							<div class="row">
+								<button type="button" onclick={scrub} disabled={scrubBusy}>{scrubBusy ? 'Working…' : scrubAsk.action === 'START' ? 'Start the scrub' : 'Stop the scrub'}</button>
+								<button type="button" onclick={() => (scrubAsk = null)} disabled={scrubBusy}>Cancel</button>
+							</div>
+						</div>
+					{/if}
+					{#if scrubNote?.pool === pool.name}<p class="small {scrubNote.ok ? 'muted' : 'err'}" role="status">{scrubNote.text}</p>{/if}
 				</section>
 
 				<section aria-label="Where the space of {pool.name} goes">
@@ -211,6 +271,24 @@
 {/snippet}
 
 <style>
+	.scrub {
+		margin-top: 0.6rem;
+	}
+	.confirm {
+		margin-top: 0.6rem;
+		display: grid;
+		gap: 0.6rem;
+	}
+	.confirm p {
+		margin: 0;
+	}
+	.confirm .row {
+		display: flex;
+		gap: 0.5rem;
+	}
+	.err {
+		color: var(--bad);
+	}
 	.page-head {
 		display: flex;
 		align-items: flex-start;

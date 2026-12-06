@@ -128,7 +128,11 @@ const WRITES = {
 	'filesystem.chown': { job: true, action: 'change file owner' },
 	// ACLs (user's OK 2026-12-05, same role). setacl is only ever sent the ACL's own type, never with stripacl
 	// or traverse, and never with an owner (see file-acl.ts). acltemplate changes and set_zfs_attributes stay unlisted.
-	'filesystem.setacl': { job: true, action: 'change file ACL' }
+	'filesystem.setacl': { job: true, action: 'change file ACL' },
+	// Scrub (user's OK 2026-12-07; key role POOL_WRITE, the only role TrueNAS accepts for it: it would also allow pool create, export,
+	// destroy and disk replace/remove/detach, none of which is listed). Only ever [pool name, "START" | "STOP"], never PAUSE, on a
+	// pool just read from TrueNAS (see scrub-writes.ts). A started scrub is one long job.
+	'pool.scrub.scrub': { job: true, action: 'start or stop scrub' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;
