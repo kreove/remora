@@ -1,6 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../live.ts';
-import { findApp, parseUpgradeInput, startApp, stopApp, upgradeApp } from './apps.ts';
+import {
+	appDeleteBlocked,
+	appRollbackBlocked,
+	deleteApp,
+	findApp,
+	imageUpdateBlocked,
+	parseDeleteInput,
+	parseRollbackInput,
+	parseUpgradeInput,
+	restartApp,
+	restartBlocked,
+	rollbackApp,
+	startApp,
+	stopApp,
+	updateImages,
+	upgradeApp
+} from './apps.ts';
 import { setAuditSink } from './audit.ts';
 import { InputError } from './shares.ts';
 import { isWriteMethod } from './truenas/allowlist.ts';
@@ -27,6 +43,43 @@ describe('upgrade input', () => {
 	});
 });
 
+describe('restart, images, rollback and delete rules', () => {
+	const app = (o: object) => ({ name: 'rustfs', state: 'RUNNING', version: '1.1.31', custom_app: false, ...o }) as App;
+	it('restarts only a running or crashed app, and refreshes images only for a running one', () => {
+		expect(restartBlocked(app({}))).toBeNull();
+		expect(restartBlocked(app({ state: 'CRASHED' }))).toBeNull();
+		expect(restartBlocked(app({ state: 'STOPPED' }))).toMatch(/Start a stopped app instead/);
+		expect(imageUpdateBlocked(app({}))).toBeNull();
+		expect(imageUpdateBlocked(app({ state: 'CRASHED' }))).toMatch(/start it first/);
+	});
+	it('rolls back only to a version TrueNAS lists now, never the current one, never a custom app', () => {
+		const versions = ['1.1.30', '1.1.29'];
+		expect(appRollbackBlocked(app({}), '1.1.30', versions)).toBeNull();
+		expect(appRollbackBlocked(app({}), '1.0.0', versions)).toMatch(/does not list 1.0.0/);
+		expect(appRollbackBlocked(app({}), '1.1.31', ['1.1.31'])).toMatch(/already on/);
+		expect(appRollbackBlocked(app({ custom_app: true }), '1.1.30', versions)).toMatch(/custom app/);
+		expect(appRollbackBlocked(app({ state: 'DEPLOYING' }), '1.1.30', versions)).toMatch(/wait for it/);
+	});
+	it('takes an exact version for a rollback and nothing else', () => {
+		expect(parseRollbackInput({ version: '1.1.30', snapshot: false })).toEqual({ version: '1.1.30', snapshot: false });
+		expect(() => parseRollbackInput({ version: 'latest', snapshot: true })).toThrow(/exact version/);
+		expect(() => parseRollbackInput({ version: '1.1.30' })).toThrow(/snapshot/);
+		expect(() => parseRollbackInput({ version: '1.1.30', snapshot: true, values: {} })).toThrow(/Not accepted here: values/);
+	});
+	it('deletes only a stopped, ordinary app whose name was typed again', () => {
+		expect(appDeleteBlocked(app({ state: 'STOPPED' }), 'rustfs')).toBeNull();
+		expect(appDeleteBlocked(app({ state: 'STOPPED' }), 'rustf')).toMatch(/Type rustfs exactly/);
+		expect(appDeleteBlocked(app({ state: 'RUNNING' }), 'rustfs')).toMatch(/Stop rustfs first/);
+		expect(appDeleteBlocked(app({ state: 'STOPPED', custom_app: true }), 'rustfs')).toMatch(/custom app/);
+	});
+	it('refuses force options and unknown fields on delete', () => {
+		expect(parseDeleteInput({ confirm: 'rustfs', removeImages: false, removeData: true })).toEqual({ confirm: 'rustfs', removeImages: false, removeData: true });
+		expect(() => parseDeleteInput({ confirm: 'rustfs', removeImages: false, removeData: false, force_remove_ix_volumes: true })).toThrow(/Not accepted here: force_remove_ix_volumes/);
+		expect(() => parseDeleteInput({ confirm: '', removeImages: false, removeData: false })).toThrow(/Type the app/);
+		expect(() => parseDeleteInput({ confirm: 'rustfs' })).toThrow(/true or false/);
+	});
+});
+
 describe('app actions against a fake TrueNAS', () => {
 	const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 	const actor = { id: 'oid-1', name: 'Kim' };
@@ -39,7 +92,7 @@ describe('app actions against a fake TrueNAS', () => {
 	beforeEach(async () => {
 		server = await FakeTrueNAS.start();
 		server.apiKey = 'write-key';
-		for (const m of ['app.start', 'app.stop', 'app.upgrade']) server.handlers.set(m, () => ++nextJob);
+		for (const m of ['app.start', 'app.stop', 'app.upgrade', 'app.redeploy', 'app.pull_images', 'app.rollback', 'app.delete']) server.handlers.set(m, () => ++nextJob);
 		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
 		conn.start();
 		await conn.waitUntilReady(2000);
@@ -66,6 +119,19 @@ describe('app actions against a fake TrueNAS', () => {
 		await upgradeApp(writer, actor, rustfs, { version: '1.1.47', snapshot: true });
 		expect(server.calls.at(-1)).toEqual({ method: 'app.upgrade', params: ['rustfs', { app_version: '1.1.47', snapshot_hostpaths: true }] });
 		expect(audit.at(-1)).toContain(`"target":"app 'rustfs' from 1.1.31 to 1.1.47 (host paths snapshotted first)","outcome":"started"`);
+	});
+
+	it('restarts, refreshes images, rolls back and deletes with exactly the options listed', async () => {
+		await restartApp(writer, actor, rustfs);
+		expect(server.calls.at(-1)).toEqual({ method: 'app.redeploy', params: ['rustfs'] });
+		await updateImages(writer, actor, rustfs);
+		expect(server.calls.at(-1)).toEqual({ method: 'app.pull_images', params: ['rustfs', { redeploy: true }] });
+		await rollbackApp(writer, actor, rustfs, { version: '1.1.30', snapshot: true });
+		expect(server.calls.at(-1)).toEqual({ method: 'app.rollback', params: ['rustfs', { app_version: '1.1.30', rollback_snapshot: true }] });
+		await deleteApp(writer, actor, rustfs, { confirm: 'rustfs', removeImages: false, removeData: false });
+		// never force_remove_custom_app or force_remove_ix_volumes
+		expect(server.calls.at(-1)).toEqual({ method: 'app.delete', params: ['rustfs', { remove_images: false, remove_ix_volumes: false }] });
+		expect(audit.at(-1)).toContain(`"target":"app 'rustfs'"`);
 	});
 
 	it('audits how a started job ended, once', async () => {

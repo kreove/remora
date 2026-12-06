@@ -43,6 +43,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'pool.snapshottask.query',
 	'pool.snapshot.query',
 	'app.upgrade_summary',
+	// rolling an app back: the older versions it could go to (a plain list of version names)
+	'app.rollback_versions',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
@@ -67,6 +69,13 @@ const WRITES = {
 	'app.start': { job: true, action: 'start app' },
 	'app.stop': { job: true, action: 'stop app' },
 	'app.upgrade': { job: true, action: 'upgrade app' },
+	// More app control (user's OK 2026-12-06: restart, refresh images, roll back, delete; key role APPS_WRITE, which also allows
+	// app.create, update (the config), convert_to_custom, registry.* and image.*: none of those are listed). Never sends values/config;
+	// delete never sends force_remove_custom_app or force_remove_ix_volumes (see apps.ts).
+	'app.redeploy': { job: true, action: 'restart app' },
+	'app.pull_images': { job: true, action: 'update app images' },
+	'app.rollback': { job: true, action: 'roll back app' },
+	'app.delete': { job: true, action: 'delete app' },
 	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE).
 	'pool.snapshot.create': { job: false, action: 'create snapshot' },
 	'pool.snapshot.delete': { job: false, action: 'delete snapshot' },

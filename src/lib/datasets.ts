@@ -2,6 +2,7 @@
  * What the dataset editor shows and may change. Pure and shared by the server (which checks
  * every request again) and the browser form.
  */
+import type { AppHold } from './app-mounts.ts';
 
 /** Settings of one dataset as the editor sees them. `INHERIT` means "use the parent's". */
 export interface DatasetSettings {
@@ -48,6 +49,8 @@ export interface DatasetDetail {
 	snapshots: number;
 	/** What uses this dataset: shares, apps and so on, as TrueNAS reports it. */
 	attachments: Array<{ type: string; names: string[] }>;
+	/** Apps whose mounts include this dataset's folder (see lib/app-mounts.ts); filled in by the hub. */
+	app_holds: AppHold[];
 	/** Why this dataset can't be edited here (null: it can). */
 	edit_blocked: string | null;
 	/** Why it can't be deleted from here (null: it can). */

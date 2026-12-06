@@ -5,7 +5,23 @@
  */
 import { error, json, type RequestEvent } from '@sveltejs/kit';
 import type { NfsShare, SmbShare } from '../live.ts';
-import { findApp, parseUpgradeInput, startApp, stopApp, upgradeApp } from './apps.ts';
+import {
+	appDeleteBlocked,
+	appRollbackBlocked,
+	deleteApp,
+	findApp,
+	imageUpdateBlocked,
+	parseDeleteInput,
+	parseRollbackInput,
+	parseUpgradeInput,
+	restartApp,
+	restartBlocked,
+	rollbackApp,
+	startApp,
+	stopApp,
+	updateImages,
+	upgradeApp
+} from './apps.ts';
 import { requireWriteAccess } from './auth/require.ts';
 import { getServices } from './instance.ts';
 import {
@@ -108,7 +124,9 @@ export function deleteShare(kind: ShareKind) {
 	};
 }
 
-export type AppAction = 'start' | 'stop' | 'upgrade';
+export type AppAction = 'start' | 'stop' | 'upgrade' | 'restart' | 'update-images' | 'rollback' | 'delete';
+
+const refused = (message: string) => json({ message }, { status: 409 });
 
 /** POST /api/apps/<name>/<action>. Answers with the job id; progress comes through job events. */
 export function appAction(action: AppAction) {
@@ -121,7 +139,26 @@ export function appAction(action: AppAction) {
 			let run;
 			if (action === 'start') run = await startApp(writer, actor, app);
 			else if (action === 'stop') run = await stopApp(writer, actor, app);
-			else run = await upgradeApp(writer, actor, app, parseUpgradeInput(await readJson(event)));
+			else if (action === 'restart') {
+				const why = restartBlocked(app);
+				if (why) return refused(why);
+				run = await restartApp(writer, actor, app);
+			} else if (action === 'update-images') {
+				const why = imageUpdateBlocked(app);
+				if (why) return refused(why);
+				run = await updateImages(writer, actor, app);
+			} else if (action === 'rollback') {
+				const input = parseRollbackInput(await readJson(event));
+				// The versions are read now, from TrueNAS: only one it lists is accepted.
+				const why = appRollbackBlocked(app, input.version, await hub.rollbackVersions(String(app.name)));
+				if (why) return refused(why);
+				run = await rollbackApp(writer, actor, app, input);
+			} else if (action === 'delete') {
+				const input = parseDeleteInput(await readJson(event));
+				const why = appDeleteBlocked(app, input.confirm);
+				if (why) return refused(why);
+				run = await deleteApp(writer, actor, app, input);
+			} else run = await upgradeApp(writer, actor, app, parseUpgradeInput(await readJson(event)));
 			return json({ jobId: run.jobId ?? null }, { status: 202 });
 		} catch (err) {
 			return writeFailure(err);

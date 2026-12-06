@@ -49,6 +49,7 @@ import {
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import type { DatasetDetail } from '../datasets.ts';
+import { appsHolding } from '../app-mounts.ts';
 import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
@@ -319,7 +320,10 @@ export class Hub {
 			rpc(client, 'pool.dataset.snapshot_count', [name]),
 			rpc(client, 'pool.dataset.attachments', [name])
 		]);
-		return toDatasetDetail({ raw, children: datasetTotal(children), snapshots: Number(snapshots) || 0, attachments });
+		const detail = toDatasetDetail({ raw, children: datasetTotal(children), snapshots: Number(snapshots) || 0, attachments });
+		// The apps' mounts come from the hub's own app list (no extra call).
+		detail.app_holds = appsHolding(this.#apps, detail.mountpoint);
+		return detail;
 	}
 
 	/**
@@ -499,6 +503,13 @@ export class Hub {
 	}
 
 	/** Details of an app's pending upgrade (versions, changelog), on demand. */
+	/** The older versions an app could be rolled back to, read fresh from TrueNAS. */
+	async rollbackVersions(appName: string): Promise<string[]> {
+		if (!this.#apps.some((a) => a.name === appName)) throw new Error(`No app named ${appName}`);
+		const versions = await rpc(this.#requireClient(), 'app.rollback_versions', [appName]);
+		return Array.isArray(versions) ? versions.map(String) : [];
+	}
+
 	async upgradeSummary(appName: string) {
 		if (!this.#apps.some((a) => a.name === appName)) throw new Error(`No app named ${appName}`);
 		return rpc(this.#requireClient(), 'app.upgrade_summary', upgradeSummaryQuery(appName));

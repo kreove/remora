@@ -88,6 +88,7 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		children: facts.children,
 		snapshots: facts.snapshots,
 		attachments,
+		app_holds: [],
 		edit_blocked: editBlocked(name, type, Boolean(d.locked)),
 		delete_blocked: deleteBlocked(name, type, Boolean(d.locked), facts.children, facts.snapshots, attachments)
 	};

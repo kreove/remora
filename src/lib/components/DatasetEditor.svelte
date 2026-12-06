@@ -251,6 +251,12 @@
 					{detail.used !== null ? `${formatBytes(detail.used)} used` : ''}{detail.available !== null ? `, ${formatBytes(detail.available)} free` : ''}
 					· {detail.children} below · {detail.snapshots} snapshot{detail.snapshots === 1 ? '' : 's'}
 				</p>
+				{#if detail.app_holds.length}
+					<p class="facts muted">
+						{#each detail.app_holds as h, i (h.app)}{i ? '; ' : 'Mounted by '}<a href="/apps#app-{h.app}">{h.app}</a> ({h.running ? 'running' : 'stopped'}, <span class="mono">{h.source}</span>){/each}.
+						{#if detail.app_holds.some((h) => h.running)}A running app keeps its own copy of every dataset that was mounted when it started, which can make a dataset "busy" when you delete it: stop or restart that app first.{/if}
+					</p>
+				{/if}
 				{#if detail.origin}
 					<p class="facts muted">
 						Clone of <a class="mono" href="/snapshots?dataset={encodeURIComponent(detail.origin.split('@')[0] ?? '')}" title="Show the snapshots of {detail.origin.split('@')[0]}">{detail.origin}</a>.

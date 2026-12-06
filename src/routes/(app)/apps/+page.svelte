@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { appMounts, isInternalMount } from '#lib/app-mounts.ts';
 	import { plainText } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { App, UpgradeSummary } from '#lib/live.ts';
@@ -12,8 +13,16 @@
 	/** Controls show only for admins while changes are possible; the server checks again. */
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 
-	type Action = 'start' | 'stop' | 'upgrade';
-	const VERB: Record<Action, string> = { start: 'Starting', stop: 'Stopping', upgrade: 'Upgrading' };
+	type Action = 'start' | 'stop' | 'upgrade' | 'restart' | 'update-images' | 'rollback' | 'delete';
+	const VERB: Record<Action, string> = {
+		start: 'Starting',
+		stop: 'Stopping',
+		upgrade: 'Upgrading',
+		restart: 'Restarting',
+		'update-images': 'Updating images',
+		rollback: 'Rolling back',
+		delete: 'Deleting'
+	};
 	// The action each card last started, and its job (progress comes from the job tray's events).
 	let actions = $state<Record<string, { action: Action; jobId: number | null; error?: string }>>({});
 	let confirmUpgrade = $state<Record<string, boolean>>({});
@@ -31,6 +40,72 @@
 		if (!confirm(`Stop ${meta(app).title ?? name}? Its services go offline until it is started again.`)) return;
 		void run(name, 'stop');
 	}
+
+	function restart(app: App) {
+		const name = String(app.name);
+		if (!confirm(`Restart ${meta(app).title ?? name}? It redeploys with the same settings and is unavailable for a short while.`)) return;
+		void run(name, 'restart');
+	}
+
+	function updateImages(app: App) {
+		const name = String(app.name);
+		if (!confirm(`Pull newer images for ${meta(app).title ?? name} and restart it on them? The version and settings stay the same.`)) return;
+		void run(name, 'update-images');
+	}
+
+	// Roll back: the versions TrueNAS lists, read when the panel opens.
+	let rollbackOpen = $state<Record<string, boolean>>({});
+	let rollbackVersions = $state<Record<string, string[] | { error: string } | 'loading'>>({});
+	let rollbackChoice = $state<Record<string, string>>({});
+	let rollbackSnapshot = $state<Record<string, boolean>>({});
+
+	async function toggleRollback(app: App) {
+		const name = String(app.name);
+		rollbackOpen[name] = !rollbackOpen[name];
+		if (!rollbackOpen[name]) return;
+		rollbackVersions[name] = 'loading';
+		try {
+			const res = await fetch(`/api/apps/${encodeURIComponent(name)}/rollback-versions`);
+			if (!res.ok) throw new Error((await res.json().catch(() => null))?.message ?? `HTTP ${res.status}`);
+			const versions = ((await res.json()) as { versions: string[] }).versions;
+			rollbackVersions[name] = versions;
+			rollbackChoice[name] = versions[0] ?? '';
+		} catch (err) {
+			rollbackVersions[name] = { error: (err as Error).message };
+		}
+	}
+
+	function rollback(app: App) {
+		const name = String(app.name);
+		const version = rollbackChoice[name];
+		if (!version) return;
+		rollbackOpen[name] = false;
+		void run(name, 'rollback', { version, snapshot: rollbackSnapshot[name] ?? true });
+	}
+
+	// Delete: a stopped app only, name typed again; what is removed beyond the app itself is the user's choice.
+	let deleteOpen = $state<Record<string, boolean>>({});
+	let deleteTyped = $state<Record<string, string>>({});
+	let deleteImages = $state<Record<string, boolean>>({});
+	let deleteData = $state<Record<string, boolean>>({});
+	// A deleted app's card is gone, so its progress is kept here.
+	let removals = $state<Array<{ name: string; jobId: number | null; error?: string }>>([]);
+
+	async function remove(app: App) {
+		const name = String(app.name);
+		const body = { confirm: deleteTyped[name] ?? '', removeImages: deleteImages[name] ?? false, removeData: deleteData[name] ?? false };
+		deleteOpen[name] = false;
+		const entry = { name, jobId: null as number | null, error: undefined as string | undefined };
+		removals.push(entry);
+		const result = await postJson<{ jobId: number | null }>(`/api/apps/${encodeURIComponent(name)}/delete`, body);
+		const row = removals.find((r) => r.name === name);
+		if (row) {
+			if (result.ok) row.jobId = result.data.jobId;
+			else row.error = result.message;
+		}
+	}
+
+	const removalJob = (jobId: number | null) => (jobId == null ? undefined : live.jobs.find((j) => Number(j.id) === jobId));
 
 	function upgrade(name: string, version: string) {
 		confirmUpgrade[name] = false;
@@ -125,6 +200,21 @@
 	</span>
 </div>
 
+{#each removals as r, i (i)}
+	{@const job = removalJob(r.jobId)}
+	<p class="progress small panel" role="status">
+		{#if r.error}
+			<span class="error">Deleting {r.name} failed: {r.error}</span>
+		{:else if job?.state === 'SUCCESS'}
+			<span class="ok">{r.name} was deleted.</span>
+		{:else if job?.state === 'FAILED' || job?.state === 'ABORTED'}
+			<span class="error">Deleting {r.name} failed{job.error ? `: ${job.error}` : '.'}</span>
+		{:else}
+			<span>Deleting {r.name}…</span>
+		{/if}
+	</p>
+{/each}
+
 <div class="grid">
 	{#each live.apps as app (app.name)}
 		{@const name = String(app.name)}
@@ -147,7 +237,76 @@
 					{:else if app.state === 'STOPPED' || app.state === 'CRASHED'}
 						<button type="button" class="primary" onclick={() => run(name, 'start')} disabled={busy(app)}>Start</button>
 					{/if}
+					{#if app.state === 'RUNNING' || app.state === 'CRASHED'}
+						<button type="button" onclick={() => restart(app)} disabled={busy(app)}>Restart</button>
+					{/if}
+					{#if app.state === 'RUNNING' && app.image_updates_available}
+						<button type="button" onclick={() => updateImages(app)} disabled={busy(app)}>Update images…</button>
+					{/if}
+					{#if !app.custom_app && ['RUNNING', 'STOPPED', 'CRASHED'].includes(String(app.state))}
+						<button type="button" class="link" onclick={() => toggleRollback(app)} aria-expanded={!!rollbackOpen[name]} disabled={busy(app)}>Roll back…</button>
+					{/if}
+					{#if !app.custom_app && app.state === 'STOPPED'}
+						<button type="button" class="danger-link" onclick={() => (deleteOpen[name] = !deleteOpen[name])} aria-expanded={!!deleteOpen[name]} disabled={busy(app)}>Delete…</button>
+					{/if}
 				</div>
+
+				{#if rollbackOpen[name]}
+					{@const versions = rollbackVersions[name]}
+					<div class="confirm">
+						{#if versions === 'loading' || !versions}
+							<span class="muted small">Loading earlier versions…</span>
+						{:else if !Array.isArray(versions)}
+							<span class="error small">Could not load versions: {versions.error}</span>
+						{:else if versions.length === 0}
+							<span class="muted small">TrueNAS lists no earlier version of {name} to go back to.</span>
+						{:else}
+							<p class="small">
+								Go back from chart version {app.version} to an earlier one. The app restarts and is unavailable meanwhile. Its newer data
+								may not work with the older version, so keep the snapshot unless you are sure.
+							</p>
+							<label class="small">
+								Chart version
+								<select bind:value={rollbackChoice[name]}>
+									{#each versions as v (v)}<option value={v}>{v}</option>{/each}
+								</select>
+							</label>
+							<label class="check small">
+								<input type="checkbox" checked={rollbackSnapshot[name] ?? true} onchange={(e) => (rollbackSnapshot[name] = e.currentTarget.checked)} />
+								Snapshot before rolling back
+							</label>
+							<div class="buttons">
+								<button type="button" onclick={() => (rollbackOpen[name] = false)}>Cancel</button>
+								<button type="button" class="primary" onclick={() => rollback(app)} disabled={busy(app) || !rollbackChoice[name]}>Roll back</button>
+							</div>
+						{/if}
+					</div>
+				{/if}
+
+				{#if deleteOpen[name] && app.state === 'STOPPED'}
+					<div class="confirm" role="alert">
+						<p class="small">
+							<strong>Delete {m.title ?? name}?</strong> The app is removed from TrueNAS and can't be started again; installing it again
+							gives a fresh app. Folders on your pools that it mounted are never touched.
+						</p>
+						<label class="check small">
+							<input type="checkbox" checked={deleteData[name] ?? false} onchange={(e) => (deleteData[name] = e.currentTarget.checked)} />
+							Also delete the app's own storage (its settings and data volumes kept by TrueNAS). TrueNAS may refuse if it holds data.
+						</label>
+						<label class="check small">
+							<input type="checkbox" checked={deleteImages[name] ?? false} onchange={(e) => (deleteImages[name] = e.currentTarget.checked)} />
+							Also remove its downloaded images
+						</label>
+						<label class="small">
+							Type <span class="mono">{name}</span> to confirm
+							<input type="text" autocomplete="off" spellcheck="false" placeholder={name} bind:value={deleteTyped[name]} />
+						</label>
+						<div class="buttons">
+							<button type="button" onclick={() => ((deleteOpen[name] = false), (deleteTyped[name] = ''))}>Keep it</button>
+							<button type="button" class="danger" onclick={() => remove(app)} disabled={busy(app) || (deleteTyped[name] ?? '') !== name}>Delete app</button>
+						</div>
+					</div>
+				{/if}
 			{/if}
 
 			{#if actions[name]}
@@ -197,6 +356,27 @@
 				<dt>Containers</dt>
 				<dd>{workloads(app).containers ?? 0}</dd>
 			</dl>
+
+			{#if appMounts(app).length}
+				{@const mounts = appMounts(app)}
+				{@const data = mounts.filter((x) => !isInternalMount(x))}
+				<details class="storage">
+					<summary class="small">
+						Storage: {data.length} host path{data.length === 1 ? '' : 's'}{mounts.length > data.length ? ` · ${mounts.length - data.length} internal` : ''}
+					</summary>
+					<ul class="mounts small">
+						{#each mounts as mt (mt.source + mt.destination)}
+							<li class:internal={isInternalMount(mt)}>
+								<span class="mono">{mt.type === 'volume' ? 'Docker volume' : mt.source}</span>
+								<span class="muted">→ <span class="mono">{mt.destination}</span>{mt.mode ? ` (${mt.mode})` : ''}{mt.services.length ? ` · ${mt.services.join(', ')}` : ''}</span>
+							</li>
+						{/each}
+					</ul>
+					{#if data.some((x) => x.source === '/mnt' || /^\/mnt\/[^/]+$/.test(x.source))}
+						<p class="muted small">A whole pool is mounted: the app sees every dataset on it and keeps its own copy of each one that was mounted when it started.</p>
+					{/if}
+				</details>
+			{/if}
 
 			{#if open[name] && app.upgrade_available}
 				<div class="summary">
@@ -374,6 +554,8 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		gap: 0.5rem;
 	}
 	button {
@@ -394,6 +576,17 @@
 		background: var(--accent);
 		border-color: var(--accent);
 		color: #fff;
+	}
+	button.danger {
+		background: var(--bad);
+		border-color: var(--bad);
+		color: #fff;
+	}
+	button.danger-link {
+		all: unset;
+		cursor: pointer;
+		color: var(--bad);
+		font-size: 0.82rem;
 	}
 	button.link {
 		all: unset;
@@ -422,6 +615,21 @@
 		display: flex;
 		gap: 0.45rem;
 		align-items: flex-start;
+	}
+	.storage summary {
+		cursor: pointer;
+		color: var(--muted);
+	}
+	.mounts {
+		list-style: none;
+		margin: 0.4rem 0 0;
+		padding: 0;
+		display: grid;
+		gap: 0.3rem;
+		word-break: break-all;
+	}
+	.mounts .internal {
+		opacity: 0.6;
 	}
 	.buttons {
 		display: flex;
