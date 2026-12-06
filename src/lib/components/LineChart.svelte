@@ -101,9 +101,10 @@
 	}
 
 	function setFromPointer(e: PointerEvent) {
+		// currentTarget is the hit rectangle, which already starts at the plot's left edge: measure from it, not from the svg
 		const box = (e.currentTarget as SVGElement).getBoundingClientRect();
-		const px = e.clientX - box.left;
-		hover = Math.max(0, Math.min(n - 1, Math.round(((px - LEFT) / plotW) * (n - 1))));
+		const frac = box.width > 0 ? (e.clientX - box.left) / box.width : 0;
+		hover = Math.max(0, Math.min(n - 1, Math.round(frac * (n - 1))));
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -226,6 +227,8 @@
 	.chart {
 		margin: 0;
 		display: grid;
+		/* minmax(0, …): an auto column would never get narrower than the svg's own width, so a chart could not shrink with its box and overlapped its neighbour */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.5rem;
 		min-width: 0;
 		transition: opacity 0.15s;
@@ -285,6 +288,7 @@
 	.plot {
 		position: relative;
 		width: 100%;
+		min-width: 0;
 	}
 	.focus {
 		outline: none;
