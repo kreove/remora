@@ -128,6 +128,11 @@ export function groupsQuery(): Params<'group.query'> {
 	return [[], { select: [...GROUP_FIELDS] }];
 }
 
+/** What editing a snapshot task would do to the snapshots that exist (a preview: nothing is changed). */
+export function taskRetentionQuery(id: number, data: Record<string, unknown>): Params<'pool.snapshottask.update_will_change_retention_for'> {
+	return [id, data] as never;
+}
+
 export function snapshotTasksQuery(): Params<'pool.snapshottask.query'> {
 	return [[], { select: [...SNAPSHOT_TASK_FIELDS], order_by: ['dataset'] }];
 }

@@ -2,9 +2,10 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { formatBytes, formatRelative, zfsParsed } from '#lib/format.ts';
+	import TaskEditor from '#lib/components/TaskEditor.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
-	import type { DatasetPageResponse, SnapshotListResponse, SnapshotRow } from '#lib/live.ts';
+	import type { DatasetPageResponse, SnapshotListResponse, SnapshotRow, SnapshotTask } from '#lib/live.ts';
 	import { coverageGaps, describeLifetime, describeSchedule, taskState, taskStateTone, type Gap } from '#lib/snapshots.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -154,6 +155,8 @@
 	let busy = $state(false);
 	let actionError = $state<string | null>(null);
 	let actionNote = $state<string | null>(null);
+	/** The periodic-task form: a task to change, or null for a new one; closed when undefined. */
+	let taskForm = $state<{ task: SnapshotTask | null } | undefined>();
 	let picked = $state.raw(new Set<string>());
 	let confirming = $state(false);
 	let openedFromUrl = false;
@@ -340,7 +343,24 @@
 <h1>Snapshots</h1>
 
 <section>
-	<h2>Periodic snapshot tasks</h2>
+	<div class="browse-top">
+		<h2>Periodic snapshot tasks</h2>
+		{#if canWrite}<button type="button" class="new" onclick={() => { actionNote = null; taskForm = { task: null }; }}>New task…</button>{/if}
+	</div>
+	{#if actionNote && !taskForm}<p class="notice ok-text" role="status">{actionNote}</p>{/if}
+	{#if taskForm}
+		{#key taskForm}
+			<TaskEditor
+				task={taskForm.task}
+				datasets={(datasets ?? []).map((d) => d.name)}
+				onclose={() => (taskForm = undefined)}
+				ondone={(message) => {
+					taskForm = undefined;
+					actionNote = message;
+				}}
+			/>
+		{/key}
+	{/if}
 	<div class="panel table">
 		{#if live.snapshotTasks.length}
 			<div class="row head tasks" role="row"><span>Dataset</span><span>Schedule</span><span>Keeps</span><span>Last run</span></div>
@@ -351,6 +371,7 @@
 						<button type="button" class="link mono" onclick={() => select(String(task.dataset))}>{task.dataset}</button>
 						{#if task.recursive}<span class="muted small">and children{#if task.exclude?.length}, except {task.exclude.join(', ')}{/if}</span>{/if}
 						{#if !task.enabled}<span class="badge warn">disabled</span>{/if}
+						{#if canWrite}<button type="button" class="link-btn" onclick={() => { actionNote = null; taskForm = { task }; }} aria-label="Change the task for {task.dataset}">Edit</button>{/if}
 					</span>
 					<span>{describeSchedule(task.schedule)}</span>
 					<span>{describeLifetime(task.lifetime_value, task.lifetime_unit)}</span>

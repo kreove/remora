@@ -42,6 +42,7 @@ import {
 	recentJobsQuery,
 	smbSharesQuery,
 	snapshotTasksQuery,
+	taskRetentionQuery,
 	upgradeSummaryQuery,
 	usersQuery,
 	type DatasetPage
@@ -480,6 +481,16 @@ export class Hub {
 				this.#emitSnapshotsChanged();
 			}
 		});
+	}
+
+	/** Re-reads the periodic snapshot tasks now, e.g. right after Remora changed one. */
+	refreshSnapshotTasks(): Promise<void> {
+		return this.#loadSnapshotTasks();
+	}
+
+	/** What changing task `id` this way would do to snapshots that already exist: change type → snapshot names. Changes nothing. */
+	taskRetention(id: number, data: Record<string, unknown>): Promise<Record<string, string[]>> {
+		return rpc(this.#requireClient(), 'pool.snapshottask.update_will_change_retention_for', taskRetentionQuery(id, data)) as Promise<Record<string, string[]>>;
 	}
 
 	/** Re-reads shares now, e.g. right after Remora changed one (push events follow too). */

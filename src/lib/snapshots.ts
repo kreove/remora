@@ -172,3 +172,135 @@ export function taskStateTone(state: string): Tone {
 			return '';
 	}
 }
+
+// --- editing a task: the schedule and the checks both sides share ------------------------------
+
+export const LIFETIME_UNITS = ['HOUR', 'DAY', 'WEEK', 'MONTH', 'YEAR'] as const;
+export type LifetimeUnit = (typeof LIFETIME_UNITS)[number];
+export const MAX_LIFETIME_VALUE = 999;
+export const DEFAULT_NAMING_SCHEMA = 'auto-%Y-%m-%d_%H-%M';
+/** TrueNAS wants every one of these in a naming schema, so snapshot names stay unique and sortable. */
+export const NAMING_TOKENS = ['%Y', '%m', '%d', '%H', '%M'] as const;
+const NAMING_CHARS = /^[A-Za-z0-9_.:%-]{1,100}$/;
+
+/** Why this naming schema won't do, or null. */
+export function namingProblem(schema: string): string | null {
+	if (!NAMING_CHARS.test(schema)) return 'A naming schema uses letters, digits and _ . : - % only (up to 100 characters).';
+	const missing = NAMING_TOKENS.filter((t) => !schema.includes(t));
+	return missing.length ? `The naming schema must contain ${missing.join(', ')} (for example ${DEFAULT_NAMING_SCHEMA}).` : null;
+}
+
+/** The cron fields of a task's schedule, as TrueNAS stores them. */
+export interface TaskSchedule {
+	minute: string;
+	hour: string;
+	dom: string;
+	month: string;
+	dow: string;
+	begin: string;
+	end: string;
+}
+
+const FIELD_RANGES: Array<[keyof Omit<TaskSchedule, 'begin' | 'end'>, string, number, number]> = [
+	['minute', 'minute', 0, 59],
+	['hour', 'hour', 0, 23],
+	['dom', 'day of the month', 1, 31],
+	['month', 'month', 1, 12],
+	['dow', 'day of the week', 1, 7]
+];
+
+// Why a cron field (a star, a number, a list like 1,15, a range like 1-5, a step like 0-30/5) is wrong for its range, or null.
+export function cronFieldProblem(label: string, value: string, min: number, max: number): string | null {
+	if (!value || !/^[0-9*,/-]+$/.test(value)) return `The ${label} must be * or numbers, like 5, 1,15, 1-5 or */10.`;
+	for (const part of value.split(',')) {
+		const [range, step, ...rest] = part.split('/');
+		if (rest.length || range === undefined || range === '') return `"${part}" is not a valid ${label}.`;
+		if (step !== undefined && (!/^\d+$/.test(step) || Number(step) < 1)) return `"${part}" has a step that is not a positive number.`;
+		if (range === '*') continue;
+		const bounds = range.split('-');
+		if (bounds.length > 2 || bounds.some((b) => !/^\d+$/.test(b))) return `"${part}" is not a valid ${label}.`;
+		const [a, b] = bounds.map(Number) as [number, number | undefined];
+		for (const n of b === undefined ? [a] : [a, b]) if (n < min || n > max) return `The ${label} goes from ${min} to ${max}; ${n} is outside that.`;
+		if (b !== undefined && a > b) return `"${part}" runs backwards.`;
+	}
+	return null;
+}
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Why a schedule is wrong, or null. */
+export function scheduleProblem(s: TaskSchedule): string | null {
+	for (const [key, label, min, max] of FIELD_RANGES) {
+		const p = cronFieldProblem(label, s[key], min, max);
+		if (p) return p;
+	}
+	if (!CLOCK.test(s.begin) || !CLOCK.test(s.end)) return 'The window times are written like 08:00.';
+	if (s.begin > s.end) return 'The window ends before it begins.';
+	return null;
+}
+
+const DOW_NAMES: Record<string, string> = { mon: '1', tue: '2', wed: '3', thu: '4', fri: '5', sat: '6', sun: '7' };
+
+/** A schedule as TrueNAS returned it, filled in and with day names turned into numbers (Sunday is 7). */
+export function toTaskSchedule(raw: unknown): TaskSchedule {
+	const s = (raw ?? {}) as Partial<Record<keyof TaskSchedule, unknown>>;
+	const text = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : fallback);
+	const dow = text(s.dow, '*')
+		.toLowerCase()
+		.replace(/[a-z]{3}/g, (n) => DOW_NAMES[n] ?? n)
+		.replace(/\b0\b/g, '7');
+	return { minute: text(s.minute, '0'), hour: text(s.hour, '*'), dom: text(s.dom, '*'), month: text(s.month, '*'), dow, begin: text(s.begin, '00:00'), end: text(s.end, '23:59') };
+}
+
+export type SchedulePreset = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
+
+/** The few things the form asks for in the simple presets; the full cron fields are for "custom". */
+export interface ScheduleChoice {
+	preset: SchedulePreset;
+	minute: number;
+	hour: number;
+	/** 1 (Monday) to 7 (Sunday). */
+	days: number[];
+	/** Day of the month. */
+	dom: number;
+	custom: TaskSchedule;
+}
+
+const WHOLE_DAY = { begin: '00:00', end: '23:59' };
+
+/** The schedule a choice stands for. */
+export function scheduleFromChoice(c: ScheduleChoice): TaskSchedule {
+	const base = { dom: '*', month: '*', dow: '*', ...WHOLE_DAY };
+	switch (c.preset) {
+		case 'hourly':
+			return { ...base, minute: String(c.minute), hour: '*' };
+		case 'daily':
+			return { ...base, minute: String(c.minute), hour: String(c.hour) };
+		case 'weekly': {
+			const days = [...new Set(c.days)].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b);
+			return { ...base, minute: String(c.minute), hour: String(c.hour), dow: days.length && days.length < 7 ? days.join(',') : '*' };
+		}
+		case 'monthly':
+			return { ...base, minute: String(c.minute), hour: String(c.hour), dom: String(c.dom) };
+		default:
+			return { ...c.custom };
+	}
+}
+
+const isInt = (s: string) => /^\d+$/.test(s);
+
+/** The choice that describes an existing schedule: a simple preset when it is one, otherwise "custom". */
+export function choiceFromSchedule(raw: unknown): ScheduleChoice {
+	const s = toTaskSchedule(raw);
+	const custom: ScheduleChoice = { preset: 'custom', minute: Number(isInt(s.minute) ? s.minute : 0), hour: Number(isInt(s.hour) ? s.hour : 0), days: [7], dom: 1, custom: s };
+	const wholeDay = s.begin === '00:00' && s.end === '23:59';
+	if (!wholeDay || s.month !== '*' || !isInt(s.minute)) return custom;
+	const minute = Number(s.minute);
+	if (s.hour === '*' && s.dom === '*' && s.dow === '*') return { ...custom, preset: 'hourly', minute };
+	if (!isInt(s.hour)) return custom;
+	const hour = Number(s.hour);
+	if (s.dom === '*' && s.dow === '*') return { ...custom, preset: 'daily', minute, hour };
+	if (s.dom === '*' && /^[1-7](,[1-7])*$/.test(s.dow)) return { ...custom, preset: 'weekly', minute, hour, days: s.dow.split(',').map(Number) };
+	if (isInt(s.dom) && s.dow === '*') return { ...custom, preset: 'monthly', minute, hour, dom: Number(s.dom) };
+	return custom;
+}
