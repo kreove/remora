@@ -45,6 +45,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.upgrade_summary',
 	// rolling an app back: the older versions it could go to (a plain list of version names)
 	'app.rollback_versions',
+	// installing from the catalog: the list of available apps and one app's details (including its settings schema)
+	'app.available',
+	'catalog.get_app_details',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
@@ -70,12 +73,16 @@ const WRITES = {
 	'app.stop': { job: true, action: 'stop app' },
 	'app.upgrade': { job: true, action: 'upgrade app' },
 	// More app control (user's OK 2026-12-06: restart, refresh images, roll back, delete; key role APPS_WRITE, which also allows
-	// app.create, update (the config), convert_to_custom, registry.* and image.*: none of those are listed). Never sends values/config;
+	// update (the config), convert_to_custom, registry.* and image.*: none of those are listed; app.create is, below). Restart/rollback/delete never send values;
 	// delete never sends force_remove_custom_app or force_remove_ix_volumes (see apps.ts).
 	'app.redeploy': { job: true, action: 'restart app' },
 	'app.pull_images': { job: true, action: 'update app images' },
 	'app.rollback': { job: true, action: 'roll back app' },
 	'app.delete': { job: true, action: 'delete app' },
+	// Install from the catalog (user's OK 2026-12-06, same role): only ever sent with catalog_app, train, an exact version and the
+	// form's values (never custom_app or a compose file), after the values were checked against the app's own schema and the
+	// host-path and risk rules in catalog-writes.ts. The values can hold passwords: they never reach the audit log.
+	'app.create': { job: true, action: 'install app' },
 	// Snapshots (user's OK 2026-12-04; key roles SNAPSHOT_WRITE + SNAPSHOT_DELETE).
 	'pool.snapshot.create': { job: false, action: 'create snapshot' },
 	'pool.snapshot.delete': { job: false, action: 'delete snapshot' },

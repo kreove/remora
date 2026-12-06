@@ -198,6 +198,7 @@
 	<span class="muted">
 		{live.apps.length} installed{upgradable ? ` · ${upgradable} with an upgrade` : ''}
 	</span>
+	{#if canWrite}<a class="install" href="/apps/install">Install an app…</a>{/if}
 </div>
 
 {#each removals as r, i (i)}
@@ -449,6 +450,9 @@
 	}
 	.top h1 {
 		margin: 0;
+	}
+	.install {
+		margin-left: auto;
 	}
 	.grid {
 		display: grid;

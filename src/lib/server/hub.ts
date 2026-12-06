@@ -50,6 +50,9 @@ import {
 import { summarizeRealtime } from './realtime.ts';
 import type { DatasetDetail } from '../datasets.ts';
 import { appsHolding } from '../app-mounts.ts';
+import type { CatalogDetails, CatalogEntry } from '../catalog.ts';
+import { CATALOG_FIELDS, toCatalogDetails, toCatalogEntries } from './catalog.ts';
+import type { PathFacts } from './catalog-writes.ts';
 import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
@@ -508,6 +511,64 @@ export class Hub {
 		if (!this.#apps.some((a) => a.name === appName)) throw new Error(`No app named ${appName}`);
 		const versions = await rpc(this.#requireClient(), 'app.rollback_versions', [appName]);
 		return Array.isArray(versions) ? versions.map(String) : [];
+	}
+
+	#catalog: { at: number; entries: CatalogEntry[] } | null = null;
+
+	/** The catalog's apps (cached for ten minutes; the box syncs the catalog itself). `installed` is from our own app list. */
+	async catalog(): Promise<CatalogEntry[]> {
+		if (!this.#catalog || Date.now() - this.#catalog.at > 10 * 60_000) {
+			const raw = await rpc(this.#requireClient(), 'app.available', [[], { select: [...CATALOG_FIELDS], order_by: ['title'] }]);
+			this.#catalog = { at: Date.now(), entries: toCatalogEntries(raw) };
+		}
+		const names = new Set(this.#apps.map((a) => String(a.name)));
+		return this.#catalog.entries.map((e) => ({ ...e, installed: names.has(e.name) || e.installed }));
+	}
+
+	/** One catalog app with the settings schema of its newest version, read fresh. Only an app the catalog lists. */
+	async catalogApp(train: string, name: string): Promise<CatalogDetails | null> {
+		const listed = (await this.catalog()).some((e) => e.train === train && e.name === name);
+		if (!listed) return null;
+		const raw = await rpc(this.#requireClient(), 'catalog.get_app_details', [name, { train }]);
+		return toCatalogDetails(raw, train);
+	}
+
+	installedAppNames(): string[] {
+		return this.#apps.map((a) => String(a.name));
+	}
+
+	poolNames(): string[] {
+		return this.#pools.map((p) => String(p.name));
+	}
+
+	/** For each host path: does it exist, is it a folder, and which dataset is it in. Paths must already be /mnt/<pool>/… */
+	async pathFacts(paths: string[]): Promise<PathFacts[]> {
+		const client = this.#requireClient();
+		const out: PathFacts[] = [];
+		for (const path of [...new Set(paths)].slice(0, 40)) {
+			let exists = false;
+			let isDirectory = false;
+			try {
+				const st = (await rpc(client, 'filesystem.stat', [path])) as unknown as Record<string, unknown>;
+				exists = true;
+				isDirectory = st.type === 'DIRECTORY';
+			} catch {
+				// no such path (or not readable): reported as missing
+			}
+			let dataset: string | null = null;
+			const parts = path.slice('/mnt/'.length).split('/').filter(Boolean);
+			const candidates = parts.map((_, i) => parts.slice(0, i + 1).join('/')).filter((c) => isDatasetName(c));
+			if (exists && candidates.length) {
+				const rows = (await rpc(client, 'pool.dataset.query', [
+					[['id', 'in', candidates]],
+					{ select: ['id'], extra: { flat: true, retrieve_user_props: false, properties: ['type'] } }
+				])) as Array<{ id?: unknown }>;
+				const ids = rows.map((r) => String(r.id));
+				dataset = candidates.filter((c) => ids.includes(c)).at(-1) ?? null;
+			}
+			out.push({ path, exists, isDirectory, dataset });
+		}
+		return out;
 	}
 
 	async upgradeSummary(appName: string) {
