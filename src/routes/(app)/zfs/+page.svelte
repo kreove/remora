@@ -1,0 +1,401 @@
+<script lang="ts">
+	import { invalidateAll } from '$app/navigation';
+	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
+	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
+	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	let loading = $state(false);
+
+	async function refresh(): Promise<void> {
+		loading = true;
+		try {
+			await invalidateAll();
+		} finally {
+			loading = false;
+		}
+	}
+
+	function usage(p: ZfsPool): number {
+		return p.size ? (p.allocated ?? 0) / p.size : 0;
+	}
+
+	function vdevTone(status: string): Tone {
+		if (status === 'ONLINE' || status === 'AVAIL' || status === 'INUSE') return 'ok';
+		if (status === 'DEGRADED' || status === 'OFFLINE') return 'warn';
+		return 'bad';
+	}
+
+	function tempTone(c: number | null): string {
+		return c === null ? '' : c >= 60 ? 'bad' : c >= 50 ? 'warn' : '';
+	}
+
+	function errors(v: ZfsVdev): number {
+		return v.readErrors + v.writeErrors + v.checksumErrors;
+	}
+
+	function facts(p: ZfsPool): Array<[string, string]> {
+		const data = p.groups.find((g) => g.role === 'data')?.vdevs ?? [];
+		const rows: Array<[string, string]> = [
+			['Mountpoint', p.path ?? '–'],
+			['Status code', p.statusCode ?? '–'],
+			['Free space fragmentation', p.fragmentation === null ? '–' : `${p.fragmentation}%`],
+			['Sector size (ashift)', ashiftText(data.flatMap((v) => (v.ashift ? [v.ashift] : leaves([v]).map((l) => l.ashift))))],
+			['Automatic TRIM', p.autotrim],
+			['Dedup table', p.dedupTableSize ? `${formatBytes(p.dedupTableSize)}${p.dedupTableQuota ? ` (quota ${p.dedupTableQuota})` : ''}` : `none${p.dedupTableQuota ? ` (quota ${p.dedupTableQuota})` : ''}`],
+			['Being freed', p.freeing ? formatBytes(p.freeing) : 'nothing'],
+			['Expanding', p.expanding ? 'yes' : 'no'],
+			['GUID', p.guid]
+		];
+		return rows;
+	}
+
+	const zfs = $derived(data.zfs);
+</script>
+
+<header class="page-head">
+	<div>
+		<h1>ZFS</h1>
+		<p class="muted small">Pool status and settings, read from the server. Nothing here changes anything.</p>
+	</div>
+	<div class="actions">
+		{#if zfs}<span class="muted small" title={formatDateTime(zfs.readAt)}>Read {formatRelative(zfs.readAt)}</span>{/if}
+		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
+	</div>
+</header>
+
+{#if data.problem}
+	<p class="panel error" role="alert">Could not read the pools: {data.problem}</p>
+{:else if zfs}
+	{#if zfs.problems.length}
+		<div class="panel warn-box" role="status">
+			<strong>Some details could not be read:</strong>
+			<ul>{#each zfs.problems as p (p)}<li>{p}</li>{/each}</ul>
+		</div>
+	{/if}
+
+	{#each zfs.pools as pool (pool.guid || pool.name)}
+		{@const used = usage(pool)}
+		<article class="panel pool" id="pool-{pool.name}">
+			<div class="head">
+				<h2>{pool.name}</h2>
+				<span class="badge {poolTone(pool.status, pool.healthy)}">{pool.status}</span>
+				{#if pool.scan?.state === 'SCANNING'}<span class="badge info">{pool.scan.kind.toLowerCase()} {pool.scan.percentage !== null ? `${pool.scan.percentage.toFixed(0)}%` : 'running'}</span>{/if}
+				<span class="spacer"></span>
+				<span class="muted num">{formatBytes(pool.allocated)} used · {formatBytes(pool.free)} free of {formatBytes(pool.size)}</span>
+			</div>
+			<div class="bar {usageTone(used)}" role="img" aria-label="{formatPercent(used * 100, 0)} full"><span style:width="{used * 100}%"></span></div>
+
+			{#if pool.notes.length}
+				<ul class="notes" aria-label="Worth a look">
+					{#each pool.notes as n (n.text)}
+						<li><span class="badge {n.tone}">{n.tone === 'bad' ? 'Problem' : n.tone === 'warn' ? 'Look at' : 'Note'}</span> <span>{n.text}</span></li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="small ok-text">Nothing stands out: healthy, no errors, scrubbed on schedule.</p>
+			{/if}
+
+			<div class="two">
+				<section aria-label="Status of {pool.name}">
+					<h3>Status</h3>
+					<dl>
+						<dt>Last scan</dt>
+						<dd>
+							{scanText(pool.scan)}
+							{#if pool.scan?.state === 'SCANNING' && pool.scan.secondsLeft}· about {formatDuration(pool.scan.secondsLeft)} left{/if}
+							{#if pool.scan?.endedAt}<span class="muted"> ({formatDateTime(pool.scan.endedAt)}{pool.scan.bytesProcessed ? `, ${formatBytes(pool.scan.bytesProcessed)} checked` : ''})</span>{/if}
+						</dd>
+						<dt>Scrub schedule</dt>
+						<dd>{scrubScheduleText(pool.scrub)}</dd>
+						{#each facts(pool) as [k, v] (k)}
+							<dt>{k}</dt>
+							<dd class={k === 'GUID' || k === 'Mountpoint' ? 'mono' : ''}>{v}</dd>
+						{/each}
+					</dl>
+				</section>
+
+				<section aria-label="Where the space of {pool.name} goes">
+					<h3>Where the space goes</h3>
+					{#if pool.usage.length}
+						{@const total = pool.usage.reduce((s, u) => s + (u.bytes ?? 0), 0) || 1}
+						<ul class="usage">
+							{#each pool.usage as u (u.key)}
+								<li>
+									<span>{u.label}</span>
+									<span class="num">{formatBytes(u.bytes)}</span>
+									<div class="bar slim" aria-hidden="true"><span style:width="{((u.bytes ?? 0) / total) * 100}%"></span></div>
+								</li>
+							{/each}
+						</ul>
+						<p class="muted small">These count usable space. The pool's own figure above includes the parity disks, so it is larger. Snapshots hold space that datasets deleted since they were taken still occupy; the Snapshots page lists them by dataset.</p>
+					{:else}
+						<p class="muted small">The root dataset's usage could not be read.</p>
+					{/if}
+				</section>
+			</div>
+
+			<section aria-label="Layout of {pool.name}">
+				<h3>Layout</h3>
+				{#each VDEV_ROLES as role (role.role)}
+					{@const group = pool.groups.find((g) => g.role === role.role)}
+					{#if group}
+						<h4>{role.label} <span class="muted small">{role.hint}</span></h4>
+						<div class="scroll">
+							<table class="vdevs">
+								<thead>
+									<tr><th>Device</th><th>Disk</th><th>Size</th><th>Temp</th><th>State</th><th class="num">Read</th><th class="num">Write</th><th class="num">Checksum</th><th class="num">Read / written</th></tr>
+								</thead>
+								<tbody>
+									{#each group.vdevs as v (v.guid || v.name)}
+										{@render row(v, 0, role.role === 'data')}
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				{/each}
+				{#if !pool.groups.length}<p class="muted small">TrueNAS gave no layout for this pool.</p>{/if}
+				<p class="muted small">Errors are counted since the pool was last imported. Read and written are bytes through that device since then.</p>
+			</section>
+
+			<section aria-label="Settings of {pool.name}">
+				<details open>
+					<summary><h3>Settings of the pool's root dataset <span class="muted small">what new datasets in {pool.name} start with</span></h3></summary>
+					{#if pool.settings.length}
+						<table class="settings">
+							<thead><tr><th>Setting</th><th>Value</th><th>Set</th></tr></thead>
+							<tbody>
+								{#each pool.settings as s (s.key)}
+									<tr>
+										<td>{s.label}</td>
+										<td class="mono">{s.value}</td>
+										<td class="muted">{s.source === 'local' ? 'on this dataset' : s.source === 'inherited' ? 'inherited' : s.source === 'default' ? 'default' : ''}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+						<p class="muted small">Change these on the Datasets page (compression, access times, snapshot folder) or in the TrueNAS UI (record size, sync, deduplication and the rest).</p>
+					{:else}
+						<p class="muted small">The root dataset's settings could not be read.</p>
+					{/if}
+				</details>
+			</section>
+		</article>
+	{:else}
+		<p class="panel empty">TrueNAS lists no pools.</p>
+	{/each}
+{/if}
+
+{#snippet row(v: ZfsVdev, depth: number, top: boolean)}
+	<tr class:group={depth === 0 && v.children.length > 0}>
+		<td style:padding-left="{0.5 + depth * 1.3}rem">
+			<span class="mono">{v.disk?.name ?? v.name}</span>
+			{#if depth === 0 && v.children.length}<span class="muted small"> {top ? describeVdev(v) : v.type}</span>{/if}
+		</td>
+		<td>
+			{#if v.disk}{v.disk.model ?? '–'}{#if v.disk.type}<span class="muted small block">{v.disk.type}{v.disk.rpm ? ` · ${v.disk.rpm} rpm` : ''}{v.disk.bus ? ` · ${v.disk.bus}` : ''}</span>{/if}{:else if depth > 0 || !v.children.length}<span class="muted small mono">{v.device ?? ''}</span>{/if}
+		</td>
+		<td class="num">{formatBytes(v.disk?.size ?? v.size)}{#if v.allocated && v.size}<span class="muted small block">{formatPercent((v.allocated / v.size) * 100, 0)} used</span>{/if}</td>
+		<td class="num {tempTone(v.disk?.temperature ?? null)}">{v.disk?.temperature != null ? `${v.disk.temperature} °C` : ''}</td>
+		<td><span class="badge {vdevTone(v.status)}">{v.status}</span></td>
+		<td class="num" class:bad-text={v.readErrors > 0}>{v.readErrors}</td>
+		<td class="num" class:bad-text={v.writeErrors > 0}>{v.writeErrors}</td>
+		<td class="num" class:bad-text={v.checksumErrors > 0}>{v.checksumErrors}</td>
+		<td class="num muted">{v.bytesRead !== null ? `${formatBytes(v.bytesRead)} / ${formatBytes(v.bytesWritten)}` : ''}</td>
+	</tr>
+	{#each v.children as c (c.guid || c.name)}
+		{@render row(c, depth + 1, top)}
+	{/each}
+{/snippet}
+
+<style>
+	.page-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 1rem;
+	}
+	.page-head h1 {
+		margin: 0;
+	}
+	.page-head p {
+		margin: 0.2rem 0 0;
+	}
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	button {
+		font: inherit;
+		padding: 0.4rem 0.8rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.pool {
+		display: grid;
+		gap: 0.9rem;
+		margin-bottom: 1.2rem;
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.head h2 {
+		margin: 0;
+		font-size: 1.15rem;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--text);
+	}
+	.spacer {
+		flex: 1;
+	}
+	h3 {
+		margin: 0 0 0.5rem;
+		font-size: 0.95rem;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--text);
+	}
+	summary {
+		cursor: pointer;
+	}
+	summary h3 {
+		display: inline;
+	}
+	h4 {
+		margin: 0.8rem 0 0.3rem;
+		font-size: 0.85rem;
+	}
+	.small {
+		font-size: 0.8rem;
+	}
+	.error {
+		color: var(--bad);
+	}
+	.ok-text {
+		color: var(--ok);
+		margin: 0;
+	}
+	.warn-box {
+		border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+		margin-bottom: 1rem;
+	}
+	.warn-box ul {
+		margin: 0.3rem 0 0;
+		padding-left: 1.2rem;
+	}
+	.notes {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.35rem;
+	}
+	.notes li {
+		display: flex;
+		gap: 0.5rem;
+		align-items: baseline;
+		font-size: 0.88rem;
+	}
+	.two {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		gap: 1.2rem;
+	}
+	dl {
+		display: grid;
+		grid-template-columns: minmax(9rem, auto) 1fr;
+		gap: 0.3rem 1rem;
+		margin: 0;
+		font-size: 0.88rem;
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.usage {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.5rem;
+	}
+	.usage li {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.15rem 1rem;
+		font-size: 0.88rem;
+	}
+	.usage .bar {
+		grid-column: 1 / -1;
+	}
+	.bar.slim {
+		height: 4px;
+	}
+	.scroll {
+		overflow-x: auto;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.85rem;
+	}
+	th {
+		text-align: left;
+		font-weight: 600;
+		color: var(--muted);
+		font-size: 0.75rem;
+		padding: 0.3rem 0.5rem;
+		border-bottom: 1px solid var(--border);
+		white-space: nowrap;
+	}
+	td {
+		padding: 0.3rem 0.5rem;
+		border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+		vertical-align: baseline;
+	}
+	th.num,
+	td.num {
+		text-align: right;
+	}
+	tr.group td {
+		background: var(--panel-2);
+		font-weight: 600;
+	}
+	.block {
+		display: block;
+	}
+	td.num {
+		white-space: nowrap;
+	}
+	td.warn {
+		color: var(--warn);
+	}
+	td.bad {
+		color: var(--bad);
+	}
+	.bad-text {
+		color: var(--bad);
+		font-weight: 700;
+	}
+	.settings td:first-child {
+		width: 45%;
+	}
+</style>

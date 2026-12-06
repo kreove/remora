@@ -174,3 +174,11 @@ export const SNAPSHOT_TASK_FIELDS = [
  * which TrueNAS always adds and the hub drops); `retention` says when a snapshot expires.
  */
 export const SNAPSHOT_FIELDS = ['name', 'dataset', 'snapshot_name', 'properties', 'retention'] as const;
+
+/**
+ * The ZFS page: everything about a pool including its vdev tree (`topology`), which the pool tiles leave out.
+ */
+export const ZFS_POOL_FIELDS = [...POOL_FIELDS, 'guid', 'path', 'expand', 'freeing', 'dedup_table_size', 'dedup_table_quota', 'autotrim', 'topology'] as const;
+
+/** Disks for the ZFS page. Never `serial`, `lunid`, `identifier` or `zfs_guid`: nothing that identifies a particular drive beyond its model and size. */
+export const DISK_FIELDS = ['name', 'model', 'type', 'size', 'rotationrate', 'bus'] as const;

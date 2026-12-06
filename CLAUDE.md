@@ -17,6 +17,12 @@ What exists, all live against file03 and verified there (writes only on `minivau
 
 - **Overview** (pools, throughput, ARC, alerts), **Datasets** (a collapsible tree like TrueNAS's: pools open, their children closed, a count of what is below, Expand all/Collapse all, the open state remembered in the browser (`remora.datasets.open`), search that opens the way to each match; the whole list is loaded once and drawn virtualized, `lib/dataset-tree.ts`; editor: edit, create, delete, and a "+" per row for a child),
   **Alerts**, **Jobs** (tray + page), Ctrl+K palette.
+- **ZFS** (read-only, all signed-in users; built 2026-12-06, not released yet): per pool the health and notes worth a look (errors, no scrub scheduled, old scrub,
+  no redundancy, `sync=disabled`), last scan, scrub schedule, vdev tree with each disk's model, size, temperature, error counters and bytes
+  read/written, pool properties (ashift, autotrim, dedup table, fragmentation), where the space goes, and the root dataset's settings with where each
+  comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads only; new read methods
+  `pool.scrub.query`, `disk.query` (selected fields in `DISK_FIELDS`: **never** serial, lunid, identifier or zfs_guid) and `disk.temperatures`. Read fresh on
+  each load (a part that fails is listed under `problems`, the rest still shows). Checked live against file03 (both pools, 9 disks).
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
 - **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first); since 0.14.0 (2026-12-06; checked against file03 with reads only, no real app was changed): restart, update images, roll back to a version TrueNAS lists, delete a stopped app, and a "Storage" list of what each app mounts (see "App control limits"). Installing from the TrueNAS catalog (0.15.0, see "Catalog install limits"): Apps > "Install an app…".
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
@@ -135,7 +141,11 @@ Open items (none started):
 - **Dataset editor limits:** filesystems only; create one filesystem under a parent (no encryption); delete only an
   empty one (no children, no snapshots, nothing from `pool.dataset.attachments`), never recursive or forced, never
   a pool. `.system` and `ix-*` datasets are refused. TrueNAS refuses a quota or refquota under 1 GiB (Remora checks
-  first); a child shows its parent's comment (comments inherit).
+  first); a child shows its parent's comment (comments inherit). Sizes are an amount plus a GiB/TiB dropdown (`splitSize`/`joinSize`; a size
+  that was not touched is not sent back). **Quota alert levels** (`quota_warning`, `quota_critical`, `refquota_warning`, `refquota_critical`, whole
+  percent 0-100 or `INHERIT`; empty field = inherit, warning must be below critical) are user properties of the dataset: read from `user_properties`
+  (`LOCAL` = its own number, `INHERITED` = `effective_alerts`), sent through the existing `pool.dataset.update`/`create` (no new method). Verified on
+  file03 2026-12-06 on scratch (set 70/90, cleared again, audited as field names only).
 - **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, `canonicalize: false` so the arranged order is kept; max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars). The name field is a text input with a `<datalist>` of users or groups (`GET /api/accounts/names`, admins, names and a hint only, from `aclNames()`); a typed name or id still works, and TrueNAS still looks it up.
 - **Permission editor limits:** only the nine rwx bits (never setuid/setgid/sticky); never an item with an ACL, a
   symlink, a pool folder or a system dataset; recursion stays inside the one dataset (`traverse` never set) and

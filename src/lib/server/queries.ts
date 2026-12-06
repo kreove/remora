@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, GROUP_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -167,3 +167,53 @@ export const LIVE_EVENTS = [
 	'pool.snapshottask.query',
 	'pool.snapshot.query'
 ] as const;
+
+/** The ZFS page: pools with their vdev trees. */
+export function zfsPoolsQuery(): Params<'pool.query'> {
+	return [[], { select: [...ZFS_POOL_FIELDS], order_by: ['name'] }];
+}
+
+/** When each pool is scrubbed. */
+export function scrubTasksQuery(): Params<'pool.scrub.query'> {
+	return [[], {}];
+}
+
+/** Which disk is which (model, size, type), without serial numbers. */
+export function disksQuery(): Params<'disk.query'> {
+	return [[], { select: [...DISK_FIELDS] }];
+}
+
+/** The root dataset's properties the ZFS page shows: what new datasets in the pool inherit, and where its space goes. */
+export const ZFS_ROOT_PROPERTIES = [
+	'compression',
+	'compressratio',
+	'recordsize',
+	'atime',
+	'sync',
+	'deduplication',
+	'checksum',
+	'copies',
+	'acltype',
+	'aclmode',
+	'xattr',
+	'casesensitivity',
+	'special_small_block_size',
+	'readonly',
+	'snapdir',
+	'exec',
+	'quota',
+	'refquota',
+	'reservation',
+	'refreservation',
+	'used',
+	'available',
+	'usedbydataset',
+	'usedbychildren',
+	'usedbysnapshots',
+	'usedbyrefreservation'
+] as const;
+
+/** One pool's root dataset with those properties. By exact id (a pool's root dataset is named like the pool). */
+export function poolRootQuery(pool: string): Params<'pool.dataset.query'> {
+	return [[['id', '=', pool]], { select: ['id', ...ZFS_ROOT_PROPERTIES], extra: { flat: true, retrieve_user_props: false, properties: [...ZFS_ROOT_PROPERTIES] } }];
+}

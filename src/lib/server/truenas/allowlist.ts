@@ -50,6 +50,10 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'catalog.get_app_details',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
+	// the ZFS page (read-only): when each pool is scrubbed, which disk is which (model, size, type: never serial numbers, see DISK_FIELDS) and how warm they are
+	'pool.scrub.query',
+	'disk.query',
+	'disk.temperatures',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'

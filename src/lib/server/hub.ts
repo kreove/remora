@@ -34,17 +34,21 @@ import {
 	datasetPageQuery,
 	datasetTotal,
 	datasetSnapshotsQuery,
+	disksQuery,
 	groupsQuery,
 	LIVE_EVENTS,
 	MAX_SNAPSHOTS_PER_DATASET,
 	nfsSharesQuery,
 	poolQuery,
+	poolRootQuery,
 	recentJobsQuery,
 	smbSharesQuery,
+	scrubTasksQuery,
 	snapshotTasksQuery,
 	taskRetentionQuery,
 	upgradeSummaryQuery,
 	usersQuery,
+	zfsPoolsQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -56,6 +60,8 @@ import type { PathFacts } from './catalog-writes.ts';
 import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
+import { toDisks, toZfsPools } from './zfs.ts';
+import type { ZfsResponse } from '../zfs.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
@@ -301,6 +307,33 @@ export class Hub {
 	}
 
 	/** Every user and group, read fresh (a person is looking at the page to see what is true now). No password hashes. */
+	/**
+	 * The ZFS page: pools with vdev trees, the scrub schedule, disks and the root dataset's settings, read fresh (one call
+	 * each). A part that fails is reported in `problems` and the rest still shows; only the pool list itself is required.
+	 */
+	async zfs(): Promise<ZfsResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const pools = await rpc(client, 'pool.query', zfsPoolsQuery());
+		const names = (Array.isArray(pools) ? pools : []).map((p) => String((p as { name?: unknown }).name ?? '')).filter(Boolean);
+		const [scrubs, disks, temps, roots] = await Promise.all([
+			optional('Scrub schedule', rpc(client, 'pool.scrub.query', scrubTasksQuery())),
+			optional('Disks', rpc(client, 'disk.query', disksQuery())),
+			optional('Disk temperatures', rpc(client, 'disk.temperatures', [])),
+			Promise.all(names.map(async (n) => [n, await optional(`Settings of ${n}`, rpc(client, 'pool.dataset.query', poolRootQuery(n)))] as const))
+		]);
+		const rootByPool = new Map(roots.map(([n, rows]) => [n, Array.isArray(rows) ? rows[0] : undefined] as const));
+		return { pools: toZfsPools({ pools, scrubs, disks: toDisks(disks, temps), roots: rootByPool }), problems, readAt: Date.now() };
+	}
+
 	async accounts(): Promise<AccountsResponse> {
 		const client = this.#requireClient();
 		const [users, groups] = await Promise.all([rpc(client, 'user.query', usersQuery()), rpc(client, 'group.query', groupsQuery())]);
