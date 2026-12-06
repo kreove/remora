@@ -8,17 +8,17 @@ It talks to the TrueNAS middleware over the versioned JSON-RPC 2.0 WebSocket API
 proxy. Full background, architecture and phases: `docs/spec.md`. Read it before starting work. How to run
 it: `README.md`. The history of how each feature was verified is in git (`git log`, the `vX.Y.Z` tags).
 
-## Status (2026-12-05)
+## Status (2026-12-06)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.13.0** (create and edit periodic snapshot tasks, collapsible dataset tree, writable list, group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-06, image pinned `0.13.0@sha256:fe5696e9…`, k8s commit ed843cf; rollout fine, `Synced Healthy`, `/healthz` 200, the four pins `ro`, write connection up with `SNAPSHOT_TASK_WRITE`). **Which datasets the Files page may change is the writable list** (`/data/settings.json`, edited by the user in the dataset editor; at the 0.13.0 deploy it held scratch, downloads, `vault/media*` and `minivault/container-data/kubernetes-data*`); the mounts are the pool roots read-write plus four read-only pins (see "The writable list"). The `vergeos` exports and the `arr-stack-data` clone were deleted on file03 by the user after 0.12.2, so a walk now reaches 34 of 36 datasets (`vergeos` shows as an empty folder, `datastore2` is `mounted: NO`).
+**Released and running: 0.14.0** (app restart, update images, roll back, delete and an app Storage list; deployed 2026-12-06, image pinned `0.14.0@sha256:6e19c9bf…`, k8s commit 15ec3a6, `Synced Healthy`, `/healthz` 200, pod 0 restarts, unauthenticated writes 401). Before it, 0.13.0 (create and edit periodic snapshot tasks, collapsible dataset tree, writable list, group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-06, image pinned `0.13.0@sha256:fe5696e9…`, k8s commit ed843cf; rollout fine, `Synced Healthy`, `/healthz` 200, the four pins `ro`, write connection up with `SNAPSHOT_TASK_WRITE`). **Which datasets the Files page may change is the writable list** (`/data/settings.json`, edited by the user in the dataset editor; at the 0.13.0 deploy it held scratch, downloads, `vault/media*` and `minivault/container-data/kubernetes-data*`); the mounts are the pool roots read-write plus four read-only pins (see "The writable list"). The `vergeos` exports and the `arr-stack-data` clone were deleted on file03 by the user after 0.12.2, so a walk now reaches 34 of 36 datasets (`vergeos` shows as an empty folder, `datastore2` is `mounted: NO`).
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
 - **Overview** (pools, throughput, ARC, alerts), **Datasets** (a collapsible tree like TrueNAS's: pools open, their children closed, a count of what is below, Expand all/Collapse all, the open state remembered in the browser (`remora.datasets.open`), search that opens the way to each match; the whole list is loaded once and drawn virtualized, `lib/dataset-tree.ts`; editor: edit, create, delete, and a "+" per row for a child),
   **Alerts**, **Jobs** (tray + page), Ctrl+K palette.
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
-- **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first); since 2026-12-06 (unreleased, built and checked against file03 reads only, no real app was changed): restart, update images, roll back to a version TrueNAS lists, delete a stopped app, and a "Storage" list of what each app mounts (see "App control limits").
+- **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first); since 0.14.0 (2026-12-06; checked against file03 with reads only, no real app was changed): restart, update images, roll back to a version TrueNAS lists, delete a stopped app, and a "Storage" list of what each app mounts (see "App control limits").
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;
   create and delete snapshots, roll a dataset back to its newest snapshot (see "Snapshot rollback limits"), and clone
   a snapshot to a new dataset (see "Snapshot clone limits"). (It also stands in for replication status: file03 has no
@@ -385,6 +385,7 @@ noted. Digests are abbreviated.
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
 | 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | 0a34253 |
 | 0.10.0 (12-05) | Files-page export from the dataset editor, snapshot clone (badge, origin), Users page with account create/edit/delete; CI-published | af9ea63a | 66acda6 |
+| 0.14.0 (12-06) | App restart, update images, roll back, delete; app Storage list and app holds in the dataset editor; CI-published | 6e19c9bf | 15ec3a6 |
 | 0.13.0 (12-06) | Create and edit periodic snapshot tasks (guarded: a shorter lifetime and a naming change need acceptance); CI-published | fe5696e9 | ed843cf |
 | 0.12.2 (12-06) | Datasets page as a collapsible tree; CI-published | 376bd073 | ee0b4e7 |
 | 0.12.0/0.12.1 (12-06) | Writable list (settings file, editor control, per-folder read-only state); 0.12.1 opens the settings at start-up; CI-published | 7605a1ce / ebb92e85 | 1902772 / 16ef369; mounts switched in 53a3dfe |
