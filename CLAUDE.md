@@ -11,7 +11,7 @@ it: `README.md`. The history of how each feature was verified is in git (`git lo
 ## Status (2026-12-05)
 
 Phase 1 (read-only live dashboard) was signed off 2026-12-03; phase 2 (write operations) started that day.
-**Released and running: 0.12.2** (collapsible dataset tree, writable list, group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-06, image pinned `0.12.2@sha256:376bd073…`, k8s commit ee0b4e7; rollout fine, `Synced Healthy`, `/healthz` 200, 36 of 37 datasets reached, the four pins `ro`, settings file intact). **Which datasets the Files page may change is the writable list** (`/data/settings.json`: scratch, downloads, `vault/media*`; the user has used the dataset editor's control on the live site, audited as `remora.settings`); the mounts are the pool roots read-write plus four read-only pins (see "The writable list").
+**Released and running: 0.13.0** (create and edit periodic snapshot tasks, collapsible dataset tree, writable list, group management, ACL name picker, mirror-mounted Files page) at https://remora.doman.dk on `cluster-management` (deployed 2026-12-06, image pinned `0.13.0@sha256:fe5696e9…`, k8s commit ed843cf; rollout fine, `Synced Healthy`, `/healthz` 200, the four pins `ro`, write connection up with `SNAPSHOT_TASK_WRITE`). **Which datasets the Files page may change is the writable list** (`/data/settings.json`, edited by the user in the dataset editor; at the 0.13.0 deploy it held scratch, downloads, `vault/media*` and `minivault/container-data/kubernetes-data*`); the mounts are the pool roots read-write plus four read-only pins (see "The writable list"). The `vergeos` exports and the `arr-stack-data` clone were deleted on file03 by the user after 0.12.2, so a walk now reaches 34 of 36 datasets (`vergeos` shows as an empty folder, `datastore2` is `mounted: NO`).
 
 What exists, all live against file03 and verified there (writes only on `minivault/remora-scratch`):
 
@@ -383,6 +383,7 @@ noted. Digests are abbreviated.
 | 0.8.0 (12-05) | ACL editor (NFSv4 and POSIX) in Files > Properties; CI-published, tagged `0.8.0` | c0e962d2 | 303597b |
 | 0.9.0 (12-05) | Snapshot rollback to a dataset's newest snapshot; CI-published | 30af9c5c | 0a34253 |
 | 0.10.0 (12-05) | Files-page export from the dataset editor, snapshot clone (badge, origin), Users page with account create/edit/delete; CI-published | af9ea63a | 66acda6 |
+| 0.13.0 (12-06) | Create and edit periodic snapshot tasks (guarded: a shorter lifetime and a naming change need acceptance); CI-published | fe5696e9 | ed843cf |
 | 0.12.2 (12-06) | Datasets page as a collapsible tree; CI-published | 376bd073 | ee0b4e7 |
 | 0.12.0/0.12.1 (12-06) | Writable list (settings file, editor control, per-folder read-only state); 0.12.1 opens the settings at start-up; CI-published | 7605a1ce / ebb92e85 | 1902772 / 16ef369; mounts switched in 53a3dfe |
 | 0.11.0 (12-05) | Group management on the Users page, user/group picker in the ACL editor, mirror-mounted Files page (3 volumes, export-only), unreachable-dataset hint; CI-published | 7f490db0 | 83b9215 |
