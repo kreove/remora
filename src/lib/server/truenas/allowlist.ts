@@ -54,6 +54,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'pool.scrub.query',
 	'disk.query',
 	'disk.temperatures',
+	// the Monitoring page (reporting): which graphs exist, and their history (CPU, memory, network, disk, ARC, temperatures)
+	'reporting.netdata_graphs',
+	'reporting.netdata_get_data',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'

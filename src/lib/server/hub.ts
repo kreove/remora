@@ -41,6 +41,8 @@ import {
 	nfsSharesQuery,
 	poolQuery,
 	poolRootQuery,
+	reportingDataQuery,
+	reportingGraphsQuery,
 	recentJobsQuery,
 	smbSharesQuery,
 	scrubTasksQuery,
@@ -61,6 +63,9 @@ import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toDisks, toZfsPools } from './zfs.ts';
+import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
+import type { Group, Range, ReportResponse } from '../reporting.ts';
+import type { ZfsDisk } from '../zfs.ts';
 import type { ZfsResponse } from '../zfs.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
@@ -332,6 +337,36 @@ export class Hub {
 		]);
 		const rootByPool = new Map(roots.map(([n, rows]) => [n, Array.isArray(rows) ? rows[0] : undefined] as const));
 		return { pools: toZfsPools({ pools, scrubs, disks: toDisks(disks, temps), roots: rootByPool }), problems, readAt: Date.now() };
+	}
+
+	#reportingIndex: { at: number; index: ReportingIndex; disks: Map<string, ZfsDisk> } | null = null;
+	readonly #reportingCache = new Map<string, { at: number; value: ReportResponse }>();
+
+	/** Which graphs, interfaces and disks the box has (cached ten minutes: they change when hardware does). */
+	async #reportingIndexNow() {
+		const cached = this.#reportingIndex;
+		if (cached && Date.now() - cached.at < 10 * 60_000) return cached;
+		const client = this.#requireClient();
+		const [graphs, disks] = await Promise.all([rpc(client, 'reporting.netdata_graphs', reportingGraphsQuery()), rpc(client, 'disk.query', disksQuery()).catch(() => [])]);
+		this.#reportingIndex = { at: Date.now(), index: toReportingIndex(graphs), disks: toDisks(disks, null) };
+		return this.#reportingIndex;
+	}
+
+	/**
+	 * The Monitoring page: one group of graphs (system, network or disks) for a range, all on one time grid. Cached for 20 seconds, so
+	 * several browsers and the page's own refresh don't each ask the box (a year of data takes a few seconds to read).
+	 */
+	async reporting(range: Range, group: Group): Promise<ReportResponse> {
+		const key = `${range}:${group}`;
+		const hit = this.#reportingCache.get(key);
+		if (hit && Date.now() - hit.at < 20_000) return hit.value;
+		const client = this.#requireClient();
+		const { index, disks } = await this.#reportingIndexNow();
+		const requests = requestsFor(group, index);
+		const results = requests.length ? await rpc(client, 'reporting.netdata_get_data', reportingDataQuery(requests, range)) : [];
+		const value = toReportResponse({ group, range, index, results, diskInfo: disks });
+		this.#reportingCache.set(key, { at: Date.now(), value });
+		return value;
 	}
 
 	async accounts(): Promise<AccountsResponse> {

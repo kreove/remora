@@ -46,6 +46,7 @@
 		{ href: '/', label: 'Overview', badge: 0 },
 		{ href: '/datasets', label: 'Datasets', badge: 0 },
 		{ href: '/zfs', label: 'ZFS', badge: live.pools.filter((p) => p.status !== 'ONLINE' || p.healthy === false).length },
+		{ href: '/monitoring', label: 'Monitoring', badge: 0 },
 		{ href: '/shares', label: 'Shares', badge: 0 },
 		...(data.filesEnabled ? [{ href: '/files', label: 'Files', badge: 0 }] : []),
 		{ href: '/snapshots', label: 'Snapshots', badge: live.snapshotTasks.filter((t) => (t.state as { state?: unknown } | null)?.state === 'ERROR').length },

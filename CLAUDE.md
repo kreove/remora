@@ -23,6 +23,17 @@ What exists, all live against file03 and verified there (writes only on `minivau
   comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads only; new read methods
   `pool.scrub.query`, `disk.query` (selected fields in `DISK_FIELDS`: **never** serial, lunid, identifier or zfs_guid) and `disk.temperatures`. Read fresh on
   each load (a part that fails is listed under `problems`, the rest still shows). Checked live against file03 (both pools, 9 disks).
+- **Monitoring** (read-only, all signed-in users; built 2026-12-06, not released yet; TrueNAS calls it Reporting): history for the last hour, day, week,
+  month or year of CPU (total, optional per core), CPU temperature, memory available, ZFS cache (ARC) size, load, traffic per network interface, I/O per disk
+  and disk temperatures (hottest, average, coolest), plus a row of "right now" tiles and a per-disk table. Code: `lib/reporting.ts` (types, bucketing, axis
+  ticks, formatting), `server/reporting.ts` (which graphs to ask for, shaping), `hub.reporting(range, group)` (graph index cached 10 min, data 20 s),
+  `GET /api/reporting?range=&group=system|network|disks`, `lib/components/LineChart.svelte` (SVG, crosshair + one tooltip, legend, table view, arrow keys),
+  `routes/(app)/monitoring`. Read methods `reporting.netdata_graphs` and `reporting.netdata_get_data` (with `aggregate` for real min/mean/max). Facts learned
+  on file03: TrueNAS's disk graph identifiers contain the **serial number** (`sdc | Type: HDD | Model: … | Serial: …`): used only to ask, never sent to the browser
+  (a test checks the output has no serial); data comes back as ~3000 points per range (1 s for an hour), so the server averages it onto 240 buckets on one shared
+  time grid; disk temperatures are sampled every 5 minutes, so short gaps are bridged (`bridgeGaps`); an SSD without a sensor reports 0 °C, treated as no
+  reading; interface graphs are kilobits/s and disk graphs KiB/s (converted to bit/s and B/s); a year of data takes ~6 s to read, so the page loads the three
+  groups in parallel. Colours: the validated categorical order from the dataviz skill, checked against the app's light and dark surfaces.
 - **Shares**: SMB and NFS; enable/disable, edit basic settings, create, delete.
 - **Apps**: state, version, upgrades; start, stop, upgrade (shows what an upgrade changes first); since 0.14.0 (2026-12-06; checked against file03 with reads only, no real app was changed): restart, update images, roll back to a version TrueNAS lists, delete a stopped app, and a "Storage" list of what each app mounts (see "App control limits"). Installing from the TrueNAS catalog (0.15.0, see "Catalog install limits"): Apps > "Install an app…".
 - **Snapshots**: periodic tasks, datasets no enabled task covers, one dataset's snapshots with size and expiry;

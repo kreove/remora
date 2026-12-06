@@ -217,3 +217,16 @@ export const ZFS_ROOT_PROPERTIES = [
 export function poolRootQuery(pool: string): Params<'pool.dataset.query'> {
 	return [[['id', '=', pool]], { select: ['id', ...ZFS_ROOT_PROPERTIES], extra: { flat: true, retrieve_user_props: false, properties: [...ZFS_ROOT_PROPERTIES] } }];
 }
+
+/** Which graphs the box has and, for per-device ones (interfaces, disks), which devices. */
+export function reportingGraphsQuery(): Params<'reporting.netdata_graphs'> {
+	return [];
+}
+
+/** The graph names Remora reads. An identifier names a device; for disks TrueNAS's identifier contains the serial number, which stays on the server. */
+export type ReportingRequest = { name: 'cpu' | 'cputemp' | 'memory' | 'arcsize' | 'load' | 'uptime' | 'interface' | 'disk' | 'disktemp'; identifier?: string };
+
+/** Averaged history for a range. `aggregate` adds the real min/mean/max over the range. */
+export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'): Params<'reporting.netdata_get_data'> {
+	return [requests.map((r) => ({ ...r })) as never, { unit, aggregate: true }];
+}
