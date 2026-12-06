@@ -20,6 +20,23 @@ describe('dataset input', () => {
 		expect(() => parseUpdateDatasetInput({ name: 'vault/x' })).toThrow(/Nothing to change/);
 	});
 
+	it('takes quota alert levels as whole percentages or INHERIT, warning below critical', () => {
+		expect(parseUpdateDatasetInput({ name: 'vault/x', quota_warning: 70, quota_critical: 90, refquota_warning: 'INHERIT' }).changes).toEqual({
+			quota_warning: 70,
+			quota_critical: 90,
+			refquota_warning: 'INHERIT'
+		});
+		for (const bad of [101, -1, 70.5, '70', null, 'inherit']) {
+			expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota_warning: bad })).toThrow(/whole number from 0 to 100/);
+		}
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota_warning: 90, quota_critical: 80 })).toThrow(/lower than the critical/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', refquota_warning: 90, refquota_critical: 90 })).toThrow(/lower than the critical/);
+		// an inherited level is not compared here: TrueNAS knows the parent's
+		expect(parseUpdateDatasetInput({ name: 'vault/x', quota_warning: 90, quota_critical: 'INHERIT' }).changes).toEqual({ quota_warning: 90, quota_critical: 'INHERIT' });
+		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x', quota: 1073741824, quota_warning: 60 }).changes).toEqual({ quota: 1073741824, quota_warning: 60 });
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', refquota_warning: 60 })).toThrow(/Not accepted here: refquota_warning/);
+	});
+
 	it('refuses bad values, bad names and system datasets', () => {
 		expect(() => parseUpdateDatasetInput({ name: 'vault/x', compression: 'LZ5' })).toThrow(/compression must be one of/);
 		expect(() => parseUpdateDatasetInput({ name: 'vault/x', snapdir: 'yes' })).toThrow(InputError);

@@ -16,6 +16,29 @@ export interface DatasetSettings {
 	atime: string;
 	readonly: string;
 	snapdir: string;
+	/** Percent of a quota at which TrueNAS raises an alert, or INHERIT (use the parent's, or TrueNAS's own default). */
+	quota_warning: AlertPercent;
+	quota_critical: AlertPercent;
+	refquota_warning: AlertPercent;
+	refquota_critical: AlertPercent;
+}
+
+export type AlertPercent = number | 'INHERIT';
+
+/** The quota alert levels, in the order shown. TrueNAS stores them as user properties of the dataset. */
+export const ALERT_KEYS = ['quota_warning', 'quota_critical', 'refquota_warning', 'refquota_critical'] as const;
+export type AlertKey = (typeof ALERT_KEYS)[number];
+
+/** A percentage 0-100 as a whole number, or INHERIT. Returns undefined for anything else. */
+export function parseAlertPercent(value: unknown): AlertPercent | undefined {
+	if (value === 'INHERIT') return 'INHERIT';
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? value : undefined;
+}
+
+/** Why a warning/critical pair makes no sense (null: fine). Either may be unknown, e.g. inherited. */
+export function alertPairProblem(warning: number | null, critical: number | null): string | null {
+	if (warning !== null && critical !== null && warning >= critical) return 'the warning level must be lower than the critical level.';
+	return null;
 }
 
 export type ChoiceKey = 'compression' | 'atime' | 'readonly' | 'snapdir';
@@ -44,6 +67,8 @@ export interface DatasetDetail {
 	settings: DatasetSettings;
 	/** For settings that are inherited: what is in effect now, and where it comes from. */
 	effective: Partial<Record<ChoiceKey, { value: string; from: string | null }>>;
+	/** The alert levels in effect where the dataset inherits them (percent, and the dataset that sets it). */
+	effective_alerts: Partial<Record<AlertKey, { value: number; from: string | null }>>;
 	/** Datasets below this one. */
 	children: number;
 	snapshots: number;
@@ -97,4 +122,26 @@ export function sizeText(bytes: number | null): string {
 		unit++;
 	}
 	return `${value} ${names[unit]}`;
+}
+
+/** The units the size fields offer. */
+export const SIZE_UNITS = ['GiB', 'TiB'] as const;
+export type SizeUnit = (typeof SIZE_UNITS)[number];
+const UNIT_BYTES: Record<SizeUnit, number> = { GiB: 1024 ** 3, TiB: 1024 ** 4 };
+
+/** Bytes as an amount and a unit for the form: TiB for a whole number of TiB, else GiB (with decimals when it is not a whole GiB). */
+export function splitSize(bytes: number | null): { amount: string; unit: SizeUnit } {
+	if (!bytes) return { amount: '', unit: 'GiB' };
+	if (bytes >= UNIT_BYTES.TiB && bytes % UNIT_BYTES.TiB === 0) return { amount: String(bytes / UNIT_BYTES.TiB), unit: 'TiB' };
+	// Up to three decimals, trailing zeros dropped.
+	return { amount: String(Number((bytes / UNIT_BYTES.GiB).toFixed(3))), unit: 'GiB' };
+}
+
+/** An amount and a unit from the form as bytes. Empty or 0 is none (null); undefined when it can't be read. */
+export function joinSize(amount: string, unit: SizeUnit): number | null | undefined {
+	const a = amount.trim().replace(',', '.');
+	if (a === '' || a === '0') return null;
+	if (!/^[0-9]+([.][0-9]+)?$/.test(a)) return undefined;
+	const bytes = Math.round(Number(a) * UNIT_BYTES[unit]);
+	return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
 }

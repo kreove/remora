@@ -3,7 +3,7 @@
  * deleted. A dataset is deletable only when it is empty of everything that could be lost
  * or break: children, snapshots, and anything TrueNAS says uses it (shares, apps, VMs).
  */
-import { type ChoiceKey, type DatasetDetail, type DatasetSettings, isProtectedDataset } from '../datasets.ts';
+import { ALERT_KEYS, type AlertKey, type ChoiceKey, type DatasetDetail, type DatasetSettings, isProtectedDataset } from '../datasets.ts';
 import { zfsParsed } from '../format.ts';
 
 interface Prop {
@@ -57,9 +57,15 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		compression: 'INHERIT',
 		atime: 'INHERIT',
 		readonly: 'INHERIT',
-		snapdir: 'INHERIT'
+		snapdir: 'INHERIT',
+		quota_warning: 'INHERIT',
+		quota_critical: 'INHERIT',
+		refquota_warning: 'INHERIT',
+		refquota_critical: 'INHERIT'
 	};
 	const effective: DatasetDetail['effective'] = {};
+	const effectiveAlerts: DatasetDetail['effective_alerts'] = {};
+	for (const key of ALERT_KEYS) readAlert(key, d.user_properties, settings, effectiveAlerts);
 	for (const key of CHOICE_KEYS) {
 		const p = prop(d[key]);
 		const value = String(p?.value ?? '').toUpperCase();
@@ -85,6 +91,7 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		origin: cloneOrigin(rawText(d.origin)),
 		settings,
 		effective,
+		effective_alerts: effectiveAlerts,
 		children: facts.children,
 		snapshots: facts.snapshots,
 		attachments,
@@ -92,6 +99,18 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		edit_blocked: editBlocked(name, type, Boolean(d.locked)),
 		delete_blocked: deleteBlocked(name, type, Boolean(d.locked), facts.children, facts.snapshots, attachments)
 	};
+}
+
+/**
+ * A quota alert level. TrueNAS keeps them as user properties: set on the dataset itself (LOCAL) the editor shows the number;
+ * inherited (or never set) it shows INHERIT, and, when TrueNAS says where it comes from, what is in effect.
+ */
+function readAlert(key: AlertKey, userProps: unknown, settings: DatasetSettings, effective: DatasetDetail['effective_alerts']): void {
+	const p = prop((userProps as Record<string, unknown> | undefined)?.[key]) as (Prop & { rawvalue?: unknown }) | null;
+	const n = Number(p?.rawvalue ?? p?.value);
+	if (!p || p.value === null || p.value === undefined || p.value === '' || !Number.isInteger(n) || n < 0 || n > 100) return;
+	if (p.source === 'LOCAL') settings[key] = n;
+	else if (p.source === 'INHERITED') effective[key] = { value: n, from: typeof p.source_info === 'string' ? p.source_info : null };
 }
 
 function zfsText(raw: unknown): string | null {

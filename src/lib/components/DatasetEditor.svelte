@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { CHOICES, type ChoiceKey, type DatasetDetail, MIN_QUOTA, parseSize, SIZE_KEYS, type SizeKey, sizeText } from '#lib/datasets.ts';
+	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, MIN_QUOTA, SIZE_KEYS, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
 	import type { FilesAccess } from '#lib/files-access.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
@@ -28,9 +28,14 @@
 	let dialog: HTMLDialogElement | undefined = $state();
 	let names = $state<string[]>([]);
 
-	// Form state. Sizes are text ("750 GiB"); empty means none.
+	// Form state. A size is an amount and a unit (GiB or TiB); an empty amount means none.
 	let comments = $state('');
 	let sizes = $state<Record<SizeKey, string>>({ quota: '', refquota: '', reservation: '', refreservation: '' });
+	let units = $state<Record<SizeKey, SizeUnit>>({ quota: 'GiB', refquota: 'GiB', reservation: 'GiB', refreservation: 'GiB' });
+	/** What the form showed when the dataset was loaded, so a size that was not touched is not sent back rounded. */
+	let shownSizes: Record<SizeKey, { amount: string; unit: SizeUnit }> | null = null;
+	// Quota alert levels in percent; empty means inherit.
+	let alerts = $state<Record<AlertKey, string>>({ quota_warning: '', quota_critical: '', refquota_warning: '', refquota_critical: '' });
 	let choices = $state<Record<ChoiceKey, string>>({ compression: 'INHERIT', atime: 'INHERIT', readonly: 'INHERIT', snapdir: 'INHERIT' });
 	// svelte-ignore state_referenced_locally
 	let parentName = $state(parent);
@@ -42,6 +47,12 @@
 		refquota: { label: 'Quota for this dataset only', hint: 'not counting snapshots or datasets below' },
 		reservation: { label: 'Reservation', hint: 'space kept free for it and what is below' },
 		refreservation: { label: 'Reservation for this dataset only', hint: 'space kept free for its own data' }
+	};
+	const ALERT_LABELS: Record<AlertKey, string> = {
+		quota_warning: 'Warn at',
+		quota_critical: 'Critical at',
+		refquota_warning: 'Warn at',
+		refquota_critical: 'Critical at'
 	};
 	const CHOICE_LABELS: Record<ChoiceKey, string> = {
 		compression: 'Compression',
@@ -59,7 +70,14 @@
 	function fill(d: DatasetDetail) {
 		detail = d;
 		comments = d.settings.comments;
-		for (const key of SIZE_KEYS) sizes[key] = sizeText(d.settings[key]);
+		const shown = {} as Record<SizeKey, { amount: string; unit: SizeUnit }>;
+		for (const key of SIZE_KEYS) {
+			shown[key] = splitSize(d.settings[key]);
+			sizes[key] = shown[key].amount;
+			units[key] = shown[key].unit;
+		}
+		shownSizes = shown;
+		for (const key of ALERT_KEYS) alerts[key] = d.settings[key] === 'INHERIT' ? '' : String(d.settings[key]);
 		for (const key of Object.keys(CHOICES) as ChoiceKey[]) choices[key] = d.settings[key];
 	}
 
@@ -137,12 +155,41 @@
 		}));
 	}
 
+	/** What an empty alert field falls back to, for the placeholder. */
+	function alertPlaceholder(key: AlertKey): string {
+		const e = detail?.effective_alerts[key];
+		return e ? `inherit (${e.value}%${e.from ? ` from ${e.from}` : ''})` : 'inherit';
+	}
+
+	/** The alert levels as numbers or INHERIT, or the first problem. */
+	function readAlerts(keys: readonly AlertKey[]): { values: Partial<Record<AlertKey, number | 'INHERIT'>>; bad: string | null } {
+		const values: Partial<Record<AlertKey, number | 'INHERIT'>> = {};
+		for (const key of keys) {
+			const t = alerts[key].trim();
+			if (t === '') {
+				values[key] = 'INHERIT';
+				continue;
+			}
+			const n = Number(t);
+			if (!/^[0-9]{1,3}$/.test(t) || n > 100) return { values, bad: `${key.startsWith('ref') ? 'Dataset only: ' : ''}${ALERT_LABELS[key]} is a whole percentage from 0 to 100, or empty to inherit.` };
+			values[key] = n;
+		}
+		for (const [w, c] of [['quota_warning', 'quota_critical'], ['refquota_warning', 'refquota_critical']] as const) {
+			if (!keys.includes(w) || !keys.includes(c)) continue;
+			const lo = values[w];
+			const hi = values[c];
+			const bad = alertPairProblem(typeof lo === 'number' ? lo : (detail?.effective_alerts[w]?.value ?? null), typeof hi === 'number' ? hi : (detail?.effective_alerts[c]?.value ?? null));
+			if (bad) return { values, bad: `${w.startsWith('ref') ? 'Quota for this dataset only' : 'Quota'}: ${bad}` };
+		}
+		return { values, bad: null };
+	}
+
 	/** The sizes as bytes, or the first one that can't be read. */
 	function readSizes(keys: readonly SizeKey[]): { values: Partial<Record<SizeKey, number | null>>; bad: string | null } {
 		const values: Partial<Record<SizeKey, number | null>> = {};
 		for (const key of keys) {
-			const v = parseSize(sizes[key]);
-			if (v === undefined) return { values, bad: `${SIZE_LABELS[key].label}: write a size like 750 GiB, or leave it empty for none.` };
+			const v = joinSize(sizes[key], units[key]);
+			if (v === undefined) return { values, bad: `${SIZE_LABELS[key].label}: write a number like 750, or leave it empty for none.` };
 			if (v !== null && (key === 'quota' || key === 'refquota') && v < MIN_QUOTA) return { values, bad: `${SIZE_LABELS[key].label}: at least 1 GiB, or empty for none.` };
 			values[key] = v;
 		}
@@ -156,7 +203,14 @@
 		if (comments.trim() !== d.settings.comments) body.comments = comments.trim();
 		const { values, bad } = readSizes(SIZE_KEYS);
 		if (bad) return { body, bad };
-		for (const key of SIZE_KEYS) if (values[key] !== d.settings[key]) body[key] = values[key];
+		for (const key of SIZE_KEYS) {
+			const was = shownSizes?.[key];
+			const untouched = was && was.amount === sizes[key] && was.unit === units[key];
+			if (!untouched && values[key] !== d.settings[key]) body[key] = values[key];
+		}
+		const a = readAlerts(ALERT_KEYS);
+		if (a.bad) return { body, bad: a.bad };
+		for (const key of ALERT_KEYS) if (a.values[key] !== d.settings[key]) body[key] = a.values[key];
 		for (const key of Object.keys(CHOICES) as ChoiceKey[]) if (choices[key] !== d.settings[key]) body[key] = choices[key];
 		return { body, bad: null };
 	}
@@ -170,6 +224,9 @@
 			const body: Record<string, unknown> = { parent: parentName.trim(), name: childName.trim(), shareType };
 			if (comments.trim()) body.comments = comments.trim();
 			if (values.quota) body.quota = values.quota;
+			const a = readAlerts(['quota_warning', 'quota_critical']);
+			if (a.bad) return void (message = a.bad);
+			for (const key of ['quota_warning', 'quota_critical'] as const) if (a.values[key] !== 'INHERIT') body[key] = a.values[key];
 			if (choices.compression !== 'INHERIT') body.compression = choices.compression;
 			busy = true;
 			const result = await postJson('/api/datasets/create', body);
@@ -271,10 +328,31 @@
 			</label>
 
 			{#each creating ? (['quota'] as const) : SIZE_KEYS as key (key)}
-				<label>
-					{SIZE_LABELS[key].label} <span class="muted">({SIZE_LABELS[key].hint})</span>
-					<input type="text" bind:value={sizes[key]} placeholder="none" autocomplete="off" spellcheck="false" />
-				</label>
+				<div class="sizefield">
+					<label for="size-{key}">{SIZE_LABELS[key].label} <span class="muted">({SIZE_LABELS[key].hint})</span></label>
+					<div class="size">
+						<input id="size-{key}" type="text" inputmode="decimal" bind:value={sizes[key]} placeholder="none" autocomplete="off" spellcheck="false" />
+						<select bind:value={units[key]} aria-label="{SIZE_LABELS[key].label}: unit">
+							{#each SIZE_UNITS as u (u)}<option value={u}>{u}</option>{/each}
+						</select>
+					</div>
+					{#if key === 'quota' || key === 'refquota'}
+						{@const w = `${key}_warning` as AlertKey}
+						{@const c = `${key}_critical` as AlertKey}
+						<div class="alerts">
+							<span class="muted small">Alert when it is</span>
+							<label class="pct">
+								{ALERT_LABELS[w]}
+								<span class="pctbox"><input type="text" inputmode="numeric" bind:value={alerts[w]} placeholder={alertPlaceholder(w)} autocomplete="off" aria-label="{SIZE_LABELS[key].label}: warning level in percent" /><span class="muted">%</span></span>
+							</label>
+							<label class="pct">
+								{ALERT_LABELS[c]}
+								<span class="pctbox"><input type="text" inputmode="numeric" bind:value={alerts[c]} placeholder={alertPlaceholder(c)} autocomplete="off" aria-label="{SIZE_LABELS[key].label}: critical level in percent" /><span class="muted">%</span></span>
+							</label>
+							<span class="muted small">full</span>
+						</div>
+					{/if}
+				</div>
 			{/each}
 
 			{#if creating}
@@ -435,6 +513,44 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		padding: 0.45rem 0.6rem;
+	}
+	.sizefield {
+		display: grid;
+		gap: 0.3rem;
+	}
+	.sizefield > label {
+		display: block;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	.sizefield > label .muted {
+		font-weight: 400;
+	}
+	.size {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.4rem;
+	}
+	.alerts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.7rem;
+	}
+	.pct {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.8rem;
+		font-weight: 400;
+	}
+	.pctbox {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	.pctbox input {
+		width: 9.5rem;
 	}
 	.grid {
 		display: grid;

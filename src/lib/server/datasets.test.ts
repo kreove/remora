@@ -34,14 +34,39 @@ describe('dataset detail', () => {
 			compression: 'INHERIT',
 			atime: 'INHERIT',
 			readonly: 'INHERIT',
-			snapdir: 'INHERIT'
+			snapdir: 'INHERIT',
+			quota_warning: 'INHERIT',
+			quota_critical: 'INHERIT',
+			refquota_warning: 'INHERIT',
+			refquota_critical: 'INHERIT'
 		});
+		expect(d.effective_alerts).toEqual({});
 		expect(d.effective.compression).toEqual({ value: 'LZ4', from: 'minivault' });
 		expect(d.effective.readonly).toEqual({ value: 'OFF', from: null });
 		expect(d.used).toBe(130944);
 		expect(d.mountpoint).toBe('/mnt/minivault/remora-scratch');
 		expect(d.edit_blocked).toBeNull();
 		expect(d.delete_blocked).toBeNull();
+	});
+
+	it('reads the quota alert levels: its own as numbers, inherited ones as what is in effect', () => {
+		const prop = (v: string, source: string, info: string | null = null) => ({ parsed: v, rawvalue: v, value: v, source, source_info: info });
+		const raw = {
+			...scratch,
+			user_properties: {
+				...scratch.user_properties,
+				quota_warning: prop('70', 'LOCAL'),
+				quota_critical: prop('95', 'INHERITED', 'minivault'),
+				refquota_warning: prop('', 'LOCAL'),
+				refquota_critical: prop('nonsense', 'LOCAL')
+			}
+		};
+		const d = toDatasetDetail({ raw, children: 0, snapshots: 0, attachments: [] });
+		expect(d.settings.quota_warning).toBe(70);
+		expect(d.settings.quota_critical).toBe('INHERIT');
+		expect(d.effective_alerts).toEqual({ quota_critical: { value: 95, from: 'minivault' } });
+		expect(d.settings.refquota_warning).toBe('INHERIT');
+		expect(d.settings.refquota_critical).toBe('INHERIT');
 	});
 
 	it('says which snapshot a clone came from, and nothing for other datasets', () => {

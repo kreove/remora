@@ -6,7 +6,7 @@
  * Delete is never recursive and never forced, and the server checks (again) that the dataset
  * has no children, snapshots or users before it asks TrueNAS.
  */
-import { CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, SIZE_KEYS, type SizeKey } from '../datasets.ts';
+import { ALERT_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey } from '../datasets.ts';
 import { InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -21,6 +21,10 @@ export interface DatasetChanges {
 	atime?: string;
 	readonly?: string;
 	snapdir?: string;
+	quota_warning?: AlertPercent;
+	quota_critical?: AlertPercent;
+	refquota_warning?: AlertPercent;
+	refquota_critical?: AlertPercent;
 }
 
 export const SHARE_TYPES = ['GENERIC', 'SMB', 'NFS', 'MULTIPROTOCOL'] as const;
@@ -30,7 +34,7 @@ export interface CreateDatasetInput {
 	parent: string;
 	name: string;
 	shareType: (typeof SHARE_TYPES)[number];
-	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'compression'>;
+	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'quota_warning' | 'quota_critical' | 'compression'>;
 }
 
 function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
@@ -61,6 +65,13 @@ const FIELD_NAMES: Record<string, string> = {
 	refreservation: 'Reservation for the dataset itself'
 };
 
+const ALERT_NAMES: Record<AlertKey, string> = {
+	quota_warning: 'Quota warning level',
+	quota_critical: 'Quota critical level',
+	refquota_warning: 'Warning level for the dataset itself',
+	refquota_critical: 'Critical level for the dataset itself'
+};
+
 /** Only fields present are changed. */
 function parseChanges(body: Record<string, unknown>, allowed: readonly string[]): DatasetChanges {
 	const out: DatasetChanges = {};
@@ -74,6 +85,22 @@ function parseChanges(body: Record<string, unknown>, allowed: readonly string[])
 	for (const key of SIZE_KEYS) {
 		if (allowed.includes(key) && body[key] !== undefined) out[key as SizeKey] = size(body[key], FIELD_NAMES[key]!);
 	}
+	for (const key of ALERT_KEYS) {
+		if (!allowed.includes(key) || body[key] === undefined) continue;
+		const v = parseAlertPercent(body[key]);
+		if (v === undefined) throw new InputError(`${ALERT_NAMES[key]} must be a whole number from 0 to 100, or INHERIT.`);
+		out[key as AlertKey] = v;
+	}
+	const pairs: Array<[AlertKey, AlertKey, string]> = [
+		['quota_warning', 'quota_critical', 'Quota'],
+		['refquota_warning', 'refquota_critical', 'Quota for the dataset itself']
+	];
+	for (const [w, c, what] of pairs) {
+		const lo = out[w];
+		const hi = out[c];
+		const bad = alertPairProblem(typeof lo === 'number' ? lo : null, typeof hi === 'number' ? hi : null);
+		if (bad) throw new InputError(`${what}: ${bad}`);
+	}
 	for (const key of Object.keys(CHOICES) as ChoiceKey[]) {
 		const v = body[key];
 		if (!allowed.includes(key) || v === undefined) continue;
@@ -83,7 +110,7 @@ function parseChanges(body: Record<string, unknown>, allowed: readonly string[])
 	return out;
 }
 
-const EDITABLE = ['comments', ...SIZE_KEYS, ...Object.keys(CHOICES)];
+const EDITABLE = ['comments', ...SIZE_KEYS, ...ALERT_KEYS, ...Object.keys(CHOICES)];
 
 export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: DatasetChanges } {
 	const body = asObject(raw, ['name', ...EDITABLE]);
@@ -95,14 +122,14 @@ export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: 
 }
 
 export function parseCreateDatasetInput(raw: unknown): CreateDatasetInput {
-	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'compression']);
+	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'quota_warning', 'quota_critical', 'compression']);
 	const parent = datasetName(body.parent, 'Parent');
 	if (isProtectedDataset(parent)) throw new InputError('Remora leaves system datasets alone.');
 	const name = typeof body.name === 'string' ? body.name.trim() : '';
 	if (!isDatasetComponent(name) || name.startsWith('.')) throw new InputError('A dataset name uses letters, digits and _ . : - only (no spaces or /), and starts with a letter or digit.');
 	const shareType = body.shareType === undefined ? 'GENERIC' : body.shareType;
 	if (!SHARE_TYPES.includes(shareType as never)) throw new InputError(`Type must be one of ${SHARE_TYPES.join(', ')}.`);
-	const changes = parseChanges(body, ['comments', 'quota', 'compression']);
+	const changes = parseChanges(body, ['comments', 'quota', 'quota_warning', 'quota_critical', 'compression']);
 	return { parent, name, shareType: shareType as CreateDatasetInput['shareType'], changes };
 }
 
