@@ -48,6 +48,7 @@ import {
 	recentJobsQuery,
 	smbSharesQuery,
 	scrubTasksQuery,
+	servicesQuery,
 	snapshotTasksQuery,
 	spaceDatasetsQuery,
 	taskRetentionQuery,
@@ -57,6 +58,8 @@ import {
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import { toSystem } from './system.ts';
+import type { SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
@@ -367,6 +370,39 @@ export class Hub {
 		const pools = this.#pools;
 		if (pools.length) await this.#space.record(toSample(pools, datasets));
 		return toSpace({ pools, datasets, samples: this.#space.samples(), historyNote: this.#space.note });
+	}
+
+	/**
+	 * The System page: services, update status, connected NFS clients. Read fresh; a part that fails is reported in `problems` and
+	 * the rest still shows.
+	 */
+	async system(): Promise<SystemResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [services, update, updateConfig, nfsClients] = await Promise.all([
+			optional('Services', rpc(client, 'service.query', servicesQuery())),
+			optional('Update status', rpc(client, 'update.status', [])),
+			optional('Update settings', rpc(client, 'update.config', [])),
+			optional('NFS clients', rpc(client, 'nfs.client_count', []))
+		]);
+		const on = (s: { enabled?: unknown }) => s.enabled !== false;
+		return toSystem({
+			version: typeof this.#system?.version === 'string' ? this.#system.version : null,
+			services,
+			update,
+			updateConfig,
+			nfsClients,
+			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
+			problems
+		});
 	}
 
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */

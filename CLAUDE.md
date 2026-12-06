@@ -23,6 +23,10 @@ What exists, all live against file03 and verified there (writes only on `minivau
   comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads, plus start/stop scrub (see "Scrub limits"); new read methods
   `pool.scrub.query`, `disk.query` (selected fields in `DISK_FIELDS`: **never** serial, lunid, identifier or zfs_guid) and `disk.temperatures`. Read fresh on
   each load (a part that fails is listed under `problems`, the rest still shows). Checked live against file03 (both pools, 9 disks).
+- **System** (read-only, all signed-in users; built 2026-12-07, not yet released): which services run (`service.query`: SMB, NFS, SSH, FTP, iSCSI, NVMe-oF, SNMP, UPS on file03; fields `id, service, enable, state` only),
+  whether each starts at boot, how many enabled shares need it, and notes (stopped but shares need it = red; stopped but set to start at boot, or running but not set to start at boot = amber), TrueNAS's
+  update status (`update.status`, `update.config`: train, profile, newer version, auto-check; file03 is on 25.10.8, Goldeye/GENERAL, no update) and `nfs.client_count` (17). Code: `lib/system.ts`,
+  `server/system.ts`, `hub.system()`, `routes/(app)/system`. Reads only (four new read methods on the allowlist, all open to READONLY_ADMIN); no service control and no update install.
 - **Space** (read-only, all signed-in users; released in 0.18.0): per pool what is used and left **for data** (the root dataset's
   `used` + `available`, after RAIDZ parity and ZFS's reserve; `vault` is 48.9 of 50.7 TiB usable, 1.87 TiB left, while the pool's raw figure says 96% and 2.50 TiB
   free: the raw numbers include parity, so the overview banner's "left" overstates), what snapshots and reservations hold, the biggest datasets by what each
@@ -312,7 +316,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   Remora cannot show SMART attributes or self-test history. What exists: `disk.query`/`disk.details`/`device.get_info` (model, size, bus, rotation; the last two carry serials: do not use), `disk.temperatures`,
   `disk.temperature_agg`, `disk.temperature_alerts`, reporting graphs; smartd's own warnings arrive as alerts (Alerts page). A "Disks" page would only repeat the ZFS and Monitoring pages.
 - **Pool vs usable space (learned 2026-12-07):** `pool.query` size/allocated/free are raw disk space including RAIDZ parity; the root dataset's `used`+`available` is what can be written (`vault`: 48.9 of 50.7 TiB used,
-  1.87 TiB left, while the pool says 61.2 of 63.7 TiB and 2.50 TiB free). The overview banner shows the usable left (`Pool.usable_left`, from `pool.dataset.query` in the hub's `#loadPools`); the Overview and ZFS pages still show raw figures.
+  1.87 TiB left, while the pool says 61.2 of 63.7 TiB and 2.50 TiB free). The overview banner, the Overview tiles and the ZFS page headers show the usable left (`Pool.usable_left`, from `pool.dataset.query` in the hub's `#loadPools`) next to the raw figure.
 
 ## Development target
 

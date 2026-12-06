@@ -67,7 +67,11 @@
 			<div class="big num">{formatPercent(used * 100, 0)}</div>
 			<div class="bar {usageTone(used)}"><span style:width="{used * 100}%"></span></div>
 			<div class="muted small num">
-				{formatBytes(Number(pool.allocated))} used · {formatBytes(Number(pool.free))} free of {formatBytes(Number(pool.size))}
+				{#if pool.usable_left !== undefined && pool.usable_left !== null}
+					<strong class="left">{formatBytes(pool.usable_left)} left for data</strong> · {formatBytes(Number(pool.allocated))} of {formatBytes(Number(pool.size))} raw disk space used (parity included)
+				{:else}
+					{formatBytes(Number(pool.allocated))} used · {formatBytes(Number(pool.free))} free of {formatBytes(Number(pool.size))}
+				{/if}
 			</div>
 			{#if pool.status_detail || pool.warning}
 				<div class="warn small">{pool.status_detail ?? 'Pool reports a warning'}</div>
@@ -166,6 +170,9 @@
 </section>
 
 <style>
+	.left {
+		color: var(--text);
+	}
 	.grid {
 		display: grid;
 		gap: 1rem;

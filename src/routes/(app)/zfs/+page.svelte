@@ -110,13 +110,16 @@
 
 	{#each zfs.pools as pool (pool.guid || pool.name)}
 		{@const used = usage(pool)}
+		{@const left = live.pools.find((p) => p.name === pool.name)?.usable_left}
 		<article class="panel pool" id="pool-{pool.name}">
 			<div class="head">
 				<h2>{pool.name}</h2>
 				<span class="badge {poolTone(pool.status, pool.healthy)}">{pool.status}</span>
 				{#if pool.scan?.state === 'SCANNING'}<span class="badge info">{pool.scan.kind.toLowerCase()} {pool.scan.percentage !== null ? `${pool.scan.percentage.toFixed(0)}%` : 'running'}</span>{/if}
 				<span class="spacer"></span>
-				<span class="muted num">{formatBytes(pool.allocated)} used · {formatBytes(pool.free)} free of {formatBytes(pool.size)}</span>
+				<span class="muted num" title="Raw disk space counts the parity disks; what can be written is less">
+					{#if left !== undefined && left !== null}<strong class="left"><a href="/space#pool-{pool.name}">{formatBytes(left)} left for data</a></strong>{' · '}{/if}{formatBytes(pool.allocated)} of {formatBytes(pool.size)} raw{left !== undefined && left !== null ? ', parity included' : ' used'}
+				</span>
 			</div>
 			<div class="bar {usageTone(used)}" role="img" aria-label="{formatPercent(used * 100, 0)} full"><span style:width="{used * 100}%"></span></div>
 
@@ -271,6 +274,9 @@
 {/snippet}
 
 <style>
+	.left a {
+		color: var(--text);
+	}
 	.scrub {
 		margin-top: 0.6rem;
 	}

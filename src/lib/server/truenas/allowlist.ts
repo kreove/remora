@@ -57,6 +57,11 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the Monitoring page (reporting): which graphs exist, and their history (CPU, memory, network, disk, ARC, temperatures)
 	'reporting.netdata_graphs',
 	'reporting.netdata_get_data',
+	// the System page (read-only): which services run, TrueNAS's update status and settings, how many NFS clients are connected
+	'service.query',
+	'update.status',
+	'update.config',
+	'nfs.client_count',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'

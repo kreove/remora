@@ -231,6 +231,11 @@ export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 
 	return [requests.map((r) => ({ ...r })) as never, { unit, aggregate: true }];
 }
 
+/** The services and whether they run and start at boot. `pids` and the rest are not needed. */
+export function servicesQuery(): Params<'service.query'> {
+	return [[], { select: ['id', 'service', 'enable', 'state'], order_by: ['service'] }];
+}
+
 /** One pool's name, state and latest scan, read fresh before a scrub is started or stopped. */
 export function poolScanQuery(name: string): Params<'pool.query'> {
 	return [[['name', '=', name]], { select: ['name', 'status', 'scan'] }];
