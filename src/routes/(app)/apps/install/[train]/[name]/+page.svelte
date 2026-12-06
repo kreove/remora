@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { aclProblems, defaultValues, pruned, validate, type Problem, type Values } from '#lib/app-schema.ts';
@@ -60,6 +59,17 @@
 	let review = $state<Review | null>(null);
 	let reviewing = $state(false);
 	let installing = $state(false);
+	/** The install's job once TrueNAS has accepted it; its progress and outcome are shown on this page. */
+	let jobId = $state<number | null>(null);
+	let started = $state(false);
+	const job = $derived(jobId == null ? undefined : live.jobs.find((j) => Number(j.id) === jobId));
+	const jobState = $derived(String(job?.state ?? ''));
+	const jobPercent = $derived.by(() => {
+		const p = (job?.progress as { percent?: unknown } | null | undefined)?.percent;
+		return typeof p === 'number' ? p : null;
+	});
+	const jobStep = $derived((job?.progress as { description?: string } | null | undefined)?.description ?? '');
+	const working = $derived(started && !['SUCCESS', 'FAILED', 'ABORTED'].includes(jobState));
 	let accepted = $state(false);
 	let message = $state<string | null>(null);
 
@@ -90,8 +100,18 @@
 		message = null;
 		const result = await postJson<{ jobId: number | null }>('/api/apps/install', body());
 		installing = false;
-		if (result.ok) await goto('/apps');
-		else message = result.message;
+		if (result.ok) {
+			jobId = result.data.jobId;
+			started = true;
+		} else message = result.message;
+	}
+
+	/** Back to the form after a failed install, with everything still filled in. */
+	function again() {
+		started = false;
+		jobId = null;
+		review = null;
+		accepted = false;
 	}
 
 	// Editing anything after a review makes the review stale.
@@ -172,7 +192,28 @@
 
 			{#if message}<p class="error" role="alert">{message}</p>{/if}
 
-			{#if review}
+			{#if started}
+				<section class="panel review" role="status" aria-live="polite">
+					<h2>Installing {name}</h2>
+					{#if jobState === 'SUCCESS'}
+						<p class="ok small">{name} is installed. TrueNAS is starting it.</p>
+						<div class="buttons"><a href="/apps#app-{name}">Go to the app</a></div>
+					{:else if jobState === 'FAILED' || jobState === 'ABORTED'}
+						<p class="error small"><strong>The install {jobState === 'ABORTED' ? 'was stopped' : 'failed'}.</strong> Nothing of {name} should be left running; check the Apps page.</p>
+						{#if job?.error}<pre class="joberror small">{String(job.error)}</pre>{/if}
+						<div class="buttons">
+							<a href="/apps">Apps</a>
+							<button type="button" class="primary" onclick={again}>Back to the form</button>
+						</div>
+					{:else}
+						<p class="small">TrueNAS is installing it{jobStep ? ': ' + jobStep : '…'}{jobPercent !== null ? ' (' + jobPercent + '%)' : ''}</p>
+						<div class="bar"><span style:width="{jobPercent ?? 0}%"></span></div>
+						<p class="muted small">You can leave this page; the job continues and shows in the job tray.</p>
+					{/if}
+				</section>
+			{/if}
+
+			{#if review && !started}
 				<section class="panel review" role="status">
 					<h2>Review</h2>
 					{#if review.problems.length}
@@ -209,7 +250,7 @@
 				</section>
 			{/if}
 
-			<div class="buttons">
+			<div class="buttons" hidden={started}>
 				<a href="/apps/install">Cancel</a>
 				<button type="submit" class="primary" disabled={reviewing || !canWrite}>{reviewing ? 'Checking…' : 'Review…'}</button>
 			</div>
@@ -313,5 +354,30 @@
 	ul {
 		margin: 0;
 		padding-left: 1.2rem;
+	}
+	.ok {
+		color: var(--ok);
+	}
+	.joberror {
+		margin: 0;
+		padding: 0.6rem 0.8rem;
+		border-radius: 6px;
+		background: var(--panel-2);
+		color: var(--bad);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-family: var(--mono);
+	}
+	.bar {
+		height: 6px;
+		border-radius: 3px;
+		background: var(--panel-2);
+		overflow: hidden;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--accent);
+		transition: width 0.3s;
 	}
 </style>
