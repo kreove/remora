@@ -1,6 +1,6 @@
 {
 	"name": "remora",
-	"version": "0.12.2",
+	"version": "0.13.0",
 	"description": "A fast, self-hosted companion UI for TrueNAS SCALE",
 	"private": true,
 	"type": "module",
