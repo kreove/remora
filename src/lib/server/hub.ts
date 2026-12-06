@@ -47,6 +47,7 @@ import {
 	smbSharesQuery,
 	scrubTasksQuery,
 	snapshotTasksQuery,
+	spaceDatasetsQuery,
 	taskRetentionQuery,
 	upgradeSummaryQuery,
 	usersQuery,
@@ -54,6 +55,9 @@ import {
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import { SpaceHistory } from './space-history.ts';
+import { toSample, toSpace } from './space.ts';
+import type { SpaceResponse } from '../space.ts';
 import type { DatasetDetail } from '../datasets.ts';
 import { appsHolding } from '../app-mounts.ts';
 import type { CatalogDetails, CatalogEntry } from '../catalog.ts';
@@ -91,8 +95,13 @@ export interface HubOptions {
 	jobsClient?: RpcClient | null;
 	/** Whether the writer can make changes right now. */
 	writeAvailability?: () => { enabled: true } | { enabled: false; reason: string };
+	/** Where the Space page's history is kept; without one it is kept in memory. */
+	spaceHistory?: SpaceHistory;
 	log?: (message: string) => void;
 }
+
+/** How often the hub checks whether a space sample is due (one is taken every `SAMPLE_GAP_MS`). */
+const SPACE_CHECK_MS = 30 * 60_000;
 
 /** Finished jobs stay in the tray this long. */
 const FINISHED_JOB_TTL_MS = 10 * 60_000;
@@ -148,9 +157,12 @@ export class Hub {
 	#snapshotCache = new Map<string, { at: number; value: Promise<SnapshotListResponse> }>();
 	#changedSnapshotDatasets = new Set<string>();
 	#started = false;
+	readonly #space: SpaceHistory;
+	#spaceTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(options: HubOptions) {
 		this.#opts = options;
+		this.#space = options.spaceHistory ?? SpaceHistory.memory();
 	}
 
 	get client(): RpcClient | null {
@@ -165,7 +177,9 @@ export class Hub {
 
 		client.on('state', () => this.#broadcast({ type: 'connection', data: this.connectionStatus() }));
 		client.on('problem', () => this.#broadcast({ type: 'connection', data: this.connectionStatus() }));
-		client.on('ready', () => void this.#loadAll());
+		client.on('ready', () => void this.#loadAll().then(() => this.#sampleSpace()));
+		this.#spaceTimer = setInterval(() => void this.#sampleSpace(), SPACE_CHECK_MS);
+		this.#spaceTimer.unref();
 
 		const refreshPools = throttle(() => void this.#loadPools(), 1000);
 		const refreshAlerts = throttle(() => void this.#loadAlerts(), 300);
@@ -219,6 +233,7 @@ export class Hub {
 
 	async stop(): Promise<void> {
 		for (const off of this.#unsubscribes.splice(0)) off();
+		if (this.#spaceTimer) clearInterval(this.#spaceTimer);
 		await this.#opts.client?.stop();
 	}
 
@@ -337,6 +352,30 @@ export class Hub {
 		]);
 		const rootByPool = new Map(roots.map(([n, rows]) => [n, Array.isArray(rows) ? rows[0] : undefined] as const));
 		return { pools: toZfsPools({ pools, scrubs, disks: toDisks(disks, temps), roots: rootByPool }), problems, readAt: Date.now() };
+	}
+
+	/**
+	 * The Space page: where each pool's space went and how fast it is filling. Reads every dataset's space figures fresh and
+	 * records a sample when one is due, so visiting the page also feeds the history.
+	 */
+	async space(): Promise<SpaceResponse> {
+		const client = this.#requireClient();
+		const datasets = await rpc(client, 'pool.dataset.query', spaceDatasetsQuery());
+		const pools = this.#pools;
+		if (pools.length) await this.#space.record(toSample(pools, datasets));
+		return toSpace({ pools, datasets, samples: this.#space.samples(), historyNote: this.#space.note });
+	}
+
+	/** Takes a space sample when one is due. Quiet on failure: the next check tries again. */
+	async #sampleSpace(): Promise<void> {
+		const client = this.#opts.client;
+		if (!client || !this.#pools.length || !this.#space.due()) return;
+		try {
+			const datasets = await rpc(client, 'pool.dataset.query', spaceDatasetsQuery());
+			await this.#space.record(toSample(this.#pools, datasets));
+		} catch (err) {
+			this.#opts.log?.(`space sample skipped: ${(err as Error).message}`);
+		}
 	}
 
 	#reportingIndex: { at: number; index: ReportingIndex; disks: Map<string, ZfsDisk> } | null = null;

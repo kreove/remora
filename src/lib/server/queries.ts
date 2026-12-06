@@ -230,3 +230,11 @@ export type ReportingRequest = { name: 'cpu' | 'cputemp' | 'memory' | 'arcsize' 
 export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'): Params<'reporting.netdata_get_data'> {
 	return [requests.map((r) => ({ ...r })) as never, { unit, aggregate: true }];
 }
+
+/** The space properties the Space page reads from every dataset. `used` = usedbydataset + usedbysnapshots + usedbychildren + usedbyrefreservation. */
+export const SPACE_PROPERTIES = ['used', 'available', 'usedbydataset', 'usedbysnapshots', 'usedbychildren', 'usedbyrefreservation'] as const;
+
+/** Every dataset and volume with its space figures (one call, about a second on file03). */
+export function spaceDatasetsQuery(): Params<'pool.dataset.query'> {
+	return [[], { select: ['id', 'name', 'pool', 'type', ...SPACE_PROPERTIES], order_by: ['name'], extra: { flat: true, retrieve_user_props: false, properties: [...SPACE_PROPERTIES] } }];
+}

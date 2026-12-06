@@ -23,6 +23,16 @@ What exists, all live against file03 and verified there (writes only on `minivau
   comes from. Code: `lib/zfs.ts` (types, `poolNotes`), `server/zfs.ts` (shaping), `hub.zfs()`, `routes/(app)/zfs`. Reads only; new read methods
   `pool.scrub.query`, `disk.query` (selected fields in `DISK_FIELDS`: **never** serial, lunid, identifier or zfs_guid) and `disk.temperatures`. Read fresh on
   each load (a part that fails is listed under `problems`, the rest still shows). Checked live against file03 (both pools, 9 disks).
+- **Space** (read-only, all signed-in users; built 2026-12-07, not yet released): per pool what is used and left **for data** (the root dataset's
+  `used` + `available`, after RAIDZ parity and ZFS's reserve; `vault` is 48.9 of 50.7 TiB usable, 1.87 TiB left, while the pool's raw figure says 96% and 2.50 TiB
+  free: the raw numbers include parity, so the overview banner's "left" overstates), what snapshots and reservations hold, the biggest datasets by what each
+  holds itself (`used` minus `usedbychildren`, so rows add up to the pool's used and no byte counts twice), a chart of used space over time, 7 and 30 day change
+  per dataset and a straight-line forecast (least squares over the last 30 days, needs 3 samples over 2 days) of when the usable space runs out. **TrueNAS keeps no
+  history of pool usage** (its reporting graphs have none), so Remora records its own: `SpaceHistory` (`server/space-history.ts`), one JSON line per sample in
+  `REMORA_SPACE_FILE` (cluster: `/data/space.jsonl`; unset = memory only), a sample at most every 6 h (the hub checks every 30 min and when the page is read),
+  400 days kept. Code: `lib/space.ts` (types, `forecast`, `changeOver`), `server/space.ts` (`toSample`, `toSpace`), `hub.space()`, `spaceDatasetsQuery`,
+  `routes/(app)/space`. Reads only (`pool.dataset.query`), no new method, no write. Checked live against file03 (both pools); the forecast and chart were
+  checked with a synthetic 20-day history in a throwaway dev file, so the real forecast starts working a few days after the first deploy.
 - **Monitoring** (read-only, all signed-in users; released in 0.17.0; TrueNAS calls it Reporting): history for the last hour, day, week,
   month or year of CPU (total, optional per core), CPU temperature, memory available, ZFS cache (ARC) size, load, traffic per network interface, I/O per disk
   and disk temperatures (hottest, average, coolest), plus a row of "right now" tiles and a per-disk table. Code: `lib/reporting.ts` (types, bucketing, axis

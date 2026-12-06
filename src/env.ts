@@ -77,6 +77,11 @@ export const variables = defineEnvVars({
 		description:
 			'File Remora keeps its own settings in, on a persistent volume (e.g. /data/settings.json). With it, the Files page may change only the datasets on the writable list (set in the dataset editor). Unset: what is writable is decided by the mounts alone.'
 	},
+	REMORA_SPACE_FILE: {
+		schema: optional,
+		description:
+			"File Remora keeps its record of how full the pools were in (e.g. /data/space.jsonl), on a persistent volume. TrueNAS keeps no such history; the Space page's growth and forecast come from it. Unset: kept in memory only, and lost at each restart."
+	},
 	REMORA_FILES_WRITABLE_SEED: {
 		schema: optional,
 		description:

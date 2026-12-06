@@ -45,6 +45,7 @@
 	const nav = $derived([
 		{ href: '/', label: 'Overview', badge: 0 },
 		{ href: '/datasets', label: 'Datasets', badge: 0 },
+		{ href: '/space', label: 'Space', badge: 0 },
 		{ href: '/zfs', label: 'ZFS', badge: live.pools.filter((p) => p.status !== 'ONLINE' || p.healthy === false).length },
 		{ href: '/monitoring', label: 'Monitoring', badge: 0 },
 		{ href: '/shares', label: 'Shares', badge: 0 },

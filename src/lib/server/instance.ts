@@ -15,6 +15,7 @@ import {
 	REMORA_FILES_ROOT,
 	REMORA_FILES_WRITABLE_SEED,
 	REMORA_SETTINGS_FILE,
+	REMORA_SPACE_FILE,
 	REMORA_FIXTURES,
 	SESSION_SECRET,
 	TRUENAS_API_KEY,
@@ -32,6 +33,7 @@ import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { FileOps } from './file-ops.ts';
 import { SettingsStore } from './settings.ts';
+import { SpaceHistory } from './space-history.ts';
 import { checkWritable } from '../writable.ts';
 import { FileStore } from './files.ts';
 import { Hub } from './hub.ts';
@@ -74,6 +76,8 @@ function setUpAudit(): void {
 
 async function createServices(auth: AuthService): Promise<Services> {
 	setUpAudit();
+	const spaceHistory = await SpaceHistory.open(REMORA_SPACE_FILE, log);
+	if (REMORA_SPACE_FILE) log(`space history: ${REMORA_SPACE_FILE} (${spaceHistory.samples().length} samples)`);
 	if (REMORA_FIXTURES) {
 		const dir = resolve(REMORA_FIXTURES);
 		const fixtures = await loadFixtures(dir);
@@ -84,6 +88,7 @@ async function createServices(auth: AuthService): Promise<Services> {
 			mode: 'fixtures',
 			host: `fixtures (${fixtures.meta.apiVersion})`,
 			writeAvailability: () => writer.availability(),
+			spaceHistory,
 			log
 		});
 		return { hub, writer };
@@ -119,6 +124,7 @@ async function createServices(auth: AuthService): Promise<Services> {
 			writeAvailability: () => writer.availability(),
 			onJobUpdate: (job) => writer.observeJob(job),
 			jobsClient: writeClient,
+			spaceHistory,
 			log
 		});
 		if (writeClient) {
