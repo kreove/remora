@@ -73,7 +73,7 @@ Open items (none started):
 
 - `DOCKERHUB_TOKEN` is set and CI publishes releases. 0.8.0 was the first run of the fixed tagging: the image is
   `kreove/remora:0.8.0` (digest `sha256:c0e962d2…`), as intended.
-- No `LICENSE` yet. Ask before adding one.
+- Licensed MIT (`LICENSE`, copyright line "kreove": the user wants their GitHub name, not their own, on it; chosen 2026-12-07).
 - `vault` is ~96% full (2026-12-05: 61.2 of 63.7 TiB). Snapshots are not the cause (under 10 GiB there); it is live data. The user deleted
   the `minivault/nvr_frigate` snapshots, which were on `minivault`, so that freed nothing on `vault`.
 - A replication section (waits for a replication task).
@@ -361,7 +361,7 @@ The client secret (one, description `remora.doman.dk_2…`) **expires 2028-12-02
 - Frontend: **SvelteKit 3** with `adapter-node`; its server routes are the proxy (one deployable).
   Push to the browser is Server-Sent Events (`/api/live`), fed by one shared TrueNAS connection (`hub.ts`).
 - Package manager: **npm**. Test runner: **Vitest**.
-- License: not chosen yet (no `LICENSE` file). Ask before adding one.
+- License: MIT, copyright holder "kreove" (user's decision 2026-12-07).
 
 ## Conventions
 

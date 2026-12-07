@@ -212,3 +212,7 @@ npm run build     # production build in build/
 
 The code in `src/lib/server/truenas/` and `scripts/` runs directly under Node's built-in
 TypeScript support, so it uses explicit `.ts` import extensions and only erasable syntax.
+
+## License
+
+[MIT](LICENSE).
