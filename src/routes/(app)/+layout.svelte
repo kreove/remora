@@ -73,7 +73,7 @@
 		{ href: '/apps', label: 'Apps', badge: live.apps.filter((a) => a.upgrade_available).length },
 		{ href: '/alerts', label: 'Alerts', badge: live.activeAlerts.length },
 		{ href: '/jobs', label: 'Jobs', badge: live.activeJobs.length },
-		...(data.viewer?.isAdmin ? [{ href: '/users', label: 'Users', badge: 0 }, { href: '/audit', label: 'Audit', badge: 0 }] : [])
+		...(data.viewer?.isAdmin ? [{ href: '/users', label: 'Users', badge: 0 }, { href: '/notifications', label: 'Notifications', badge: 0 }, { href: '/audit', label: 'Audit', badge: 0 }] : [])
 	]);
 
 	function isCurrent(href: string): boolean {

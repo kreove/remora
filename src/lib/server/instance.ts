@@ -14,6 +14,7 @@ import {
 	REMORA_FILES_MOUNTS_ONLY,
 	REMORA_FILES_ROOT,
 	REMORA_FILES_WRITABLE_SEED,
+	REMORA_NOTIFY_FILE,
 	REMORA_SETTINGS_FILE,
 	REMORA_SPACE_FILE,
 	REMORA_FIXTURES,
@@ -33,6 +34,9 @@ import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { FileOps } from './file-ops.ts';
 import { SettingsStore } from './settings.ts';
+import { sendMail } from './notify-mail.ts';
+import { NotifyStore } from './notify-store.ts';
+import { Notifier } from './notifier.ts';
 import { SpaceHistory } from './space-history.ts';
 import { checkWritable } from '../writable.ts';
 import { FileStore } from './files.ts';
@@ -146,7 +150,45 @@ const KEY = Symbol.for('remora.services');
 const AUTH_KEY = Symbol.for('remora.auth');
 const FILES_KEY = Symbol.for('remora.files');
 const SETTINGS_KEY = Symbol.for('remora.settings');
-type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null> };
+const NOTIFY_KEY = Symbol.for('remora.notify');
+type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null>; [NOTIFY_KEY]?: Promise<NotifyHandle | null> };
+
+/** The email notification settings and the watcher that uses them. */
+export interface NotifyHandle {
+	store: NotifyStore;
+	notifier: Notifier;
+}
+
+/** The notifier, or null when REMORA_NOTIFY_FILE is not set. Started with the services. */
+export function getNotify(): Promise<NotifyHandle | null> {
+	const g = globalThis as Global;
+	g[NOTIFY_KEY] ??= (async () => {
+		if (!REMORA_NOTIFY_FILE) return null;
+		try {
+			const store = await NotifyStore.open(REMORA_NOTIFY_FILE, log);
+			const { hub } = await getServices();
+			const notifier = new Notifier({
+				store,
+				log,
+				sources: {
+					ready: () => hub.connectionStatus().state === 'ready',
+					host: () => hub.snapshot().system?.hostname ?? hub.connectionStatus().host ?? 'TrueNAS',
+					pools: () => hub.snapshot().pools,
+					alerts: () => hub.snapshot().alerts,
+					services: () => hub.serviceRows()
+				},
+				send: sendMail
+			});
+			notifier.start();
+			log(`email notifications: settings in ${store.file} (${store.config.enabled ? 'on' : 'off'})`);
+			return { store, notifier };
+		} catch (err) {
+			consoleLogger.error(`notification settings ${REMORA_NOTIFY_FILE}: ${(err as Error).message}. Email notifications are off.`);
+			return null;
+		}
+	})();
+	return g[NOTIFY_KEY];
+}
 
 /** When the Entra client secret expires (epoch ms), if OIDC_CLIENT_SECRET_EXPIRES is set to a date. */
 export function secretExpiresAt(): number | null {
@@ -167,6 +209,8 @@ export function getServices(): Promise<Services> {
 	const g = globalThis as Global;
 	g[KEY] ??= createServices(getAuth()).then((services) => {
 		services.hub.start();
+		// the notifier needs the services, so it starts after them; nothing waits for it
+		queueMicrotask(() => void getNotify());
 		return services;
 	});
 	return g[KEY];

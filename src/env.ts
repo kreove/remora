@@ -77,6 +77,11 @@ export const variables = defineEnvVars({
 		description:
 			'File Remora keeps its own settings in, on a persistent volume (e.g. /data/settings.json). With it, the Files page may change only the datasets on the writable list (set in the dataset editor). Unset: what is writable is decided by the mounts alone.'
 	},
+	REMORA_NOTIFY_FILE: {
+		schema: optional,
+		description:
+			'File Remora keeps the email notification settings in (e.g. /data/notify.json), on a persistent volume: the mail server, who gets the messages, and the SMTP password (mode 0600, never shown again). Unset: the Notifications page says notifications are not set up.'
+	},
 	REMORA_SPACE_FILE: {
 		schema: optional,
 		description:

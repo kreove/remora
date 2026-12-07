@@ -61,8 +61,8 @@ import {
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
-import { toSystem } from './system.ts';
-import type { SystemResponse } from '../system.ts';
+import { toServices, toSystem } from './system.ts';
+import type { ServiceRow, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
@@ -410,6 +410,13 @@ export class Hub {
 			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
 			problems
 		});
+	}
+
+	/** The services and what stands out about each, read fresh (for the notifier; the System page reads more). */
+	async serviceRows(): Promise<ServiceRow[]> {
+		const rows = await rpc(this.#requireClient(), 'service.query', servicesQuery());
+		const on = (s: { enabled?: unknown }) => s.enabled !== false;
+		return toServices(rows, { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length });
 	}
 
 	/** One service's state and boot setting, read fresh (before it is started, stopped or restarted). Null when TrueNAS has no such service. */
