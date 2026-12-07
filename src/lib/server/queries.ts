@@ -182,6 +182,11 @@ export function scrubTasksQuery(): Params<'pool.scrub.query'> {
 	return [[], {}];
 }
 
+/** A pool's id and state, read fresh before its scrub schedule is created or changed (the schedule refers to the pool by id). */
+export function poolIdQuery(name: string): Params<'pool.query'> {
+	return [[['name', '=', name]], { select: ['id', 'name', 'status'] }];
+}
+
 /** Which disk is which (model, size, type), without serial numbers. */
 export function disksQuery(): Params<'disk.query'> {
 	return [[], { select: [...DISK_FIELDS] }];

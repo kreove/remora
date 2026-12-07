@@ -147,6 +147,11 @@ const WRITES = {
 	// destroy and disk replace/remove/detach, none of which is listed). Only ever [pool name, "START" | "STOP"], never PAUSE, on a
 	// pool just read from TrueNAS (see scrub-writes.ts). A started scrub is one long job.
 	'pool.scrub.scrub': { job: true, action: 'start or stop scrub' },
+	// A pool's scrub schedule (user's OK 2026-12-07: create, edit and switch off; the same POOL_WRITE role, though TrueNAS also has the
+	// narrower POOL_SCRUB_WRITE for exactly these). Sent only for a pool read fresh, with a schedule that passed the cron checks (see
+	// scrub-schedule-writes.ts). pool.scrub.delete stays unlisted: switching a schedule off does the same job without losing it.
+	'pool.scrub.create': { job: false, action: 'create scrub schedule' },
+	'pool.scrub.update': { job: false, action: 'change scrub schedule' },
 	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
 	// restricts them to cifs and nfs). service.update (boot setting), reload and every other service stay out.
 	'service.start': { job: false, action: 'start service' },

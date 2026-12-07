@@ -74,7 +74,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | Files | permissions, owner and access control lists | `FILESYSTEM_ATTRS_WRITE` |
 | Users | create, edit and delete sharing accounts and groups only | `ACCOUNT_WRITE` |
 | Services | start, stop and restart SMB and NFS | the share roles above |
-| Scrubs | start and stop a scrub | `POOL_WRITE` |
+| Scrubs | start and stop a scrub; create, edit and switch off a pool's scrub schedule | `POOL_WRITE` |
 
 Several of these roles allow more in TrueNAS than Remora uses (`POOL_WRITE` can destroy pools,
 `ACCOUNT_WRITE` can set any user's password). **The allowlist, not the role, is what holds the

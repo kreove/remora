@@ -3,6 +3,7 @@
 	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
 	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
 	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import ScrubScheduleEditor from '#lib/components/ScrubScheduleEditor.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -32,6 +33,9 @@
 			: { pool, ok: false, text: r.message };
 		if (r.ok) setTimeout(() => void refresh(), 2500);
 	}
+
+	// --- the scrub schedule: when TrueNAS scrubs the pool by itself ---
+	let scheduleOpen = $state<string | null>(null);
 
 	const scanning = $derived(!!data.zfs?.pools.some((p) => p.scan?.state === 'SCANNING'));
 	// While a scrub or resilver runs, keep its progress current.
@@ -145,7 +149,12 @@
 							{#if pool.scan?.endedAt}<span class="muted"> ({formatDateTime(pool.scan.endedAt)}{pool.scan.state === 'FINISHED' && pool.scan.bytesProcessed ? `, ${formatBytes(pool.scan.bytesProcessed)} checked` : ''})</span>{/if}
 						</dd>
 						<dt>Scrub schedule</dt>
-						<dd>{scrubScheduleText(pool.scrub)}</dd>
+						<dd>
+							{scrubScheduleText(pool.scrub)}
+							{#if canWrite && (pool.status === 'ONLINE' || pool.status === 'DEGRADED') && scheduleOpen !== pool.name}
+								<button type="button" class="link-button" onclick={() => (scheduleOpen = pool.name)}>{pool.scrub ? 'Change…' : 'Schedule scrubs…'}</button>
+							{/if}
+						</dd>
 						{#each facts(pool) as [k, v] (k)}
 							<dt>{k}</dt>
 							<dd class={k === 'GUID' || k === 'Mountpoint' ? 'mono' : ''}>{v}</dd>
@@ -175,6 +184,17 @@
 								<button type="button" onclick={() => (scrubAsk = null)} disabled={scrubBusy}>Cancel</button>
 							</div>
 						</div>
+					{/if}
+					{#if scheduleOpen === pool.name}
+						<ScrubScheduleEditor
+							{pool}
+							onclose={() => (scheduleOpen = null)}
+							ondone={(text) => {
+								scheduleOpen = null;
+								scrubNote = { pool: pool.name, ok: true, text };
+								void refresh();
+							}}
+						/>
 					{/if}
 					{#if scrubNote?.pool === pool.name}<p class="small {scrubNote.ok ? 'muted' : 'err'}" role="status">{scrubNote.text}</p>{/if}
 				</section>
@@ -279,6 +299,19 @@
 	}
 	.scrub {
 		margin-top: 0.6rem;
+	}
+	.link-button {
+		all: unset;
+		cursor: pointer;
+		color: var(--accent);
+		font-size: 0.85rem;
+		margin-left: 0.5rem;
+	}
+	.link-button:hover {
+		text-decoration: underline;
+	}
+	.link-button:focus-visible {
+		outline: 2px solid var(--accent);
 	}
 	.confirm {
 		margin-top: 0.6rem;

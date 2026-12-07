@@ -42,6 +42,7 @@ import {
 	poolQuery,
 	poolRootQuery,
 	poolRootsAvailableQuery,
+	poolIdQuery,
 	poolScanQuery,
 	reportingDataQuery,
 	reportingGraphsQuery,
@@ -89,6 +90,7 @@ import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toDisks, toZfsPools } from './zfs.ts';
 import { toQuotaRows } from './quotas.ts';
+import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
 import { leaves } from '../zfs.ts';
 import { describeQuota, errorText, quotaLevel, tempLevel, type DiskFact, type QuotaRow } from '../watch.ts';
 import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
@@ -589,6 +591,13 @@ export class Hub {
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
 	async scrubTarget(name: string): Promise<ScrubTarget | null> {
 		return toScrubTarget(await rpc(this.#requireClient(), 'pool.query', poolScanQuery(name)), name);
+	}
+
+	/** A pool and its scrub schedules, read fresh (before a schedule is created or changed). Null when TrueNAS has no such pool. */
+	async scrubScheduleState(name: string): Promise<ScrubScheduleState | null> {
+		const client = this.#requireClient();
+		const [pools, scrubs] = await Promise.all([rpc(client, 'pool.query', poolIdQuery(name)), rpc(client, 'pool.scrub.query', scrubTasksQuery())]);
+		return toScrubScheduleState(pools, scrubs, name);
 	}
 
 	/** Takes a space sample when one is due. Quiet on failure: the next check tries again. */

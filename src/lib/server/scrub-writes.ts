@@ -28,7 +28,7 @@ export interface ScrubTarget {
 	scanState: string | null;
 }
 
-const POOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+export const POOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 
 export function parseScrubInput(raw: unknown): ScrubInput {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('Expected a JSON object.');

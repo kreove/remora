@@ -51,7 +51,7 @@ function pool(over: Partial<Omit<ZfsPool, 'notes'>> = {}): Omit<ZfsPool, 'notes'
 		dedupTableQuota: 'auto',
 		expanding: false,
 		scan: { kind: 'SCRUB', state: 'FINISHED', percentage: 100, startedAt: NOW - 11 * DAY, endedAt: NOW - 10 * DAY, errors: 0, bytesProcessed: 1, bytesToProcess: 1, secondsLeft: null },
-		scrub: { enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' },
+		scrub: { id: 1, description: '', cron: { minute: '0', hour: '0', dom: '*', month: '*', dow: '7' }, enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' },
 		groups: [{ role: 'data', vdevs: [raidz(5)] }],
 		settings: [{ key: 'sync', label: 'Sync writes', value: 'STANDARD', source: 'default' }],
 		usage: [],
@@ -89,7 +89,7 @@ describe('text helpers', () => {
 
 	it('writes the scrub schedule in words, with Sunday as 7 or 0', () => {
 		const s = scrubScheduleFrom({ enabled: true, threshold: 35, schedule: { minute: '00', hour: '00', dom: '*', month: '*', dow: '7' } });
-		expect(s).toEqual({ enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
+		expect(s).toEqual({ id: null, description: '', cron: { minute: '00', hour: '00', dom: '*', month: '*', dow: '7' }, enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
 		expect(scrubScheduleText(s)).toBe('weekly on Sun at 00:00 (waits 35 days between scrubs)');
 		expect(scrubScheduleText({ ...s, enabled: false })).toMatch(/^Switched off/);
 		expect(scrubScheduleText(null)).toBe('No scrub scheduled');
@@ -118,7 +118,7 @@ describe('pool notes', () => {
 	it('warns about a stripe, a missing or switched-off schedule, an old scrub and disabled sync', () => {
 		expect(poolNotes(pool({ groups: [{ role: 'data', vdevs: [vdev({ name: 'sda' })] }] }), NOW).map((n) => n.text)).toEqual(['sda has no redundancy: one failed disk loses the pool.']);
 		expect(poolNotes(pool({ scrub: null }), NOW).map((n) => n.text)).toEqual(['No scrub is scheduled for this pool.']);
-		expect(poolNotes(pool({ scrub: { enabled: false, thresholdDays: 35, when: 'x' } }), NOW).map((n) => n.text)).toEqual(['The scrub schedule is switched off.']);
+		expect(poolNotes(pool({ scrub: { id: 1, description: '', cron: { minute: '0', hour: '0', dom: '*', month: '*', dow: '7' }, enabled: false, thresholdDays: 35, when: 'x' } }), NOW).map((n) => n.text)).toEqual(['The scrub schedule is switched off.']);
 		const old = pool().scan!;
 		expect(poolNotes(pool({ scan: { ...old, endedAt: NOW - 70 * DAY } }), NOW).map((n) => n.text)).toEqual(['The last scrub finished 70 days ago.']);
 		expect(poolNotes(pool({ scan: { ...old, endedAt: NOW - 45 * DAY } }), NOW)).toEqual([]);

@@ -3,7 +3,7 @@
  * root dataset's settings. Read-only. Pure types and helpers shared by the server (which shapes the TrueNAS answers,
  * `server/zfs.ts`) and the browser.
  */
-import { describeSchedule } from './snapshots.ts';
+import { describeSchedule, scheduleProblem, toTaskSchedule, type TaskSchedule } from './snapshots.ts';
 
 export interface ZfsDisk {
 	/** Kernel name, e.g. "sdc". Never a serial number. */
@@ -57,7 +57,15 @@ export interface ZfsScan {
 	secondsLeft: number | null;
 }
 
+/** A scrub schedule's cron fields: minute, hour, day of the month, month, day of the week (1 = Monday, 7 = Sunday). */
+export type ScrubCron = Pick<TaskSchedule, 'minute' | 'hour' | 'dom' | 'month' | 'dow'>;
+
 export interface ZfsScrubSchedule {
+	/** TrueNAS's id for the schedule (what an edit refers to). */
+	id: number | null;
+	description: string;
+	/** The cron fields as TrueNAS stores them, day names turned into numbers. */
+	cron: ScrubCron;
 	enabled: boolean;
 	/** Days TrueNAS waits between scrubs before it runs one. */
 	thresholdDays: number;
@@ -206,7 +214,29 @@ export function poolNotes(pool: Omit<ZfsPool, 'notes'>, now = Date.now()): ZfsNo
 	return notes;
 }
 
-export function scrubScheduleFrom(row: { enabled?: unknown; threshold?: unknown; schedule?: unknown }): ZfsScrubSchedule {
+/** What TrueNAS creates for a pool on its own: Sundays at 00:00, at most every 35 days. */
+export const DEFAULT_SCRUB_CRON: ScrubCron = { minute: '0', hour: '0', dom: '*', month: '*', dow: '7' };
+export const DEFAULT_SCRUB_THRESHOLD = 35;
+export const MAX_SCRUB_THRESHOLD = 365;
+export const MAX_SCRUB_DESCRIPTION = 200;
+
+/** The five cron fields of a schedule as TrueNAS or a form gave it (day names become numbers, Sunday is 7). */
+export function toScrubCron(raw: unknown): ScrubCron {
+	const { minute, hour, dom, month, dow } = toTaskSchedule(raw);
+	return { minute, hour, dom, month, dow };
+}
+
+/** Why a scrub schedule is wrong, or null. */
+export function scrubCronProblem(cron: ScrubCron): string | null {
+	return scheduleProblem({ ...cron, begin: '00:00', end: '23:59' });
+}
+
+/** Why the days between scrubs is wrong, or null. */
+export function scrubThresholdProblem(days: unknown): string | null {
+	return typeof days === 'number' && Number.isInteger(days) && days >= 1 && days <= MAX_SCRUB_THRESHOLD ? null : `A whole number of days from 1 to ${MAX_SCRUB_THRESHOLD}.`;
+}
+
+export function scrubScheduleFrom(row: { id?: unknown; description?: unknown; enabled?: unknown; threshold?: unknown; schedule?: unknown }): ZfsScrubSchedule {
 	const threshold = Number(row.threshold);
-	return { enabled: row.enabled !== false, thresholdDays: Number.isFinite(threshold) && threshold > 0 ? threshold : 35, when: describeSchedule(row.schedule) };
+	return { id: typeof row.id === 'number' && Number.isSafeInteger(row.id) ? row.id : null, description: typeof row.description === 'string' ? row.description : '', cron: toScrubCron(row.schedule), enabled: row.enabled !== false, thresholdDays: Number.isFinite(threshold) && threshold > 0 ? threshold : 35, when: describeSchedule(row.schedule) };
 }
