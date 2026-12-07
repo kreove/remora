@@ -54,6 +54,7 @@ import {
 	servicesQuery,
 	serviceStateQuery,
 	snapshotTasksQuery,
+	quotaDatasetsQuery,
 	spaceDatasetsQuery,
 	taskDeleteRetentionQuery,
 	taskRetentionQuery,
@@ -87,6 +88,9 @@ import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toDisks, toZfsPools } from './zfs.ts';
+import { toQuotaRows } from './quotas.ts';
+import { leaves } from '../zfs.ts';
+import { describeQuota, errorText, quotaLevel, tempLevel, type DiskFact, type QuotaRow } from '../watch.ts';
 import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
 import type { Group, Range, ReportResponse } from '../reporting.ts';
 import type { ZfsDisk } from '../zfs.ts';
@@ -172,6 +176,8 @@ export class Hub {
 	#realtime: RealtimeSample[] = [];
 	#datasetsVersion = 0;
 	#networkCache: { at: number; value: NetworkResponse } | null = null;
+	#diskCache: { at: number; value: DiskFact[] | null } | null = null;
+	#quotaCache: { at: number; value: QuotaRow[] } | null = null;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
 	#snapshotTasks: SnapshotTask[] = [];
 	#snapshotsVersion = 0;
@@ -484,6 +490,15 @@ export class Hub {
 			if (p.forecast?.state === 'ok' && p.forecast.daysLeft !== null && p.forecast.daysLeft <= 60) attention.push(`Pool ${p.name} is forecast to be full in ${describeDays(p.forecast.daysLeft)}`);
 		}
 		for (const pool of this.#pools) if (typeof pool.status === 'string' && pool.status !== 'ONLINE') attention.push(`Pool ${String(pool.name)} is ${pool.status.toLowerCase()}`);
+		const [disks, quotas] = await Promise.all([this.diskFacts().catch(() => null), this.quotaRows().catch(() => null)]);
+		if (disks === null) problems.push('Disks: could not be read');
+		if (quotas === null) problems.push('Dataset quotas: could not be read');
+		for (const d of disks ?? []) {
+			const level = tempLevel(d.type, d.temperature);
+			if (level) attention.push(`Disk ${d.name} is at ${d.temperature} °C`);
+			if (d.readErrors + d.writeErrors + d.checksumErrors > 0) attention.push(`Disk ${d.name} has errors: ${errorText(d)}`);
+		}
+		for (const q of quotas ?? []) if (quotaLevel(q)) attention.push(describeQuota(q).replace(/.$/, ''));
 		return {
 			host: this.#system?.hostname ?? this.#opts.host ?? 'TrueNAS',
 			pools,
@@ -493,6 +508,41 @@ export class Hub {
 			nfsClients: system?.nfsClients ?? null,
 			problems
 		};
+	}
+
+	/**
+	 * Disks with their temperature and error counts, for the notifier (cached five minutes: TrueNAS samples temperatures about that
+	 * often). Null when part of the ZFS read failed, so an unreadable disk list is never taken for "nothing wrong".
+	 */
+	async diskFacts(maxAgeMs = 300_000): Promise<DiskFact[] | null> {
+		const now = Date.now();
+		if (this.#diskCache && now - this.#diskCache.at < maxAgeMs) return this.#diskCache.value;
+		const zfs = await this.zfs();
+		const value: DiskFact[] | null = zfs.problems.length
+			? null
+			: zfs.pools.flatMap((p) =>
+					leaves(p.groups.flatMap((g) => g.vdevs)).map((v) => ({
+						pool: p.name,
+						name: v.disk?.name ?? v.device ?? v.name,
+						model: v.disk?.model ?? null,
+						type: v.disk?.type ?? null,
+						temperature: v.disk?.temperature ?? null,
+						readErrors: v.readErrors,
+						writeErrors: v.writeErrors,
+						checksumErrors: v.checksumErrors
+					}))
+				);
+		this.#diskCache = { at: now, value };
+		return value;
+	}
+
+	/** Every quota and how full it is, for the notifier (cached five minutes). Throws when TrueNAS can't be read. */
+	async quotaRows(maxAgeMs = 300_000): Promise<QuotaRow[]> {
+		const now = Date.now();
+		if (this.#quotaCache && now - this.#quotaCache.at < maxAgeMs) return this.#quotaCache.value;
+		const value = toQuotaRows(await rpc(this.#requireClient(), 'pool.dataset.query', quotaDatasetsQuery()));
+		this.#quotaCache = { at: now, value };
+		return value;
 	}
 
 	/** The Network page, but at most once a minute: for the notifier, which asks every minute. */

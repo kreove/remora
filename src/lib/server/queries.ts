@@ -283,3 +283,12 @@ export const SPACE_PROPERTIES = ['used', 'available', 'usedbydataset', 'usedbysn
 export function spaceDatasetsQuery(): Params<'pool.dataset.query'> {
 	return [[], { select: ['id', 'name', 'pool', 'type', ...SPACE_PROPERTIES], order_by: ['name'], extra: { flat: true, retrieve_user_props: false, properties: [...SPACE_PROPERTIES] } }];
 }
+
+/**
+ * Every dataset's quotas and what counts against them, with its user properties (they hold the quota warning levels), for the
+ * notifier. `used` is what `quota` limits, `referenced` what `refquota` limits.
+ */
+export const QUOTA_PROPERTIES = ['quota', 'refquota', 'used', 'referenced'] as const;
+export function quotaDatasetsQuery(): Params<'pool.dataset.query'> {
+	return [[], { select: ['id', 'type', ...QUOTA_PROPERTIES, 'user_properties'], order_by: ['name'], extra: { flat: true, retrieve_user_props: true, properties: [...QUOTA_PROPERTIES] } }];
+}

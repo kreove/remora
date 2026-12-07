@@ -16,6 +16,7 @@ import { alertMessage, formatBytes } from '../format.ts';
 import { certificateNote, interfaceNote, type CertificateRow, type NetInterface } from '../network.ts';
 import { secretNotice } from '../secret.ts';
 import { describeDays } from '../space.ts';
+import { describeQuota, errorText, quotaLevel, quotaPercent, tempLevel, tempLimits, type DiskFact, type QuotaRow } from '../watch.ts';
 import { taskState } from '../snapshots.ts';
 import { lastSlot, levelAtLeast, levelTone, type Condition, type NotifyConfig, type NotifyLogEntry, type NotifyStatus } from '../notify.ts';
 import type { ActiveCondition, NotifyStore } from './notify-store.ts';
@@ -68,6 +69,9 @@ export interface TaskLike {
 	enabled?: unknown;
 	state?: unknown;
 }
+/** Conditions already reported, with the level they were reported at: they have to improve a little more before they count as gone. */
+export type Held = ReadonlyMap<string, 'warn' | 'bad'>;
+
 export interface NetworkLike {
 	interfaces: NetInterface[];
 	certificates: CertificateRow[];
@@ -83,6 +87,10 @@ export interface Sources {
 	forecasts(): ForecastLike[];
 	apps(): AppLike[];
 	snapshotTasks(): TaskLike[];
+	/** Disks with temperature and error counts; null when they could not be read. */
+	disks(): Promise<DiskFact[] | null>;
+	/** Quotas and how full they are; null when they could not be read. */
+	quotas(): Promise<QuotaRow[] | null>;
 	/** Interfaces and certificates; null when they could not be read. */
 	network(): Promise<NetworkLike | null>;
 	/** When the Entra client secret ends (epoch ms), if known. */
@@ -92,7 +100,7 @@ export interface Sources {
 }
 
 /** The first part of a condition's key, and the kind of event it belongs to. */
-const KEY_KIND: Record<string, keyof NotifyConfig['events']> = { space: 'space', forecast: 'forecast', alert: 'alerts', service: 'services', health: 'health', net: 'network', cert: 'certificates', app: 'apps', task: 'tasks' };
+const KEY_KIND: Record<string, keyof NotifyConfig['events']> = { space: 'space', forecast: 'forecast', alert: 'alerts', service: 'services', health: 'health', net: 'network', cert: 'certificates', app: 'apps', task: 'tasks', disk: 'disks', quota: 'quotas' };
 
 const PROBLEM_STATUS = new Set(['FAULTED', 'UNAVAIL', 'OFFLINE', 'REMOVED']);
 
@@ -105,6 +113,8 @@ export interface ConditionInput {
 	apps?: AppLike[];
 	snapshotTasks?: TaskLike[];
 	network?: NetworkLike | null;
+	disks?: DiskFact[] | null;
+	quotas?: QuotaRow[] | null;
 	secretExpiresAt?: number | null;
 	now?: number;
 }
@@ -112,7 +122,7 @@ export interface ConditionInput {
 export const FORECAST_WARN_DAYS = 60;
 export const FORECAST_URGENT_DAYS = 14;
 
-export function conditionsOf(config: NotifyConfig, input: ConditionInput, expectedStops: ReadonlySet<string> = new Set()): Condition[] {
+export function conditionsOf(config: NotifyConfig, input: ConditionInput, expectedStops: ReadonlySet<string> = new Set(), held: Held = new Map()): Condition[] {
 	const out: Condition[] = [];
 	if (config.events.space) {
 		for (const n of capacityNotices(input.pools)) out.push({ key: `space:${n.pool}`, kind: 'space', level: n.tone, title: n.text.split('.')[0]!, text: `${n.text} ${n.advice}` });
@@ -176,6 +186,28 @@ export function conditionsOf(config: NotifyConfig, input: ConditionInput, expect
 		if (secret) {
 			const days = Math.ceil(((input.secretExpiresAt as number) - (input.now ?? Date.now())) / 86_400_000);
 			out.push({ key: 'cert:entra', kind: 'certificates', level: days <= 14 ? 'bad' : 'warn', title: secret.text.replace(/\.$/, '').replace(/\. If sign-in.*$/, ''), text: `${secret.text} ${secret.advice}` });
+		}
+	}
+	if (config.events.disks) {
+		for (const d of input.disks ?? []) {
+			const label = d.model ? `${d.name} (${d.model})` : d.name;
+			const tkey = `disk:${d.name}:temp`;
+			const level = tempLevel(d.type, d.temperature, held.get(tkey) ?? null);
+			if (level) {
+				const limits = tempLimits(d.type);
+				out.push({ key: tkey, kind: 'disks', level, title: `Disk ${d.name} is at ${d.temperature} °C`, text: `Disk ${label} in pool ${d.pool} is at ${d.temperature} °C (${level === 'bad' ? 'red' : 'amber'} from ${level === 'bad' ? limits.bad : limits.warn} °C). Check the fans and airflow; the Monitoring page shows its temperature over time.` });
+			}
+			if (d.readErrors + d.writeErrors + d.checksumErrors > 0) {
+				out.push({ key: `disk:${d.pool}/${d.name}:errors`, kind: 'disks', level: 'warn', title: `Disk ${d.name} has errors`, text: `ZFS has counted ${errorText(d)} against disk ${label} in pool ${d.pool}. A few can be a cable or a one-off; a count that keeps growing is a failing disk. The ZFS page shows each disk's counters.` });
+			}
+		}
+	}
+	if (config.events.quotas) {
+		for (const q of input.quotas ?? []) {
+			const key = `quota:${q.dataset}:${q.kind}`;
+			const level = quotaLevel(q, held.get(key) ?? null);
+			if (!level) continue;
+			out.push({ key, kind: 'quotas', level, title: `${q.dataset} is at ${Math.floor(quotaPercent(q))}% of its quota`, text: `${describeQuota(q)} Writes to it fail once the quota is reached. Raise the quota in the dataset editor, or free space in it.` });
 		}
 	}
 	if (config.events.services && input.services) {
@@ -338,10 +370,15 @@ export class Notifier {
 				network = null;
 			}
 		}
+		let disks: DiskFact[] | null = null;
+		if (config.events.disks) disks = await sources.disks().catch(() => null);
+		let quotas: QuotaRow[] | null = null;
+		if (config.events.quotas) quotas = await sources.quotas().catch(() => null);
 		const current = conditionsOf(
 			config,
-			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, secretExpiresAt: sources.secretExpiresAt(), now },
-			this.#expected
+			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, disks, quotas, secretExpiresAt: sources.secretExpiresAt(), now },
+			this.#expected,
+			new Map(Object.entries(store.active).map(([k, v]) => [k, v.level] as const))
 		);
 		const byKey = new Map(current.map((c) => [c.key, c]));
 		const active = store.active;
@@ -362,7 +399,7 @@ export class Notifier {
 		const keep: Record<string, ActiveCondition> = {};
 		for (const [key, v] of Object.entries(active)) if (enabledKey(key)) keep[key] = v;
 		// services could not be read: leave their conditions as they are
-		const unknown = (key: string) => (key.startsWith('service:') && services === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
+		const unknown = (key: string) => (key.startsWith('service:') && services === null) || (key.startsWith('disk:') && disks === null) || (key.startsWith('quota:') && quotas === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
 
 		const news: Condition[] = [];
 		const worse: Condition[] = [];

@@ -179,6 +179,8 @@ export function getNotify(): Promise<NotifyHandle | null> {
 					forecasts: () => hub.forecasts(),
 					apps: () => hub.snapshot().apps,
 					snapshotTasks: () => hub.snapshot().snapshotTasks,
+					disks: () => hub.diskFacts(),
+					quotas: () => hub.quotaRows(),
 					network: async () => {
 						const n = await hub.networkCached();
 						// a part that could not be read must not look like "nothing is wrong"

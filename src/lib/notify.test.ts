@@ -37,7 +37,7 @@ describe('parseConfig', () => {
 
 	it('counts a kind that is not mentioned as off when told to, as for a file written before the kind existed', () => {
 		const old = { ...good, events: { space: true, alerts: false, services: true, health: true } };
-		expect(parseConfig(old, false).config.events).toEqual({ ...DEFAULT_CONFIG.events, forecast: false, network: false, certificates: false, apps: false, tasks: false, alerts: false });
+		expect(parseConfig(old, false).config.events).toEqual({ ...DEFAULT_CONFIG.events, forecast: false, network: false, certificates: false, apps: false, tasks: false, disks: false, quotas: false, alerts: false });
 		expect(parseConfig(old).config.events.apps).toBe(true);
 	});
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG, EVENT_KINDS, parseConfig, type NotifyConfig } from '../notify.ts';
+import type { DiskFact, QuotaRow } from '../watch.ts';
 import { setAuditSink } from './audit.ts';
 import type { Message } from './notify-mail.ts';
 import { NotifyError, NotifyStore } from './notify-store.ts';
@@ -111,6 +112,52 @@ describe('conditionsOf, the other kinds', () => {
 	});
 });
 
+describe('conditionsOf, disks and quotas', () => {
+	const none = { pools: [], alerts: [], services: [] };
+	const disk = (name: string, temperature: number | null, extra: Partial<DiskFact> = {}): DiskFact => ({ pool: 'vault', name, model: 'WD Red', type: 'HDD', temperature, readErrors: 0, writeErrors: 0, checksumErrors: 0, ...extra });
+	const quota = (dataset: string, used: number, extra: Partial<QuotaRow> = {}): QuotaRow => ({ dataset, kind: 'quota', limit: 100, used, warnAt: 80, criticalAt: 95, ...extra });
+
+	it('reports a hot disk: a hard disk from 50 (red from 55), a flash drive from 65 (red from 70), nothing without a reading', () => {
+		const disks = [disk('sda', 49), disk('sdb', 50), disk('sdc', 56), disk('sdd', 64, { type: 'SSD' }), disk('sde', 66, { type: 'SSD' }), disk('sdf', 71, { type: 'SSD' }), disk('sdg', null), disk('sdh', 0)];
+		const c = conditionsOf(on, { ...none, disks });
+		expect(c.map((x) => [x.key, x.level])).toEqual([['disk:sdb:temp', 'warn'], ['disk:sdc:temp', 'bad'], ['disk:sde:temp', 'warn'], ['disk:sdf:temp', 'bad']]);
+		expect(c[0]!.title).toBe('Disk sdb is at 50 °C');
+		expect(c[0]!.text).toMatch(/sdb \(WD Red\) in pool vault/);
+	});
+
+	it('lets an already reported disk cool a few degrees below the line before it counts as normal', () => {
+		const disks = [disk('sdb', 48)];
+		expect(conditionsOf(on, { ...none, disks })).toEqual([]);
+		expect(conditionsOf(on, { ...none, disks }, new Set(), new Map([['disk:sdb:temp', 'warn' as const]])).map((x) => x.level)).toEqual(['warn']);
+		expect(conditionsOf(on, { ...none, disks: [disk('sdb', 46)] }, new Set(), new Map([['disk:sdb:temp', 'warn' as const]]))).toEqual([]);
+	});
+
+	it('reports ZFS error counts on a disk, amber, with the counts', () => {
+		const c = conditionsOf(on, { ...none, disks: [disk('sda', 30), disk('sdb', 30, { readErrors: 2, checksumErrors: 1 })] });
+		expect(c.map((x) => [x.key, x.level])).toEqual([['disk:vault/sdb:errors', 'warn']]);
+		expect(c[0]!.text).toMatch(/2 read, 0 write and 1 checksum errors/);
+	});
+
+	it('reports a quota at its warning (amber) and critical (red) levels, using the levels the dataset sets', () => {
+		const quotas = [quota('a', 79), quota('b', 80), quota('c', 96), quota('d', 90, { warnAt: 95, criticalAt: 99 }), quota('e', 99.5, { warnAt: null, criticalAt: 99 }), quota('f', 50, { kind: 'refquota', warnAt: 40, criticalAt: null })];
+		const c = conditionsOf(on, { ...none, quotas });
+		expect(c.map((x) => [x.key, x.level])).toEqual([['quota:b:quota', 'warn'], ['quota:c:quota', 'bad'], ['quota:e:quota', 'bad'], ['quota:f:refquota', 'warn']]);
+		expect(c[0]!.title).toBe('b is at 80% of its quota');
+		expect(c[3]!.text).toMatch(/quota for the dataset itself/);
+	});
+
+	it('holds a reported quota until it is two points below its level', () => {
+		const held = new Map([['quota:a:quota', 'warn' as const]]);
+		expect(conditionsOf(on, { ...none, quotas: [quota('a', 78.5)] }, new Set(), held).map((x) => x.level)).toEqual(['warn']);
+		expect(conditionsOf(on, { ...none, quotas: [quota('a', 77)] }, new Set(), held)).toEqual([]);
+	});
+
+	it('leaves both alone when switched off', () => {
+		const events = { ...on.events, disks: false, quotas: false };
+		expect(conditionsOf({ ...on, events }, { ...none, disks: [disk('sda', 80)], quotas: [quota('a', 99)] })).toEqual([]);
+	});
+});
+
 describe('compose', () => {
 	const c = (title: string, level: 'warn' | 'bad' = 'bad') => ({ key: title, kind: 'space' as const, level, title, text: `${title}: details` });
 	it('puts one problem in the subject', () => {
@@ -136,9 +183,9 @@ describe('Notifier', () => {
 	let services: ServiceLike[];
 	let ready: boolean;
 	// the other kinds of event: quiet by default, filled in by the tests that need them
-	let extraSources: Pick<Sources, 'forecasts' | 'apps' | 'snapshotTasks' | 'network' | 'secretExpiresAt' | 'summary'>;
+	let extraSources: Pick<Sources, 'forecasts' | 'apps' | 'snapshotTasks' | 'network' | 'disks' | 'quotas' | 'secretExpiresAt' | 'summary'>;
 	// look the source up at each call, so a test can swap it after the notifier was made
-	const delegate = () => ({ forecasts: () => extraSources.forecasts(), apps: () => extraSources.apps(), snapshotTasks: () => extraSources.snapshotTasks(), network: () => extraSources.network(), secretExpiresAt: () => extraSources.secretExpiresAt(), summary: (n: number) => extraSources.summary(n) });
+	const delegate = () => ({ forecasts: () => extraSources.forecasts(), apps: () => extraSources.apps(), snapshotTasks: () => extraSources.snapshotTasks(), network: () => extraSources.network(), disks: () => extraSources.disks(), quotas: () => extraSources.quotas(), secretExpiresAt: () => extraSources.secretExpiresAt(), summary: (n: number) => extraSources.summary(n) });
 	let clock: number;
 	let notifier: Notifier;
 	const actor = { id: 'u', name: 'Kim' };
@@ -158,7 +205,7 @@ describe('Notifier', () => {
 		alerts = [];
 		services = [svc('cifs', true), svc('nfs', true)];
 		ready = true;
-		extraSources = { forecasts: () => [], apps: () => [], snapshotTasks: () => [], network: async () => null, secretExpiresAt: () => null, summary: async () => ({ host: 'file03', pools: [], attention: [], update: null, apps: [], nfsClients: null, problems: [] }) };
+		extraSources = { forecasts: () => [], apps: () => [], snapshotTasks: () => [], network: async () => null, disks: async () => [], quotas: async () => [], secretExpiresAt: () => null, summary: async () => ({ host: 'file03', pools: [], attention: [], update: null, apps: [], nfsClients: null, problems: [] }) };
 		clock = 1_000_000;
 		notifier = new Notifier({
 			store,
@@ -322,6 +369,53 @@ describe('Notifier', () => {
 		await tick();
 		await tick();
 		expect(sent).toHaveLength(1);
+	});
+
+	it('reports a hot disk and a nearly full quota once each, and says when they are back to normal', async () => {
+		const hot = (t: number): DiskFact[] => [{ pool: 'vault', name: 'sdb', model: null, type: 'HDD', temperature: t, readErrors: 0, writeErrors: 0, checksumErrors: 0 }];
+		extraSources.disks = async () => hot(40);
+		extraSources.quotas = async () => [{ dataset: 'vault/media', kind: 'quota', limit: 100, used: 50, warnAt: 80, criticalAt: 95 }];
+		await tick(); // recorded
+		extraSources.disks = async () => hot(52);
+		extraSources.quotas = async () => [{ dataset: 'vault/media', kind: 'quota', limit: 100, used: 97, warnAt: 80, criticalAt: 95 }];
+		await tick();
+		expect(sent).toEqual([]);
+		await tick();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.subject).toBe('[Remora] file03: 2 problems');
+		expect(sent[0]!.text).toMatch(/Disk sdb is at 52 °C/);
+		expect(sent[0]!.text).toMatch(/vault\/media is at 97% of its quota/);
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(1);
+		// 49 °C is below the line but not three degrees below it: still reported, not cleared
+		extraSources.disks = async () => hot(49);
+		extraSources.quotas = async () => [{ dataset: 'vault/media', kind: 'quota', limit: 100, used: 50, warnAt: 80, criticalAt: 95 }];
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(2);
+		expect(sent[1]!.subject).toBe('[Remora] file03: resolved: vault/media is at 97% of its quota');
+		extraSources.disks = async () => hot(40);
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(3);
+		expect(sent[2]!.subject).toBe('[Remora] file03: resolved: Disk sdb is at 52 °C');
+	});
+
+	it('does not conclude that a disk or quota problem is gone when they could not be read', async () => {
+		extraSources.disks = async () => [{ pool: 'vault', name: 'sdb', model: null, type: 'HDD', temperature: 60, readErrors: 0, writeErrors: 0, checksumErrors: 0 }];
+		extraSources.quotas = async () => [{ dataset: 'vault/media', kind: 'quota', limit: 100, used: 99, warnAt: 80, criticalAt: 95 }];
+		await tick(); // recorded
+		expect(Object.keys(store.active)).toEqual(expect.arrayContaining(['disk:sdb:temp', 'quota:vault/media:quota']));
+		extraSources.disks = async () => null;
+		extraSources.quotas = async () => {
+			throw new Error('busy');
+		};
+		await tick();
+		await tick();
+		await tick();
+		expect(sent).toEqual([]);
+		expect(Object.keys(store.active)).toEqual(expect.arrayContaining(['disk:sdb:temp', 'quota:vault/media:quota']));
 	});
 
 	it('does not conclude that a certificate or port problem is gone when the network could not be read', async () => {

@@ -7,7 +7,7 @@
  * whether there is one).
  */
 
-export const EVENT_KINDS = ['space', 'forecast', 'alerts', 'services', 'health', 'network', 'certificates', 'apps', 'tasks'] as const;
+export const EVENT_KINDS = ['space', 'forecast', 'alerts', 'services', 'health', 'network', 'certificates', 'apps', 'tasks', 'disks', 'quotas'] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const EVENT_LABELS: Record<EventKind, { label: string; hint: string }> = {
@@ -19,7 +19,9 @@ export const EVENT_LABELS: Record<EventKind, { label: string; hint: string }> = 
 	network: { label: 'Network link', hint: 'A port that has an address is down.' },
 	certificates: { label: 'Certificates', hint: 'A TrueNAS certificate ends within 30 days (red within 7), or the Entra client secret within 45 days (red within 14).' },
 	apps: { label: 'App updates', hint: 'An app has a newer version to install.' },
-	tasks: { label: 'Snapshot tasks', hint: 'A periodic snapshot task failed its last run.' }
+	tasks: { label: 'Snapshot tasks', hint: 'A periodic snapshot task failed its last run.' },
+	disks: { label: 'Disks', hint: 'A disk runs hot (hard disk from 50 °C, red from 55; SSD from 65, red from 70) or ZFS has counted read, write or checksum errors against it.' },
+	quotas: { label: 'Dataset quotas', hint: 'A dataset has used up to its quota warning level (80% unless the dataset sets another), red at its critical level (95%).' }
 };
 
 export const ALERT_LEVELS = ['WARNING', 'ERROR', 'CRITICAL'] as const;
@@ -71,7 +73,7 @@ export const DEFAULT_CONFIG: NotifyConfig = {
 	username: '',
 	from: '',
 	to: [],
-	events: { space: true, forecast: true, alerts: true, services: true, health: true, network: true, certificates: true, apps: true, tasks: true },
+	events: { space: true, forecast: true, alerts: true, services: true, health: true, network: true, certificates: true, apps: true, tasks: true, disks: true, quotas: true },
 	minAlertLevel: 'WARNING',
 	tellWhenCleared: true,
 	weekly: { enabled: false, day: 1, hour: 8, timezone: 'Europe/Copenhagen' }
