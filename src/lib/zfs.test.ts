@@ -89,7 +89,7 @@ describe('text helpers', () => {
 
 	it('writes the scrub schedule in words, with Sunday as 7 or 0', () => {
 		const s = scrubScheduleFrom({ enabled: true, threshold: 35, schedule: { minute: '00', hour: '00', dom: '*', month: '*', dow: '7' } });
-		expect(s).toEqual({ id: null, description: '', cron: { minute: '00', hour: '00', dom: '*', month: '*', dow: '7' }, enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
+		expect(s).toEqual({ id: null, description: '', cron: { minute: '0', hour: '0', dom: '*', month: '*', dow: '7' }, enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
 		expect(scrubScheduleText(s)).toBe('weekly on Sun at 00:00 (waits 35 days between scrubs)');
 		expect(scrubScheduleText({ ...s, enabled: false })).toMatch(/^Switched off/);
 		expect(scrubScheduleText(null)).toBe('No scrub scheduled');

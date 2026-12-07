@@ -220,10 +220,13 @@ export const DEFAULT_SCRUB_THRESHOLD = 35;
 export const MAX_SCRUB_THRESHOLD = 365;
 export const MAX_SCRUB_DESCRIPTION = 200;
 
-/** The five cron fields of a schedule as TrueNAS or a form gave it (day names become numbers, Sunday is 7). */
+/** Numbers without leading zeros, so TrueNAS's "00" and a form's 0 are the same thing when two schedules are compared. */
+const plain = (field: string) => field.replace(/\d+/g, (d) => String(Number(d)));
+
+/** The five cron fields of a schedule as TrueNAS or a form gave it (day names become numbers, Sunday is 7, "00" is 0). */
 export function toScrubCron(raw: unknown): ScrubCron {
 	const { minute, hour, dom, month, dow } = toTaskSchedule(raw);
-	return { minute, hour, dom, month, dow };
+	return { minute: plain(minute), hour: plain(hour), dom: plain(dom), month: plain(month), dow: plain(dow) };
 }
 
 /** Why a scrub schedule is wrong, or null. */

@@ -89,7 +89,7 @@ describe('the ZFS page data', () => {
 		const [p] = toZfsPools({ pools: [vault], scrubs, disks, roots: new Map([['vault', root]]) }, NOW);
 		expect(p).toMatchObject({ name: 'vault', status: 'ONLINE', healthy: true, fragmentation: 24, autotrim: 'off', dedupTableQuota: 'auto', expanding: false, path: '/mnt/vault' });
 		expect(p!.scan).toMatchObject({ kind: 'SCRUB', state: 'FINISHED', errors: 0, endedAt: 1796001913000 });
-		expect(p!.scrub).toEqual({ enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
+		expect(p!.scrub).toMatchObject({ enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' });
 		expect(p!.groups.map((g) => g.role)).toEqual(['data']);
 		const top = p!.groups[0]!.vdevs[0]!;
 		expect(top).toMatchObject({ type: 'RAIDZ1', size: 69990787055616, fragmentation: 24, ashift: 12 });

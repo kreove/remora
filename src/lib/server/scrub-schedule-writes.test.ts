@@ -79,6 +79,12 @@ describe('planScrubSchedule', () => {
 		expect(plan.target).toBe('scrub schedule of minivault (days between scrubs, on or off)');
 	});
 
+	it('does not count a leading zero from TrueNAS ("00") against the same number from a form as a change', () => {
+		const fromTrueNAS = toScrubScheduleState([{ id: 2, name: 'minivault' }], [{ id: 5, pool: 2, threshold: 35, description: '', schedule: { minute: '00', hour: '00', dom: '*', month: '*', dow: '7' }, enabled: true }], 'minivault')!;
+		expect(() => planScrubSchedule({ pool: 'minivault', schedule: parseScrubScheduleInput({ pool: 'minivault', schedule: SUNDAY }).schedule }, fromTrueNAS)).toThrow(/Nothing to change/);
+		expect(parseScrubScheduleInput({ pool: 'minivault', schedule: { minute: '05', hour: '03', dom: '*', month: '*', dow: '1-5' } }).schedule).toEqual({ minute: '5', hour: '3', dom: '*', month: '*', dow: '1-5' });
+	});
+
 	it('refuses an edit that changes nothing', () => {
 		expect(() => planScrubSchedule({ pool: 'minivault', threshold: 35, schedule: SUNDAY, enabled: true, description: '' }, state([existing]))).toThrow(/Nothing to change/);
 	});
