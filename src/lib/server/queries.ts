@@ -236,6 +236,11 @@ export function servicesQuery(): Params<'service.query'> {
 	return [[], { select: ['id', 'service', 'enable', 'state'], order_by: ['service'] }];
 }
 
+/** One service's state and boot setting, read fresh before it is started, stopped or restarted. */
+export function serviceStateQuery(service: string): Params<'service.query'> {
+	return [[['service', '=', service]], { select: ['service', 'state', 'enable'] }];
+}
+
 /** One pool's name, state and latest scan, read fresh before a scrub is started or stopped. */
 export function poolScanQuery(name: string): Params<'pool.query'> {
 	return [[['name', '=', name]], { select: ['name', 'status', 'scan'] }];

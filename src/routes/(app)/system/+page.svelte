@@ -1,10 +1,43 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let loading = $state(false);
+
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	// --- SMB and NFS only: start, stop, restart. The server checks the state again and the typed name for stop and restart. ---
+	const CONTROLLED = ['cifs', 'nfs'];
+	type Action = 'start' | 'stop' | 'restart';
+	let ask = $state<{ service: string; label: string; action: Action } | null>(null);
+	let typed = $state('');
+	let busy = $state(false);
+	let note = $state<{ ok: boolean; text: string } | null>(null);
+
+	function open(service: string, label: string, action: Action): void {
+		ask = { service, label, action };
+		typed = '';
+		note = null;
+	}
+
+	async function run(): Promise<void> {
+		if (!ask) return;
+		const { service, action, label } = ask;
+		busy = true;
+		const r = await postJson('/api/system/service', { service, action, confirm: typed });
+		busy = false;
+		ask = null;
+		const done = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted';
+		note = r.ok ? { ok: true, text: `${label} ${done}.` } : { ok: false, text: r.message };
+		await refresh();
+	}
 
 	async function refresh(): Promise<void> {
 		loading = true;
@@ -46,7 +79,7 @@
 		<h2>Services</h2>
 		<div class="scroll">
 			<table>
-				<thead><tr><th>Service</th><th>State</th><th>Starts at boot</th><th>Shares that need it</th><th></th></tr></thead>
+				<thead><tr><th>Service</th><th>State</th><th>Starts at boot</th><th>Shares that need it</th><th></th>{#if canWrite}<th></th>{/if}</tr></thead>
 				<tbody>
 					{#each system.services as s (s.name)}
 						<tr>
@@ -55,11 +88,46 @@
 							<td>{s.atBoot ? 'Yes' : 'No'}</td>
 							<td class="num">{s.sharesUsing || '–'}</td>
 							<td class="muted small">{s.note ?? ''}</td>
+							{#if canWrite}
+								<td class="acts">
+									{#if CONTROLLED.includes(s.name)}
+										{#if s.running}
+											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'restart')} disabled={busy}>Restart…</button>
+											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'stop')} disabled={busy}>Stop…</button>
+										{:else}
+											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'start')} disabled={busy}>Start…</button>
+										{/if}
+									{/if}
+								</td>
+							{/if}
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		</div>
+		{#if ask}
+			<div class="confirm" role="alertdialog" aria-label="Confirm">
+				{#if ask.action === 'start'}
+					<p>Start <strong>{ask.label}</strong>? It does not change whether it starts at boot.</p>
+				{:else}
+					<p>
+						{ask.action === 'stop' ? 'Stop' : 'Restart'} <strong>{ask.label}</strong>? Everyone connected to it is disconnected{ask.action === 'restart' ? ' and can reconnect in a moment' : ' until it is started again'}.
+						{#if ask.service === 'nfs'}
+							{system.nfsClients !== null ? `${system.nfsClients} NFS client${system.nfsClients === 1 ? ' is' : 's are'} connected now` : 'NFS clients are connected'}, among them the cluster nodes whose storage lives here and Remora's own Files page. They pause for as long as a minute and a half while the server takes connections back.
+						{:else}
+							Files that are open over SMB may lose unsaved changes.
+						{/if}
+						{ask.action === 'stop' ? 'Stopping does not change whether it starts at boot.' : ''}
+					</p>
+					<label>Type <code>{ask.service}</code> to confirm <input class="mono" bind:value={typed} autocomplete="off" spellcheck="false" aria-label="Service name" /></label>
+				{/if}
+				<div class="row">
+					<button type="button" onclick={run} disabled={busy || (ask.action !== 'start' && typed.trim() !== ask.service)}>{busy ? 'Working…' : ask.action === 'start' ? 'Start' : ask.action === 'stop' ? 'Stop' : 'Restart'}</button>
+					<button type="button" onclick={() => (ask = null)} disabled={busy}>Cancel</button>
+				</div>
+			</div>
+		{/if}
+		{#if note}<p class="small {note.ok ? 'muted' : 'err'}" role="status">{note.text}</p>{/if}
 		{#if system.nfsClients !== null}<p class="muted small">{system.nfsClients} NFS client{system.nfsClients === 1 ? ' is' : 's are'} connected right now.</p>{/if}
 	</section>
 
@@ -172,6 +240,33 @@
 	td.num {
 		text-align: right;
 		font-variant-numeric: tabular-nums;
+	}
+	.acts {
+		white-space: nowrap;
+		text-align: right;
+	}
+	.acts button {
+		padding: 0.2rem 0.6rem;
+		font-size: 0.8rem;
+	}
+	.confirm {
+		display: grid;
+		gap: 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		padding: 0.8rem 1rem;
+	}
+	.confirm label {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.confirm .row {
+		display: flex;
+		gap: 0.5rem;
+	}
+	.err {
+		color: var(--bad);
 	}
 	.rawname {
 		margin-left: 0.4rem;

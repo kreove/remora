@@ -137,7 +137,12 @@ const WRITES = {
 	// Scrub (user's OK 2026-12-07; key role POOL_WRITE, the only role TrueNAS accepts for it: it would also allow pool create, export,
 	// destroy and disk replace/remove/detach, none of which is listed). Only ever [pool name, "START" | "STOP"], never PAUSE, on a
 	// pool just read from TrueNAS (see scrub-writes.ts). A started scrub is one long job.
-	'pool.scrub.scrub': { job: true, action: 'start or stop scrub' }
+	'pool.scrub.scrub': { job: true, action: 'start or stop scrub' },
+	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
+	// restricts them to cifs and nfs). service.update (boot setting), reload and every other service stay out.
+	'service.start': { job: false, action: 'start service' },
+	'service.stop': { job: false, action: 'stop service' },
+	'service.restart': { job: false, action: 'restart service' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

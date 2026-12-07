@@ -49,6 +49,7 @@ import {
 	smbSharesQuery,
 	scrubTasksQuery,
 	servicesQuery,
+	serviceStateQuery,
 	snapshotTasksQuery,
 	spaceDatasetsQuery,
 	taskRetentionQuery,
@@ -58,6 +59,7 @@ import {
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
+import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
 import { toSystem } from './system.ts';
 import type { SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
@@ -403,6 +405,11 @@ export class Hub {
 			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
 			problems
 		});
+	}
+
+	/** One service's state and boot setting, read fresh (before it is started, stopped or restarted). Null when TrueNAS has no such service. */
+	async serviceTarget(service: string): Promise<ServiceTarget | null> {
+		return toServiceTarget(await rpc(this.#requireClient(), 'service.query', serviceStateQuery(service)), service);
 	}
 
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
