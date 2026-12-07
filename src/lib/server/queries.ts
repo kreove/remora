@@ -133,6 +133,10 @@ export function taskRetentionQuery(id: number, data: Record<string, unknown>): P
 	return [id, data] as never;
 }
 
+export function taskDeleteRetentionQuery(id: number): Params<'pool.snapshottask.delete_will_change_retention_for'> {
+	return [id];
+}
+
 export function snapshotTasksQuery(): Params<'pool.snapshottask.query'> {
 	return [[], { select: [...SNAPSHOT_TASK_FIELDS], order_by: ['dataset'] }];
 }

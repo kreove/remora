@@ -52,6 +52,7 @@ import {
 	serviceStateQuery,
 	snapshotTasksQuery,
 	spaceDatasetsQuery,
+	taskDeleteRetentionQuery,
 	taskRetentionQuery,
 	upgradeSummaryQuery,
 	usersQuery,
@@ -681,6 +682,11 @@ export class Hub {
 	/** What changing task `id` this way would do to snapshots that already exist: change type → snapshot names. Changes nothing. */
 	taskRetention(id: number, data: Record<string, unknown>): Promise<Record<string, string[]>> {
 		return rpc(this.#requireClient(), 'pool.snapshottask.update_will_change_retention_for', taskRetentionQuery(id, data)) as Promise<Record<string, string[]>>;
+	}
+
+	/** What deleting task `id` would do to the snapshots it made: change type → snapshot names. Changes nothing. */
+	taskDeleteRetention(id: number): Promise<Record<string, string[]>> {
+		return rpc(this.#requireClient(), 'pool.snapshottask.delete_will_change_retention_for', taskDeleteRetentionQuery(id)) as Promise<Record<string, string[]>>;
 	}
 
 	/** Re-reads shares now, e.g. right after Remora changed one (push events follow too). */

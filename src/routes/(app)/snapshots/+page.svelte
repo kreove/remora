@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { formatBytes, formatRelative, zfsParsed } from '#lib/format.ts';
+	import TaskDelete from '#lib/components/TaskDelete.svelte';
 	import TaskEditor from '#lib/components/TaskEditor.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
@@ -157,6 +158,8 @@
 	let actionNote = $state<string | null>(null);
 	/** The periodic-task form: a task to change, or null for a new one; closed when undefined. */
 	let taskForm = $state<{ task: SnapshotTask | null } | undefined>();
+	/** The task being deleted, when its confirmation is open. */
+	let taskDelete = $state<SnapshotTask | undefined>();
 	let picked = $state.raw(new Set<string>());
 	let confirming = $state(false);
 	let openedFromUrl = false;
@@ -345,9 +348,9 @@
 <section>
 	<div class="browse-top">
 		<h2>Periodic snapshot tasks</h2>
-		{#if canWrite}<button type="button" class="new" onclick={() => { actionNote = null; taskForm = { task: null }; }}>New task…</button>{/if}
+		{#if canWrite}<button type="button" class="new" onclick={() => { actionNote = null; taskDelete = undefined; taskForm = { task: null }; }}>New task…</button>{/if}
 	</div>
-	{#if actionNote && !taskForm}<p class="notice ok-text" role="status">{actionNote}</p>{/if}
+	{#if actionNote && !taskForm && !taskDelete}<p class="notice ok-text" role="status">{actionNote}</p>{/if}
 	{#if taskForm}
 		{#key taskForm}
 			<TaskEditor
@@ -356,6 +359,18 @@
 				onclose={() => (taskForm = undefined)}
 				ondone={(message) => {
 					taskForm = undefined;
+					actionNote = message;
+				}}
+			/>
+		{/key}
+	{/if}
+	{#if taskDelete}
+		{#key taskDelete.id}
+			<TaskDelete
+				task={taskDelete}
+				onclose={() => (taskDelete = undefined)}
+				ondone={(message) => {
+					taskDelete = undefined;
 					actionNote = message;
 				}}
 			/>
@@ -371,7 +386,8 @@
 						<button type="button" class="link mono" onclick={() => select(String(task.dataset))}>{task.dataset}</button>
 						{#if task.recursive}<span class="muted small">and children{#if task.exclude?.length}, except {task.exclude.join(', ')}{/if}</span>{/if}
 						{#if !task.enabled}<span class="badge warn">disabled</span>{/if}
-						{#if canWrite}<button type="button" class="link-btn" onclick={() => { actionNote = null; taskForm = { task }; }} aria-label="Change the task for {task.dataset}">Edit</button>{/if}
+						{#if canWrite}<button type="button" class="link-btn" onclick={() => { actionNote = null; taskDelete = undefined; taskForm = { task }; }} aria-label="Change the task for {task.dataset}">Edit</button>
+							<button type="button" class="link-btn" onclick={() => { actionNote = null; taskForm = undefined; taskDelete = task; }} aria-label="Delete the task for {task.dataset}">Delete…</button>{/if}
 					</span>
 					<span>{describeSchedule(task.schedule)}</span>
 					<span>{describeLifetime(task.lifetime_value, task.lifetime_unit)}</span>

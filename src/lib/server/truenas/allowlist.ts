@@ -50,6 +50,7 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'catalog.get_app_details',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
+	'pool.snapshottask.delete_will_change_retention_for',
 	// the ZFS page (read-only): when each pool is scrubbed, which disk is which (model, size, type: never serial numbers, see DISK_FIELDS) and how warm they are
 	'pool.scrub.query',
 	'disk.query',
@@ -108,11 +109,14 @@ const WRITES = {
 	// with the snapshot and the new dataset's name, never dataset_properties (see snapshot-writes.ts). promote
 	// stays unlisted, so a clone stays tied to its snapshot.
 	'pool.snapshot.clone': { job: false, action: 'clone snapshot' },
-	// Periodic snapshot tasks (user's OK 2026-12-06: create and edit; key role SNAPSHOT_TASK_WRITE, which would also allow delete and
-	// run: neither is listed). An edit can change when snapshots are removed, so snapshot-task-writes.ts keeps existing removal dates
+	// Periodic snapshot tasks (user's OK 2026-12-06: create and edit; 2026-12-07: delete; key role SNAPSHOT_TASK_WRITE, which would also
+	// allow run: not listed). An edit can change when snapshots are removed, so snapshot-task-writes.ts keeps existing removal dates
 	// fixed unless TrueNAS has said what would change and the caller accepted it.
 	'pool.snapshottask.create': { job: false, action: 'create snapshot task' },
 	'pool.snapshottask.update': { job: false, action: 'change snapshot task' },
+	// Delete sends only the task id and fixate_removal_date (default true: existing snapshots keep their removal dates). It deletes
+	// no snapshot itself (see snapshot-task-writes.ts).
+	'pool.snapshottask.delete': { job: false, action: 'delete snapshot task' },
 	// Accounts (user's OK 2026-12-05: create, edit, delete users; key role ACCOUNT_WRITE, which would also allow group.*,
 	// privilege.* and user shell/ssh/sudo/API-key changes: none of those are listed, and user-writes.ts never sends them).
 	// Only login-less sharing accounts are ever touched (no roles, sudo, shell or SSH). Passwords never reach the audit log.

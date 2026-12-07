@@ -1,6 +1,6 @@
 /**
- * Creating and editing periodic snapshot tasks (user's OK 2026-12-06: create and edit; deleting and running a task are not
- * offered). A task takes snapshots on a schedule and deletes them again when their lifetime is over, so an edit can change
+ * Creating, editing and deleting periodic snapshot tasks (user's OK 2026-12-06: create and edit; 2026-12-07: delete; running a
+ * task is not offered). A task takes snapshots on a schedule and deletes them again when their lifetime is over, so an edit can change
  * which snapshots get deleted, in two different ways:
  *
  * - A task stops owning snapshots (a new naming schema, "datasets below" turned off, a dataset excluded): TrueNAS
@@ -297,4 +297,38 @@ export function createTask(writer: Writer, actor: Actor, plan: Plan<Record<strin
 
 export function updateTask(writer: Writer, actor: Actor, plan: UpdatePlan) {
 	return writer.run(actor, 'pool.snapshottask.update', plan.params as never, plan.target);
+}
+
+export interface DeleteTaskInput {
+	id: number;
+	/** The task's dataset, typed again by the caller. */
+	confirm: string;
+	/**
+	 * Snapshots the task made keep their removal dates and are still removed when those pass (true, the default), or stay until someone
+	 * deletes them by hand (false). Deleting a task removes no snapshot by itself either way.
+	 */
+	fixateRemovalDate: boolean;
+}
+
+export function parseDeleteTaskInput(raw: unknown): DeleteTaskInput {
+	const body = asObject(raw, ['id', 'confirm', 'fixateRemovalDate']);
+	return {
+		id: id(body.id, 'The task'),
+		confirm: typeof body.confirm === 'string' ? body.confirm.trim() : '',
+		fixateRemovalDate: body.fixateRemovalDate === undefined ? true : bool(body.fixateRemovalDate, 'fixateRemovalDate')
+	};
+}
+
+/** Deleting a task: sent as `[id, {fixate_removal_date}]` and nothing else. The caller types the task's dataset. */
+export function planDeleteTask(input: DeleteTaskInput, tasks: readonly SnapshotTask[]): Plan<[number, { fixate_removal_date: boolean }]> & { task: SnapshotTask } {
+	const task = tasks.find((t) => Number(t.id) === input.id);
+	if (!task) throw new Blocked('That snapshot task is no longer there. Reload the page.');
+	const dataset = String(task.dataset);
+	if (isProtectedDataset(dataset)) throw new Blocked('Remora leaves system datasets alone.');
+	if (input.confirm !== dataset) throw new Blocked(`Type the task's dataset, ${dataset}, to confirm.`);
+	return { params: [Number(task.id), { fixate_removal_date: input.fixateRemovalDate }], target: `snapshot task ${task.id} of ${dataset}`, task };
+}
+
+export function deleteTask(writer: Writer, actor: Actor, plan: ReturnType<typeof planDeleteTask>) {
+	return writer.run(actor, 'pool.snapshottask.delete', plan.params as never, plan.target);
 }

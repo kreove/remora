@@ -4,6 +4,9 @@ import { setAuditSink } from './audit.ts';
 import { InputError } from './shares.ts';
 import {
 	createTask,
+	deleteTask,
+	parseDeleteTaskInput,
+	planDeleteTask,
 	lifetimeHours,
 	parseCreateTaskInput,
 	parseUpdateTaskInput,
@@ -154,10 +157,14 @@ describe('retention answers', () => {
 });
 
 describe('the allowlist', () => {
-	it('allows create and update on the write connection, the preview on the read one, and not delete or run', () => {
+	it('allows create, update and delete on the write connection, the previews on the read one, and not run', () => {
 		expect(isWriteMethod('pool.snapshottask.create')).toBe(true);
 		expect(isWriteMethod('pool.snapshottask.update')).toBe(true);
-		for (const m of ['pool.snapshottask.delete', 'pool.snapshottask.run']) expect(isWriteMethod(m)).toBe(false);
+		expect(isWriteMethod('pool.snapshottask.delete')).toBe(true);
+		expect(isWriteMethod('pool.snapshottask.run')).toBe(false);
+		expect(isReadMethod('pool.snapshottask.delete_will_change_retention_for')).toBe(true);
+		expect(isWriteMethod('pool.snapshottask.delete_will_change_retention_for')).toBe(false);
+		expect(isReadMethod('pool.snapshottask.delete')).toBe(false);
 		expect(isReadMethod('pool.snapshottask.update_will_change_retention_for')).toBe(true);
 		expect(isReadMethod('pool.snapshottask.create')).toBe(false);
 		expect(isWriteMethod('pool.snapshottask.update_will_change_retention_for')).toBe(false);
@@ -176,6 +183,7 @@ describe('against a fake TrueNAS', () => {
 		server.apiKey = 'write-key';
 		server.handlers.set('pool.snapshottask.create', ([d]) => ({ id: 11, ...(d as object) }));
 		server.handlers.set('pool.snapshottask.update', ([i, d]) => ({ id: i, ...(d as object) }));
+		server.handlers.set('pool.snapshottask.delete', () => true);
 		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
 		conn.start();
 		await conn.waitUntilReady(2000);
@@ -197,6 +205,13 @@ describe('against a fake TrueNAS', () => {
 		expect(server.calls.at(-1)).toEqual({ method: 'pool.snapshottask.update', params: [7, { lifetime_value: 9, lifetime_unit: 'WEEK', fixate_removal_date: true }] });
 		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok', 'requested', 'ok']);
 		expect(audit.at(-1)).toContain('"target":"snapshot task 7 of minivault/remora-scratch (how long to keep)"');
+	});
+	it('deletes with exactly the id and the removal-date flag, and audits it', async () => {
+		const plan = planDeleteTask(parseDeleteTaskInput({ id: 7, confirm: 'minivault/remora-scratch' }), tasks);
+		await deleteTask(writer, actor, plan);
+		expect(server.calls.at(-1)).toEqual({ method: 'pool.snapshottask.delete', params: [7, { fixate_removal_date: true }] });
+		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
+		expect(audit.at(-1)).toContain('"target":"snapshot task 7 of minivault/remora-scratch"');
 	});
 	it('does not call TrueNAS when the audit entry cannot be written', async () => {
 		setAuditSink(() => {
@@ -233,5 +248,22 @@ describe('shortening a lifetime and summarising what a task would stop owning', 
 	it('converts lifetimes for comparison', () => {
 		expect(lifetimeHours(2, 'WEEK')).toBe(336);
 		expect(lifetimeHours(1, 'YEAR')).toBeGreaterThan(lifetimeHours(12, 'MONTH'));
+	});
+});
+
+describe('delete plan', () => {
+	it('needs the dataset of the task typed again, and refuses anything else', () => {
+		expect(() => planDeleteTask(parseDeleteTaskInput({ id: 7 }), tasks)).toThrow(Blocked);
+		expect(() => planDeleteTask(parseDeleteTaskInput({ id: 7, confirm: 'minivault' }), tasks)).toThrow("Type the task's dataset, minivault/remora-scratch, to confirm.");
+		expect(planDeleteTask(parseDeleteTaskInput({ id: 7, confirm: ' minivault/remora-scratch ' }), tasks).params).toEqual([7, { fixate_removal_date: true }]);
+	});
+	it('lets the snapshots keep their removal dates unless told otherwise', () => {
+		expect(planDeleteTask(parseDeleteTaskInput({ id: 8, confirm: 'vault', fixateRemovalDate: false }), tasks).params).toEqual([8, { fixate_removal_date: false }]);
+	});
+	it('refuses a task that is gone, a system dataset and unknown fields', () => {
+		expect(() => planDeleteTask(parseDeleteTaskInput({ id: 99, confirm: 'x' }), tasks)).toThrow(/no longer there/);
+		expect(() => planDeleteTask(parseDeleteTaskInput({ id: 3, confirm: 'boot-pool/.system' }), [task({ id: 3, dataset: 'boot-pool/.system' })])).toThrow(/system datasets/);
+		expect(() => parseDeleteTaskInput({ id: 7, confirm: 'a', force: true })).toThrow(InputError);
+		expect(() => parseDeleteTaskInput({ id: 'x' })).toThrow(InputError);
 	});
 });
