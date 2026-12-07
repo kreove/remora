@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { appMounts, isInternalMount } from '#lib/app-mounts.ts';
 	import { plainText } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -198,7 +199,7 @@
 	<span class="muted">
 		{live.apps.length} installed{upgradable ? ` · ${upgradable} with an upgrade` : ''}
 	</span>
-	{#if canWrite}<a class="install" href="/apps/install">Install an app…</a>{/if}
+	{#if canWrite}<a class="install" href={href('/apps/install')}>Install an app…</a>{/if}
 </div>
 
 {#each removals as r, i (i)}

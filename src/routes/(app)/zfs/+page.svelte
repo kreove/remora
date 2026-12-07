@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { invalidateAll } from '$app/navigation';
 	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
 	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
@@ -122,7 +123,7 @@
 				{#if pool.scan?.state === 'SCANNING'}<span class="badge info">{pool.scan.kind.toLowerCase()} {pool.scan.percentage !== null ? `${pool.scan.percentage.toFixed(0)}%` : 'running'}</span>{/if}
 				<span class="spacer"></span>
 				<span class="muted num" title="Raw disk space counts the parity disks; what can be written is less">
-					{#if left !== undefined && left !== null}<strong class="left"><a href="/space#pool-{pool.name}">{formatBytes(left)} left for data</a></strong>{' · '}{/if}{formatBytes(pool.allocated)} of {formatBytes(pool.size)} raw{left !== undefined && left !== null ? ', parity included' : ' used'}
+					{#if left !== undefined && left !== null}<strong class="left"><a href={href(`/space#pool-${pool.name}`)}>{formatBytes(left)} left for data</a></strong>{' · '}{/if}{formatBytes(pool.allocated)} of {formatBytes(pool.size)} raw{left !== undefined && left !== null ? ', parity included' : ' used'}
 				</span>
 			</div>
 			<div class="bar {usageTone(used)}" role="img" aria-label="{formatPercent(used * 100, 0)} full"><span style:width="{used * 100}%"></span></div>

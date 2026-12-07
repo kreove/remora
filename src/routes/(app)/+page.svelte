@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import { alertMessage, formatBytes, formatDuration, formatPercent, formatRate, formatRelative, toEpochMs } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -123,7 +124,7 @@
 		</div>
 		<Sparkline series={[{ values: series('arcHitPct'), color: 'var(--ok)', label: 'arc' }]} height={28} />
 	</article>
-	<a class="panel alerts-tile" href="/alerts">
+	<a class="panel alerts-tile" href={href('/alerts')}>
 		<h2>Alerts</h2>
 		<div class="big num">{live.activeAlerts.length}</div>
 		<div class="small">
@@ -146,7 +147,7 @@
 		{:else}
 			<p class="muted">No active alerts.</p>
 		{/each}
-		{#if live.activeAlerts.length > 6}<a href="/alerts">All {live.activeAlerts.length} alerts →</a>{/if}
+		{#if live.activeAlerts.length > 6}<a href={href('/alerts')}>All {live.activeAlerts.length} alerts →</a>{/if}
 	</article>
 	<article class="panel">
 		<h2>System</h2>

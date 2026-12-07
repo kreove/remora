@@ -74,6 +74,17 @@ describe('Writer', () => {
 		expect(lines.join('\n')).not.toContain('secret-ish-value');
 	});
 
+	it('puts the server on every audit entry when the writer belongs to a server other than the primary', async () => {
+		const writer = new Writer({ client: conn, authConfigured: true, server: 'nas2' });
+		await writer.run(actor, 'sharing.smb.update', [4, { enabled: false }], "SMB share 'media'");
+		const entries = lines.map((l) => JSON.parse(l.replace('[audit] ', '')));
+		expect(entries.map((e) => [e.outcome, e.server])).toEqual([['requested', 'nas2'], ['ok', 'nas2']]);
+		// the primary's entries carry no server, as before
+		lines.length = 0;
+		await new Writer({ client: conn, authConfigured: true }).run(actor, 'sharing.smb.update', [4, { enabled: true }], "SMB share 'media'");
+		expect(lines.join('\n')).not.toContain('"server"');
+	});
+
 	it('returns the job id of job methods', async () => {
 		const writer = new Writer({ client: conn, authConfigured: true });
 		const { jobId } = await writer.run(actor, 'app.stop', ['plex'], "app 'plex'");

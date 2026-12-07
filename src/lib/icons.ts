@@ -13,6 +13,10 @@ export const ICON_PATHS: Record<IconName, string[]> = {
 	overview: [box(3, 3, 7, 7, 1.5), box(14, 3, 7, 7, 1.5), box(3, 14, 7, 7, 1.5), box(14, 14, 7, 7, 1.5)],
 	// a stack of disks
 	datasets: ['M4 5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5', 'M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'],
+	// tiles of different sizes: all the servers at a glance
+	fleet: [box(3, 3, 8, 10, 1.5), box(13, 3, 8, 6, 1.5), box(13, 11, 8, 10, 1.5), box(3, 15, 8, 6, 1.5)],
+	// a plug: the connections to the servers
+	servers: ['M9 2v6', 'M15 2v6', 'M6 8h12v4a6 6 0 0 1-12 0z', 'M12 18v4'],
 	// a pie with a slice out
 	space: ['M21 12A9 9 0 1 1 12 3', 'M12 3v9h9'],
 	// layers

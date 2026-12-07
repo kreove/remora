@@ -55,6 +55,18 @@ silently. When the box starts offering a newer API version, Remora shows a notic
 you regenerate the types. (API versions only change when the API does: a 25.10.8 box
 still serves v25.10.5 as its newest.)
 
+## Several servers
+
+Remora can watch more than one TrueNAS server. The server in `TRUENAS_HOST` (with `TRUENAS_API_KEY` and `TRUENAS_WRITE_API_KEY`) is the primary and works as before: every address without a server in it is the primary. With `REMORA_SERVERS_FILE` set, admins add others on the **Servers** page: a name, the host, the server's certificate fingerprint (Remora can read it for you to compare with the one in TrueNAS) and a read-only API key, plus an optional write key if Remora should make changes there. Before saving, Remora logs in with the keys and shows who they are and what they can do, and warns about a read key that can change things.
+
+- **Switching:** a picker in the header (shown when there are several servers) opens the same page for another server. Other servers' pages are at `/s/<id>/…`, and each tab stays on its own server, so a change can never land on the wrong one.
+- **All servers:** a page that shows every server's pools, alerts and what deserves a look side by side, and notices about the servers you are not looking at appear at the top of every page.
+- **Alerts and the weekly summary** cover every server with one set of mail settings; each message names its server. A newly added server's first check only records what is already wrong.
+- **Audit:** changes made on a server other than the primary are marked with the server.
+- **Only the primary** has the Files page (it works through NFS mounts of that server's datasets) and the writable list.
+- A server has to offer the API version Remora is built for (shown on the Servers page when it does not).
+- All servers share Remora's sign-in and its admin group.
+
 ## Making changes
 
 Reads and writes use **two separate API keys**. The read-only key (`TRUENAS_API_KEY`) belongs to a
@@ -182,6 +194,7 @@ meets the `restricted` Pod Security level.
 | `REMORA_FILES_EXPORT_HOSTS` | optional | Comma-separated hosts (the cluster nodes). With it set, a dataset that is not on the Files page gets a "Create read-only export" button in the dataset editor: a read-only NFS share on its own path for exactly these hosts, no user mapping. Wildcards are refused. Unset: Remora shows what is missing but makes no exports. The pod mounts the dataset by itself once it is exported (NFS 4.2 mirror mounts under the two pool-root volumes), so nothing else is needed. |
 | `REMORA_SETTINGS_FILE` | optional | Remora's own settings, one JSON file on a persistent volume (e.g. `/data/settings.json`). With it set, the Files page changes only the datasets on the **writable list**, which admins edit in the dataset editor ("Files page" section: writable, and whether the datasets below it count). The list only narrows what the mounts and the file server already allow; a read-only mount still wins. Changes are audited. Unset: the mounts alone decide. |
 | `REMORA_FILES_WRITABLE_SEED` | optional | The writable list on the very first start, before the settings file exists: dataset names separated by commas, a trailing `*` meaning "and the datasets below" (e.g. `minivault/remora-scratch,vault/media*`). Ignored once the file exists. |
+| `REMORA_SERVERS_FILE` | optional | Further TrueNAS servers, added on the Servers page, kept in one JSON file on a persistent volume (e.g. `/data/servers.json`, mode 0600): each server's name, host, pinned certificate fingerprint and API keys (the keys are never shown again). Unset: only the server in `TRUENAS_HOST`. See [Several servers](#several-servers). |
 | `REMORA_SPACE_FILE` | optional | One JSON line per recorded sample of pool and dataset usage (e.g. `/data/space.jsonl` on a persistent volume), taken every 6 hours and kept for 400 days. It feeds the Space page's growth and forecast. Unset: kept in memory only and lost on restart. |
 | `REMORA_NOTIFY_FILE` | optional | The email notification settings, including the SMTP password, in one JSON file (mode 0600, e.g. `/data/notify.json` on a persistent volume). Unset: the Notifications page says notifications are not set up. |
 | `REMORA_DEV_USER` | no | Dev server only: act as a signed-in admin without an identity provider. |

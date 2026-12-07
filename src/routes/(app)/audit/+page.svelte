@@ -10,7 +10,7 @@
 	const entries = $derived.by(() => {
 		const q = filter.trim().toLowerCase();
 		if (!q) return data.entries;
-		return data.entries.filter((e) => `${e.user.name} ${e.action} ${e.target} ${e.outcome} ${e.method}`.toLowerCase().includes(q));
+		return data.entries.filter((e) => `${e.user.name} ${e.action} ${e.target} ${e.outcome} ${e.method} ${e.server ?? ''}`.toLowerCase().includes(q));
 	});
 
 	function tone(outcome: string): Tone {
@@ -51,7 +51,7 @@
 			<span title={new Date(e.at).toLocaleString()}>{formatRelative(Date.parse(e.at))}</span>
 			<span class="ellipsis" title={e.user.id}>{e.user.name}</span>
 			<span class="ellipsis" title={e.method}>{e.action}</span>
-			<span class="ellipsis" title={e.target}>{e.target}{#if e.jobId !== undefined}<span class="muted small"> · job {e.jobId}</span>{/if}</span>
+			<span class="ellipsis" title={e.server ? `${e.target} (server ${e.server})` : e.target}>{#if e.server}<span class="badge info" title="The TrueNAS server this was done on">{e.server}</span> {/if}{e.target}{#if e.jobId !== undefined}<span class="muted small"> · job {e.jobId}</span>{/if}</span>
 			<span class="outcome">
 				<span class="badge {tone(e.outcome)}">{e.outcome}</span>
 				{#if e.error}<span class="muted small ellipsis" title={e.error}>{e.error}</span>{/if}

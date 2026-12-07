@@ -7,12 +7,14 @@ import { error, json } from '@sveltejs/kit';
 import { requireAdmin } from '#lib/server/auth/require.ts';
 import { describeAccess, parseExportHosts } from '#lib/server/files-access.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getExportSettings, getFiles, getHub, getSettings } from '#lib/server/instance.ts';
+import { getExportSettings, getFiles, getHub, getSettings, primaryOnly } from '#lib/server/instance.ts';
 import { coverage } from '#lib/writable.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
 	requireAdmin(event);
+	const other = primaryOnly();
+	if (other) error(404, other);
 	const name = event.url.searchParams.get('name')?.trim();
 	if (!name) error(400, 'name is required');
 	const hub = await getHub();

@@ -49,6 +49,8 @@ export interface WriterOptions {
 	authConfigured: boolean;
 	/** Why there is no client, for the UI. */
 	reason?: string;
+	/** The id of the server this writer changes, put on every audit entry. Left out for the primary server. */
+	server?: string;
 }
 
 /** Records an outcome. If the audit file fails here, the entry is still on stdout and in memory, and further changes are refused. */
@@ -64,7 +66,7 @@ function record(entry: Omit<AuditEntry, 'at'>): void {
 const JOB_WATCH_MS = 6 * 3600_000;
 
 interface WatchedJob {
-	base: { user: Actor; method: string; action: string; target: string };
+	base: { user: Actor; method: string; action: string; target: string; server?: string };
 	at: number;
 }
 
@@ -126,7 +128,7 @@ export class Writer {
 	): Promise<{ result: Result<M>; jobId?: number }> {
 		const spec = WRITE_METHODS.get(method);
 		if (!spec) throw new WriteRefused(`${method} is not a write method`);
-		const base = { user: actor, method, action: spec.action, target };
+		const base = { user: actor, method, action: spec.action, target, ...(this.#opts.server ? { server: this.#opts.server } : {}) };
 		const available = this.availability();
 		if (!available.enabled) {
 			record({ ...base, outcome: 'refused', error: available.reason });

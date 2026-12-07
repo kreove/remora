@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -104,7 +105,7 @@
 			<div class="row smb" role="row">
 				<span class="name">{share.name}{#if !share.browsable}<span class="badge" title="Hidden from network browsing">hidden</span>{/if}</span>
 				<span class="mono path" title={share.path}>
-					{#if ds}<a href="/datasets?q={encodeURIComponent(ds)}">{share.path}</a>{:else}{share.path}{/if}
+					{#if ds}<a href={href(`/datasets?q=${encodeURIComponent(ds)}`)}>{share.path}</a>{:else}{share.path}{/if}
 				</span>
 				<span class="state">
 					{#if canWrite}
@@ -137,7 +138,7 @@
 			{@const ds = datasetOf(String(share.path))}
 			<div class="row nfs" role="row">
 				<span class="mono path" title={share.path}>
-					{#if ds}<a href="/datasets?q={encodeURIComponent(ds)}">{share.path}</a>{:else}{share.path}{/if}
+					{#if ds}<a href={href(`/datasets?q=${encodeURIComponent(ds)}`)}>{share.path}</a>{:else}{share.path}{/if}
 					{#if share.aliases?.length}<span class="muted small"> as {share.aliases.join(', ')}</span>{/if}
 				</span>
 				<span class="state">

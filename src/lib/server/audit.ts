@@ -20,6 +20,8 @@ export interface AuditEntry {
 	/** Stable user id (Entra object id) and display name. */
 	user: { id: string; name: string };
 	method: string;
+	/** The id of the TrueNAS server the change was made on; left out for the primary server and for Remora's own settings. */
+	server?: string;
 	action: string;
 	/** Human-readable object, e.g. "SMB share 'media' (id 4)". */
 	target: string;

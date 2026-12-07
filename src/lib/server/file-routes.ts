@@ -3,10 +3,12 @@ import { error, json, type RequestEvent } from '@sveltejs/kit';
 import { MAX_ITEMS, normalizePath, PathError } from '../files.ts';
 import type { Conflict } from './files.ts';
 import { FileError } from './files.ts';
-import { getFiles } from './instance.ts';
+import { getFiles, primaryOnly } from './instance.ts';
 import type { FileOps } from './file-ops.ts';
 
 export async function filesOr503(): Promise<FileOps> {
+	const other = primaryOnly();
+	if (other) error(404, other);
 	const ops = await getFiles();
 	if (!ops) error(503, 'The Files page is not set up: REMORA_FILES_ROOT is not set, or the folder can not be opened.');
 	return ops;

@@ -82,6 +82,11 @@ export const variables = defineEnvVars({
 		description:
 			'File Remora keeps the email notification settings in (e.g. /data/notify.json), on a persistent volume: the mail server, who gets the messages, and the SMTP password (mode 0600, never shown again). Unset: the Notifications page says notifications are not set up.'
 	},
+	REMORA_SERVERS_FILE: {
+		schema: optional,
+		description:
+			'File Remora keeps the extra TrueNAS servers in (e.g. /data/servers.json), on a persistent volume: each one added on the Servers page with its host, certificate fingerprint and API keys (mode 0600, the keys are never shown again). The server in TRUENAS_HOST is always there and is not in this file. Unset: only that one server.'
+	},
 	REMORA_SPACE_FILE: {
 		schema: optional,
 		description:

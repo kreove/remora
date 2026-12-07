@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { aclProblems, defaultValues, pruned, validate, type Problem, type Values } from '#lib/app-schema.ts';
@@ -125,7 +126,7 @@
 
 <div class="top">
 	<h1>{details?.title ?? appName}</h1>
-	<a href="/apps/install">← Catalog</a>
+	<a href={href('/apps/install')}>← Catalog</a>
 </div>
 
 {#if loadError}
@@ -197,12 +198,12 @@
 					<h2>Installing {name}</h2>
 					{#if jobState === 'SUCCESS'}
 						<p class="ok small">{name} is installed. TrueNAS is starting it.</p>
-						<div class="buttons"><a href="/apps#app-{name}">Go to the app</a></div>
+						<div class="buttons"><a href={href(`/apps#app-${name}`)}>Go to the app</a></div>
 					{:else if jobState === 'FAILED' || jobState === 'ABORTED'}
 						<p class="error small"><strong>The install {jobState === 'ABORTED' ? 'was stopped' : 'failed'}.</strong> Nothing of {name} should be left running; check the Apps page.</p>
 						{#if job?.error}<pre class="joberror small">{String(job.error)}</pre>{/if}
 						<div class="buttons">
-							<a href="/apps">Apps</a>
+							<a href={href('/apps')}>Apps</a>
 							<button type="button" class="primary" onclick={again}>Back to the form</button>
 						</div>
 					{:else}
@@ -251,7 +252,7 @@
 			{/if}
 
 			<div class="buttons" hidden={started}>
-				<a href="/apps/install">Cancel</a>
+				<a href={href('/apps/install')}>Cancel</a>
 				<button type="submit" class="primary" disabled={reviewing || !canWrite}>{reviewing ? 'Checking…' : 'Review…'}</button>
 			</div>
 		</form>

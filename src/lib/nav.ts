@@ -5,6 +5,7 @@
 
 export type IconName =
 	| 'overview'
+	| 'fleet'
 	| 'datasets'
 	| 'space'
 	| 'zfs'
@@ -17,6 +18,7 @@ export type IconName =
 	| 'system'
 	| 'network'
 	| 'apps'
+	| 'servers'
 	| 'users'
 	| 'notifications'
 	| 'audit';
@@ -41,8 +43,10 @@ export interface NavGroup {
 export interface NavContext {
 	/** The Files page needs REMORA_FILES_ROOT. */
 	filesEnabled: boolean;
-	/** Users, Notifications and Audit are for admins. */
+	/** Users, Servers, Notifications and Audit are for admins. */
 	isAdmin: boolean;
+	/** More than one TrueNAS server is connected: then there is a page that shows all of them. */
+	multiServer?: boolean;
 	/** Badge counts by page address; a page not listed has none. */
 	badges?: Readonly<Record<string, number>>;
 }
@@ -51,11 +55,18 @@ interface Def {
 	href: string;
 	label: string;
 	icon: IconName;
-	needs?: 'files' | 'admin';
+	needs?: 'files' | 'admin' | 'multi';
 }
 
 const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly Def[] }> = [
-	{ id: 'main', label: null, items: [{ href: '/', label: 'Overview', icon: 'overview' }] },
+	{
+		id: 'main',
+		label: null,
+		items: [
+			{ href: '/', label: 'Overview', icon: 'overview' },
+			{ href: '/fleet', label: 'All servers', icon: 'fleet', needs: 'multi' }
+		]
+	},
 	{
 		id: 'storage',
 		label: 'Storage',
@@ -90,6 +101,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 		id: 'admin',
 		label: 'Admin',
 		items: [
+			{ href: '/servers', label: 'Servers', icon: 'servers', needs: 'admin' },
 			{ href: '/users', label: 'Users', icon: 'users', needs: 'admin' },
 			{ href: '/notifications', label: 'Notifications', icon: 'notifications', needs: 'admin' },
 			{ href: '/audit', label: 'Audit', icon: 'audit', needs: 'admin' }
@@ -105,7 +117,7 @@ export function buildNav(ctx: NavContext): NavGroup[] {
 	const out: NavGroup[] = [];
 	for (const g of GROUPS) {
 		const items: NavEntry[] = g.items
-			.filter((d) => (d.needs === 'files' ? ctx.filesEnabled : d.needs === 'admin' ? ctx.isAdmin : true))
+			.filter((d) => (d.needs === 'files' ? ctx.filesEnabled : d.needs === 'admin' ? ctx.isAdmin : d.needs === 'multi' ? ctx.multiServer === true : true))
 			.map((d) => ({ href: d.href, label: d.label, icon: d.icon, badge: count(ctx.badges?.[d.href]) }));
 		if (items.length) out.push({ id: g.id, label: g.label, items, badge: items.reduce((n, i) => n + i.badge, 0) });
 	}

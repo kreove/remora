@@ -248,7 +248,11 @@
 {#if !data.configured}
 	<h1>Files</h1>
 	<div class="panel notice">
-		<p>The file browser is not set up. Set <code>REMORA_FILES_ROOT</code> to the folder that holds the mounted datasets (see the README), then restart Remora.</p>
+		{#if data.otherServer}
+			<p>The file browser works on the datasets of the primary server, which Remora has mounted over NFS. It does not exist for this server. Switch to the primary server to use it.</p>
+		{:else}
+			<p>The file browser is not set up. Set <code>REMORA_FILES_ROOT</code> to the folder that holds the mounted datasets (see the README), then restart Remora.</p>
+		{/if}
 	</div>
 {:else}
 	<div

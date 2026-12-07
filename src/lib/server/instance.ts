@@ -15,6 +15,7 @@ import {
 	REMORA_FILES_ROOT,
 	REMORA_FILES_WRITABLE_SEED,
 	REMORA_NOTIFY_FILE,
+	REMORA_SERVERS_FILE,
 	REMORA_SETTINGS_FILE,
 	REMORA_SPACE_FILE,
 	REMORA_FIXTURES,
@@ -26,16 +27,19 @@ import {
 	TRUENAS_WRITE_API_KEY
 } from '$app/env/private';
 import { dev } from '$app/env';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
+import { PRIMARY_ID, type ServerInfo } from '../servers.ts';
 import { auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
+import { currentServerId } from './context.ts';
+import { ServersStore, type StoredServer } from './servers-store.ts';
 import { parseExpiryDate } from '../secret.ts';
 import { parseAuthConfig } from './auth/config.ts';
 import { AuthService } from './auth/service.ts';
 import { FileOps } from './file-ops.ts';
 import { SettingsStore } from './settings.ts';
 import { sendMail } from './notify-mail.ts';
-import { NotifyStore } from './notify-store.ts';
+import { NotifyStore, type NotifyState } from './notify-store.ts';
 import { Notifier } from './notifier.ts';
 import { SpaceHistory } from './space-history.ts';
 import { checkWritable } from '../writable.ts';
@@ -51,8 +55,15 @@ import { Writer } from './writer.ts';
 const log = (m: string) => consoleLogger.info(m);
 
 export interface Services {
+	/** The server's id: `primary` for the one from the environment. */
+	id: string;
 	hub: Hub;
 	writer: Writer;
+}
+
+/** A request asked for a server that is not (or no longer) in the list. */
+export class UnknownServer extends Error {
+	override name = 'UnknownServer';
 }
 
 function createAuth(): AuthService {
@@ -78,8 +89,56 @@ function setUpAudit(): void {
 	else log(`audit log: ${status.path}`);
 }
 
-async function createServices(auth: AuthService): Promise<Services> {
-	setUpAudit();
+/** Where a server's space history is kept: the primary's in the configured file, the others' beside it. */
+function spaceFileFor(id: string): string | undefined {
+	if (!REMORA_SPACE_FILE) return undefined;
+	return id === PRIMARY_ID ? REMORA_SPACE_FILE : join(dirname(REMORA_SPACE_FILE), `space-${id}.jsonl`);
+}
+
+/** Connects to one TrueNAS server: a read connection, and a write connection when there is a write key and sign-in works. */
+function startLive(id: string, cfg: ReturnType<typeof parseConfig>, writeKey: string | undefined | null, auth: AuthService, spaceHistory: SpaceHistory): Services {
+	const tag = id === PRIMARY_ID ? '' : `[${id}] `;
+	const url = apiUrl(cfg.host, API_VERSION);
+	const client = new TrueNASConnection({ url, apiKey: cfg.apiKey, tls: cfg.tls, ...(tag ? { logger: { ...consoleLogger, info: (m) => consoleLogger.info(`${tag}${m}`), warn: (m) => consoleLogger.warn(`${tag}${m}`), error: (m) => consoleLogger.error(`${tag}${m}`) } } : {}) });
+	log(`${tag}connecting to wss://${cfg.host}/api/${API_VERSION}`);
+
+	// The write connection only exists with a write key AND working sign-in.
+	let writeClient: TrueNASConnection | null = null;
+	let reason: string | undefined;
+	if (!writeKey) reason = id === PRIMARY_ID ? 'No write key is configured (TRUENAS_WRITE_API_KEY), so Remora is read-only.' : 'No write key is set for this server, so Remora is read-only here.';
+	else if (!auth.writesPossible) reason = 'Changes need sign-in, which is not configured.';
+	else {
+		writeClient = new TrueNASConnection({
+			url,
+			apiKey: writeKey,
+			tls: cfg.tls,
+			isMethodAllowed: isWriteMethod,
+			allowlistName: 'write',
+			logger: { ...consoleLogger, info: (m) => consoleLogger.info(`${tag}write connection: ${m}`) }
+		});
+	}
+	const writer = new Writer({ client: writeClient, authConfigured: auth.writesPossible, ...(reason ? { reason } : {}), ...(id === PRIMARY_ID ? {} : { server: id }) });
+	const hub = new Hub({
+		client,
+		mode: 'live',
+		host: cfg.host,
+		currentApiVersion: async () => (await fetchApiVersions(cfg.host, cfg.tls)).current,
+		writeAvailability: () => writer.availability(),
+		onJobUpdate: (job) => writer.observeJob(job),
+		jobsClient: writeClient,
+		spaceHistory,
+		log
+	});
+	if (writeClient) {
+		writeClient.on('state', () => hub.refreshStatus());
+		writeClient.on('problem', () => hub.refreshStatus());
+		writeClient.start();
+	}
+	return { id, hub, writer };
+}
+
+/** The server from the environment (TRUENAS_HOST and the keys beside it), or recorded fixtures, or nothing when it is not configured. */
+async function createPrimary(auth: AuthService): Promise<Services> {
 	const spaceHistory = await SpaceHistory.open(REMORA_SPACE_FILE, log);
 	if (REMORA_SPACE_FILE) log(`space history: ${REMORA_SPACE_FILE} (${spaceHistory.samples().length} samples)`);
 	if (REMORA_FIXTURES) {
@@ -95,68 +154,199 @@ async function createServices(auth: AuthService): Promise<Services> {
 			spaceHistory,
 			log
 		});
-		return { hub, writer };
+		return { id: PRIMARY_ID, hub, writer };
 	}
 	try {
 		const cfg = parseConfig({ TRUENAS_HOST, TRUENAS_API_KEY, TRUENAS_TLS_FINGERPRINT, TRUENAS_TLS_INSECURE });
 		if (cfg.tls.insecure) consoleLogger.warn('TLS certificate verification is OFF (TRUENAS_TLS_INSECURE)');
-		const url = apiUrl(cfg.host, API_VERSION);
-		const client = new TrueNASConnection({ url, apiKey: cfg.apiKey, tls: cfg.tls });
-		log(`connecting to wss://${cfg.host}/api/${API_VERSION}`);
-
-		// The write connection only exists with a write key AND working sign-in.
-		let writeClient: TrueNASConnection | null = null;
-		let reason: string | undefined;
-		if (!TRUENAS_WRITE_API_KEY) reason = 'No write key is configured (TRUENAS_WRITE_API_KEY), so Remora is read-only.';
-		else if (!auth.writesPossible) reason = 'Changes need sign-in, which is not configured.';
-		else {
-			writeClient = new TrueNASConnection({
-				url,
-				apiKey: TRUENAS_WRITE_API_KEY,
-				tls: cfg.tls,
-				isMethodAllowed: isWriteMethod,
-				allowlistName: 'write',
-				logger: { ...consoleLogger, info: (m) => consoleLogger.info(`write connection: ${m}`) }
-			});
-		}
-		const writer = new Writer({ client: writeClient, authConfigured: auth.writesPossible, ...(reason ? { reason } : {}) });
-		const hub = new Hub({
-			client,
-			mode: 'live',
-			host: cfg.host,
-			currentApiVersion: async () => (await fetchApiVersions(cfg.host, cfg.tls)).current,
-			writeAvailability: () => writer.availability(),
-			onJobUpdate: (job) => writer.observeJob(job),
-			jobsClient: writeClient,
-			spaceHistory,
-			log
-		});
-		if (writeClient) {
-			writeClient.on('state', () => hub.refreshStatus());
-			writeClient.on('problem', () => hub.refreshStatus());
-			writeClient.start();
-		}
-		return { hub, writer };
+		return startLive(PRIMARY_ID, cfg, TRUENAS_WRITE_API_KEY, auth, spaceHistory);
 	} catch (err) {
 		const message = (err as Error).message;
 		consoleLogger.warn(message);
 		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: message });
 		const hub = new Hub({ client: null, mode: 'unconfigured', host: TRUENAS_HOST ?? null, configError: message, log });
-		return { hub, writer };
+		return { id: PRIMARY_ID, hub, writer };
 	}
 }
 
-const KEY = Symbol.for('remora.services');
+/** A server added on the Servers page. A bad setting does not stop the others: it shows up as that server's connection problem. */
+async function createExtra(spec: StoredServer, auth: AuthService): Promise<Services> {
+	const spaceHistory = await SpaceHistory.open(spaceFileFor(spec.id), log);
+	try {
+		const cfg = parseConfig({ TRUENAS_HOST: spec.host, TRUENAS_API_KEY: spec.readKey, TRUENAS_TLS_FINGERPRINT: spec.fingerprint || undefined });
+		return startLive(spec.id, cfg, spec.writeKey, auth, spaceHistory);
+	} catch (err) {
+		const message = (err as Error).message;
+		consoleLogger.warn(`[${spec.id}] ${message}`);
+		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: message, server: spec.id });
+		const hub = new Hub({ client: null, mode: 'unconfigured', host: spec.host, configError: message, log });
+		return { id: spec.id, hub, writer };
+	}
+}
+
+/** Everything that exists once per process: sign-in, the list of servers and the services of each. */
+interface Registry {
+	auth: AuthService;
+	store: ServersStore | null;
+	/** The primary first, then the added servers in the order they were added. */
+	entries: Map<string, { stored: StoredServer | null; services: Promise<Services> }>;
+	/** Called after the set of servers changed (the notification watchers follow it). */
+	listeners: Array<() => Promise<void>>;
+	syncing: Promise<unknown>;
+}
+
+const KEY = Symbol.for('remora.registry');
 const AUTH_KEY = Symbol.for('remora.auth');
 const FILES_KEY = Symbol.for('remora.files');
 const SETTINGS_KEY = Symbol.for('remora.settings');
 const NOTIFY_KEY = Symbol.for('remora.notify');
-type Global = typeof globalThis & { [KEY]?: Promise<Services>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null>; [NOTIFY_KEY]?: Promise<NotifyHandle | null> };
+type Global = typeof globalThis & { [KEY]?: Promise<Registry>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null>; [NOTIFY_KEY]?: Promise<NotifyHandle | null> };
 
-/** The email notification settings and the watcher that uses them. */
+async function stopServices(services: Promise<Services>): Promise<void> {
+	const s = await services;
+	await Promise.all([s.hub.stop(), s.writer.stop()]);
+}
+
+/** Brings the connections in line with the servers file: new ones connect, removed ones stop, a changed one reconnects. */
+function syncServers(reg: Registry): Promise<void> {
+	const run = reg.syncing.then(async () => {
+		const wanted = reg.store?.list() ?? [];
+		for (const [id, entry] of [...reg.entries]) {
+			if (id === PRIMARY_ID) continue;
+			const want = wanted.find((w) => w.id === id);
+			if (want && JSON.stringify(want) === JSON.stringify(entry.stored)) continue;
+			reg.entries.delete(id);
+			log(`server ${id}: ${want ? 'changed, reconnecting' : 'removed'}`);
+			await stopServices(entry.services).catch(() => {});
+		}
+		for (const w of wanted) {
+			if (reg.entries.has(w.id)) continue;
+			reg.entries.set(w.id, {
+				stored: w,
+				services: createExtra(w, reg.auth).then((s) => {
+					s.hub.start();
+					return s;
+				})
+			});
+		}
+		for (const l of reg.listeners) await l().catch((err) => consoleLogger.error(`servers: ${(err as Error).message}`));
+	});
+	reg.syncing = run.catch(() => {});
+	return run;
+}
+
+function getRegistry(): Promise<Registry> {
+	const g = globalThis as Global;
+	g[KEY] ??= (async () => {
+		const auth = getAuth();
+		setUpAudit();
+		const primary = await createPrimary(auth);
+		primary.hub.start();
+		let store: ServersStore | null = null;
+		if (REMORA_SERVERS_FILE) {
+			store = await ServersStore.open(REMORA_SERVERS_FILE, (m) => consoleLogger.error(m));
+			log(`servers: ${REMORA_SERVERS_FILE} (${store.list().length} added)`);
+		}
+		const reg: Registry = { auth, store, entries: new Map([[PRIMARY_ID, { stored: null, services: Promise.resolve(primary) }]]), listeners: [], syncing: Promise.resolve() };
+		await syncServers(reg);
+		store?.onChange(() => void syncServers(reg));
+		// the watchers need the services, so they start after them; nothing waits for them
+		queueMicrotask(() => void getNotify());
+		return reg;
+	})();
+	return g[KEY];
+}
+
+/** The services of the server the current request is for (the primary outside a request). */
+export function getServices(): Promise<Services> {
+	return getServicesFor(currentServerId());
+}
+
+export async function getServicesFor(id: string): Promise<Services> {
+	const entry = (await getRegistry()).entries.get(id);
+	if (!entry) throw new UnknownServer(`There is no server "${id}".`);
+	return entry.services;
+}
+
+/**
+ * The Files page, its writable list and the read-only NFS exports exist only for the primary server (they work through NFS mounts of
+ * that server's datasets). Answers with a reason when the current request is for another server, else null.
+ */
+export function primaryOnly(): string | null {
+	return currentServerId() === PRIMARY_ID ? null : 'This exists only for the primary server: the Files page works through NFS mounts of its datasets.';
+}
+
+/** Whether a server with this id exists right now. */
+export async function hasServer(id: string): Promise<boolean> {
+	return (await getRegistry()).entries.has(id);
+}
+
+/** The added servers' file, or null when REMORA_SERVERS_FILE is not set (then only the primary exists). */
+export async function getServersStore(): Promise<ServersStore | null> {
+	return (await getRegistry()).store;
+}
+
+/** The host of the server from the environment, so an added server can't be the same box. */
+export function primaryHost(): string | null {
+	return TRUENAS_HOST ?? null;
+}
+
+/** Every server, the primary first: what the switcher and the fleet page list. */
+export async function listServers(): Promise<ServerInfo[]> {
+	const reg = await getRegistry();
+	const out: ServerInfo[] = [];
+	for (const [id, entry] of reg.entries) {
+		const services = await entry.services;
+		out.push(
+			id === PRIMARY_ID
+				? { id, name: services.hub.snapshot().system?.hostname ?? TRUENAS_HOST ?? 'TrueNAS', host: TRUENAS_HOST ?? '', primary: true }
+				: { id, name: entry.stored!.name, host: entry.stored!.host, primary: false }
+		);
+	}
+	return out;
+}
+
+/** Every server's services, the primary first. */
+export async function allServices(): Promise<Services[]> {
+	const reg = await getRegistry();
+	return Promise.all([...reg.entries.values()].map((e) => e.services));
+}
+
+/** The email notification settings and the watchers that use them (one per server, all sharing the settings). */
 export interface NotifyHandle {
 	store: NotifyStore;
-	notifier: Notifier;
+	/** The watcher of the server the current request is for. */
+	readonly notifier: Notifier;
+	notifierFor(id: string): Notifier | undefined;
+}
+
+function makeNotifier(services: Services, state: NotifyState): Notifier {
+	const { hub, id } = services;
+	return new Notifier({
+		store: state,
+		log,
+		sources: {
+			ready: () => hub.connectionStatus().state === 'ready',
+			host: () => hub.snapshot().system?.hostname ?? hub.connectionStatus().host ?? 'TrueNAS',
+			pools: () => hub.snapshot().pools,
+			alerts: () => hub.snapshot().alerts,
+			services: () => hub.serviceRows(),
+			forecasts: () => hub.forecasts(),
+			apps: () => hub.snapshot().apps,
+			snapshotTasks: () => hub.snapshot().snapshotTasks,
+			disks: () => hub.diskFacts(),
+			quotas: () => hub.quotaRows(),
+			network: async () => {
+				const n = await hub.networkCached();
+				// a part that could not be read must not look like "nothing is wrong"
+				return n.problems.length ? null : { interfaces: n.interfaces, certificates: n.certificates };
+			},
+			// the sign-in secret is Remora's own, not a server's: one watcher reports it
+			secretExpiresAt: () => (id === PRIMARY_ID ? secretExpiresAt() : null),
+			summary: (now) => hub.summary(now)
+		},
+		send: sendMail
+	});
 }
 
 /** The notifier, or null when REMORA_NOTIFY_FILE is not set. Started with the services. */
@@ -166,34 +356,36 @@ export function getNotify(): Promise<NotifyHandle | null> {
 		if (!REMORA_NOTIFY_FILE) return null;
 		try {
 			const store = await NotifyStore.open(REMORA_NOTIFY_FILE, log);
-			const { hub } = await getServices();
-			const notifier = new Notifier({
+			const reg = await getRegistry();
+			const notifiers = new Map<string, Notifier>();
+			const handle: NotifyHandle = {
 				store,
-				log,
-				sources: {
-					ready: () => hub.connectionStatus().state === 'ready',
-					host: () => hub.snapshot().system?.hostname ?? hub.connectionStatus().host ?? 'TrueNAS',
-					pools: () => hub.snapshot().pools,
-					alerts: () => hub.snapshot().alerts,
-					services: () => hub.serviceRows(),
-					forecasts: () => hub.forecasts(),
-					apps: () => hub.snapshot().apps,
-					snapshotTasks: () => hub.snapshot().snapshotTasks,
-					disks: () => hub.diskFacts(),
-					quotas: () => hub.quotaRows(),
-					network: async () => {
-						const n = await hub.networkCached();
-						// a part that could not be read must not look like "nothing is wrong"
-						return n.problems.length ? null : { interfaces: n.interfaces, certificates: n.certificates };
-					},
-					secretExpiresAt: () => secretExpiresAt(),
-					summary: (now) => hub.summary(now)
+				get notifier(): Notifier {
+					const n = notifiers.get(currentServerId());
+					if (!n) throw new UnknownServer(`There is no server "${currentServerId()}".`);
+					return n;
 				},
-				send: sendMail
-			});
-			notifier.start();
+				notifierFor: (id) => notifiers.get(id)
+			};
+			// one watcher for each server that exists; a new server's first check only records what is wrong
+			const follow = async (): Promise<void> => {
+				for (const [id, entry] of reg.entries) {
+					if (notifiers.has(id)) continue;
+					const n = makeNotifier(await entry.services, store.forServer(id));
+					notifiers.set(id, n);
+					n.start();
+				}
+				for (const [id, n] of [...notifiers]) {
+					if (reg.entries.has(id)) continue;
+					n.stop();
+					notifiers.delete(id);
+					await store.forget(id);
+				}
+			};
+			await follow();
+			reg.listeners.push(follow);
 			log(`email notifications: settings in ${store.file} (${store.config.enabled ? 'on' : 'off'})`);
-			return { store, notifier };
+			return handle;
 		} catch (err) {
 			consoleLogger.error(`notification settings ${REMORA_NOTIFY_FILE}: ${(err as Error).message}. Email notifications are off.`);
 			return null;
@@ -217,17 +409,6 @@ export function getAuth(): AuthService {
 	return g[AUTH_KEY];
 }
 
-export function getServices(): Promise<Services> {
-	const g = globalThis as Global;
-	g[KEY] ??= createServices(getAuth()).then((services) => {
-		services.hub.start();
-		// the notifier needs the services, so it starts after them; nothing waits for it
-		queueMicrotask(() => void getNotify());
-		return services;
-	});
-	return g[KEY];
-}
-
 /**
  * Remora's settings (the writable-datasets list), or null when REMORA_SETTINGS_FILE is not set: then the mounts alone
  * decide what the Files page may change.
@@ -246,8 +427,12 @@ export function getSettings(): Promise<SettingsStore | null> {
 	return g[SETTINGS_KEY];
 }
 
-/** The file operations, or null when REMORA_FILES_ROOT is not set (or can't be opened; the reason is in `filesProblem`). */
+/**
+ * The file operations, or null when REMORA_FILES_ROOT is not set (or can't be opened; the reason is in `filesProblem`). The Files page
+ * works on NFS mounts of the primary server's datasets, so for any other server there are no file operations.
+ */
 export function getFiles(): Promise<FileOps | null> {
+	if (currentServerId() !== PRIMARY_ID) return Promise.resolve(null);
 	const g = globalThis as Global;
 	g[FILES_KEY] ??= (async () => {
 		if (!REMORA_FILES_ROOT) return null;
@@ -289,11 +474,15 @@ export async function getWriter(): Promise<Writer> {
 /** Stops everything so a dev-server reload starts fresh connections with the new code. */
 export async function disposeServices(): Promise<void> {
 	const g = globalThis as Global;
-	const services = g[KEY];
+	const registry = g[KEY];
+	const notify = g[NOTIFY_KEY];
 	delete g[KEY];
 	delete g[AUTH_KEY];
 	delete g[FILES_KEY];
-	const s = await services;
-	await Promise.all([s?.hub.stop(), s?.writer.stop()]);
+	delete g[NOTIFY_KEY];
+	const handle = await notify;
+	if (handle) for (const id of ['primary', ...((await registry)?.entries.keys() ?? [])]) handle.notifierFor(id)?.stop();
+	const reg = await registry;
+	if (reg) await Promise.all([...reg.entries.values()].map((e) => stopServices(e.services).catch(() => {})));
 	closeAuditLog();
 }

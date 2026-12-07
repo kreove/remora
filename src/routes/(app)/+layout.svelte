@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import { capacityNotices, isDismissed, parseDismissed, type CapacityNotice, type Dismissed } from '#lib/capacity.ts';
@@ -7,6 +8,10 @@
 	import { secretNotice } from '#lib/secret.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
+	import ServerSwitcher from '#lib/components/ServerSwitcher.svelte';
+	import { href } from '#lib/href.ts';
+	import type { FleetResponse } from '#lib/fleet.ts';
+	import { PRIMARY_ID, serverPath, splitServerPath } from '#lib/servers.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import JobTray from '#lib/components/JobTray.svelte';
 	import { LiveStore, setLive } from '#lib/live.svelte.ts';
@@ -24,6 +29,62 @@
 	setViewer(data.viewer);
 
 	$effect(() => live.connect());
+
+	// Which TrueNAS server this page is for (it is in the address: /s/<id>/…) and the address without that part.
+	const serverId = $derived(data.serverId);
+	const path = $derived(splitServerPath(page.url.pathname).path);
+	const multi = $derived(data.servers.length > 1);
+
+	// How all the servers are doing, kept fresh while there are several: it feeds the switcher and the notices about the other servers.
+	// svelte-ignore state_referenced_locally
+	let fleet = $state<FleetResponse>(data.fleet);
+	$effect(() => {
+		if (!multi) return;
+		const refresh = async () => {
+			try {
+				const res = await fetch('/api/fleet');
+				if (res.ok) fleet = (await res.json()) as FleetResponse;
+			} catch {
+				// the next round tries again
+			}
+		};
+		const timer = setInterval(() => void refresh(), 30_000);
+		return () => clearInterval(timer);
+	});
+	// A notice about another server stays closed in this browser until it gets worse (same rule as for pools).
+	const FLEET_KEY = 'remora.fleet.dismissed';
+	let fleetDismissed = $state<Dismissed>({});
+	$effect(() => {
+		try {
+			fleetDismissed = parseDismissed(localStorage.getItem(FLEET_KEY));
+		} catch {
+			// storage blocked: the notices just can't be remembered as closed
+		}
+	});
+	const otherNotes = $derived(
+		fleet.servers
+			.filter((s) => s.id !== serverId)
+			.flatMap((s) => s.notes.map((n) => ({ ...n, server: s.name, closeKey: `${s.id}/${n.key}` })))
+			.filter((n) => !isDismissed({ pool: n.closeKey, tone: n.tone }, fleetDismissed))
+	);
+	function closeOther(n: { closeKey: string; tone: 'warn' | 'bad' }): void {
+		fleetDismissed = { ...fleetDismissed, [n.closeKey]: n.tone };
+		try {
+			localStorage.setItem(FLEET_KEY, JSON.stringify(fleetDismissed));
+		} catch {
+			// closed for this visit only
+		}
+	}
+
+	// A link or navigation that names no server (a page that forgot, an old bookmark) would land on the primary server: keep the person on
+	// the server they are looking at instead.
+	beforeNavigate(({ to, cancel }) => {
+		if (!to || serverId === PRIMARY_ID || to.url.origin !== location.origin) return;
+		const target = splitServerPath(to.url.pathname);
+		if (target.server !== null || target.path.startsWith('/auth/')) return;
+		cancel();
+		void goto(serverPath(serverId, target.path) + to.url.search + to.url.hash);
+	});
 
 	// The certificate notice depends on today's date: re-check hourly in a tab left open.
 	let now = $state(Date.now());
@@ -67,6 +128,7 @@
 		buildNav({
 			filesEnabled: data.filesEnabled,
 			isAdmin: !!data.viewer?.isAdmin,
+			multiServer: multi,
 			badges: {
 				'/zfs': live.pools.filter((p) => p.status !== 'ONLINE' || p.healthy === false).length,
 				'/snapshots': live.snapshotTasks.filter((t) => (t.state as { state?: unknown } | null)?.state === 'ERROR').length,
@@ -80,16 +142,16 @@
 	// Which menu groups are closed is remembered in a cookie (so the server draws them closed from the start). Going to a page opens
 	// the group it is in.
 	// svelte-ignore state_referenced_locally
-	let collapsed = $state<string[]>(openGroupFor(data.navCollapsed, buildNav({ filesEnabled: data.filesEnabled, isAdmin: !!data.viewer?.isAdmin }), page.url.pathname));
+	let collapsed = $state<string[]>(openGroupFor(data.navCollapsed, buildNav({ filesEnabled: data.filesEnabled, isAdmin: !!data.viewer?.isAdmin, multiServer: data.servers.length > 1 }), splitServerPath(page.url.pathname).path));
 	// no folding animation while the page is first drawn
 	let navReady = $state(false);
 	$effect(() => {
 		navReady = true;
 	});
 	$effect(() => {
-		const path = page.url.pathname;
+		const here = path;
 		const list = untrack(() => groups);
-		const next = openGroupFor(untrack(() => collapsed), list, path);
+		const next = openGroupFor(untrack(() => collapsed), list, here);
 		if (next.length !== untrack(() => collapsed).length) {
 			collapsed = next;
 			remember();
@@ -112,7 +174,7 @@
 
 <div class="app">
 	<aside>
-		<a class="brand" href="/">
+		<a class="brand" href={serverPath(serverId, '/')}>
 			<img src={favicon} alt="" width="26" height="26" />
 			<span>Remora</span>
 		</a>
@@ -130,7 +192,7 @@
 					<div class="items" class:ready={navReady} id="nav-{group.id}">
 						<div class="inner">
 							{#each group.items as item (item.href)}
-								<a href={item.href} aria-current={isCurrent(page.url.pathname, item.href) ? 'page' : undefined}>
+								<a href={serverPath(serverId, item.href)} aria-current={isCurrent(path, item.href) ? 'page' : undefined}>
 									<Icon name={item.icon} />
 									<span class="label">{item.label}</span>
 									{#if item.badge}<span class="count">{item.badge}</span>{/if}
@@ -158,6 +220,7 @@
 
 	<div class="main">
 		<header>
+			{#if multi}<ServerSwitcher servers={fleet.servers} current={serverId} {path} isAdmin={!!data.viewer?.isAdmin} />{/if}
 			<button type="button" class="search" onclick={() => (paletteOpen = true)}>
 				<span class="muted">Search or jump to…</span>
 				<span><kbd>{isMac ? '⌘' : 'Ctrl'}</kbd> <kbd>K</kbd></span>
@@ -177,7 +240,7 @@
 		{/if}
 		{#each capacity as notice (notice.pool)}
 			<div class="cert closable {notice.tone}" role="status">
-				<strong><a href="/space#pool-{notice.pool}">{notice.text}</a></strong>
+				<strong><a href={href(`/space#pool-${notice.pool}`)}>{notice.text}</a></strong>
 				<span>{notice.advice}</span>
 				<button type="button" class="close" aria-label="Close this warning for {notice.pool}" title="Close (it comes back if {notice.pool} turns red)" onclick={() => dismiss(notice)}>×</button>
 			</div>
@@ -187,6 +250,15 @@
 				<strong>{secretWarn.text}</strong>
 				<span>{secretWarn.advice}</span>
 			</div>
+		{/if}
+		{#each otherNotes.slice(0, 3) as n (n.closeKey)}
+			<div class="cert closable {n.tone}" role="status">
+				<strong><a href={n.href}>{n.server}: {n.text}</a></strong>
+				<button type="button" class="close" aria-label="Close this notice about {n.server}" title="Close (it comes back if it gets worse)" onclick={() => closeOther(n)}>×</button>
+			</div>
+		{/each}
+		{#if otherNotes.length > 3}
+			<div class="cert warn" role="status"><strong><a href={serverPath(serverId, '/fleet')}>{otherNotes.length - 3} more notices about other servers →</a></strong></div>
 		{/if}
 		<main>
 			{@render children()}

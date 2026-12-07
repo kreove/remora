@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { onMount } from 'svelte';
 	import type { CatalogEntry } from '#lib/catalog.ts';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -39,7 +40,7 @@
 
 <div class="top">
 	<h1>Install an app</h1>
-	<a href="/apps">← Apps</a>
+	<a href={href('/apps')}>← Apps</a>
 </div>
 
 {#if !live.connection.writes.enabled}
@@ -66,7 +67,7 @@
 
 	<div class="grid">
 		{#each matches.slice(0, LIMIT) as a (a.train + '/' + a.name)}
-			<a class="panel card" href="/apps/install/{a.train}/{a.name}">
+			<a class="panel card" href={href(`/apps/install/${a.train}/${a.name}`)}>
 				<div class="head">
 					{#if a.icon}<img src={a.icon} alt="" width="36" height="36" loading="lazy" referrerpolicy="no-referrer" />{/if}
 					<div class="title">

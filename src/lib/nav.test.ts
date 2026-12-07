@@ -7,16 +7,24 @@ const hrefs = (g: ReturnType<typeof buildNav>) => g.flatMap((x) => x.items.map((
 
 describe('buildNav', () => {
 	it('groups the pages, with the front page on its own and without a header', () => {
-		const g = buildNav({ filesEnabled: true, isAdmin: true });
+		const g = buildNav({ filesEnabled: true, isAdmin: true, multiServer: true });
 		expect(g.map((x) => [x.id, x.label])).toEqual([['main', null], ['storage', 'Storage'], ['health', 'Health'], ['server', 'Server'], ['admin', 'Admin']]);
-		expect(g[0]!.items.map((i) => i.href)).toEqual(['/']);
+		expect(g[0]!.items.map((i) => i.href)).toEqual(['/', '/fleet']);
 		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Shares', 'Snapshots', 'Files']);
 	});
 
 	it('shows every page exactly once', () => {
-		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true }));
+		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(16);
+		expect(all).toHaveLength(18);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(17);
+	});
+
+	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).not.toContain('/fleet');
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: false, multiServer: true }))).toContain('/fleet');
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toContain('/servers');
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: false, multiServer: true }))).not.toContain('/servers');
 	});
 
 	it('leaves out Files without a files root, and the admin group for everyone else', () => {

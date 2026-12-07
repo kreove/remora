@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -109,7 +110,7 @@
 		if (!cmd) return;
 		open = false;
 		if (cmd.external) window.open(cmd.href, '_blank', 'noopener');
-		else void goto(cmd.href);
+		else void goto(href(cmd.href));
 	}
 
 	function onkeydown(e: KeyboardEvent) {

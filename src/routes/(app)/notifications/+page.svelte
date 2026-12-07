@@ -6,6 +6,7 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const serverName = $derived(data.servers.find((s) => s.id === data.serverId)?.name ?? data.serverId);
 
 	// The form starts from what is stored; saving reloads it. The password is write-only.
 	const start = $derived(data.view);
@@ -92,6 +93,9 @@
 	<div>
 		<h1>Notifications</h1>
 		<p class="muted small">Remora emails admins when something needs a look, so nobody has to keep a page open. Checked every minute.</p>
+		{#if data.servers.length > 1}
+			<p class="muted small">These settings apply to all {data.servers.length} servers. Each server is watched on its own, and every message names the server it is about. The weekly summary and the list of recent messages below are for <strong>{serverName}</strong>, the server you are looking at.</p>
+		{/if}
 	</div>
 </header>
 
@@ -168,7 +172,7 @@
 			</label>
 		</div>
 		<p class="muted small">Needs the mail settings above and "Send email notifications" switched on. Switching it on counts from now: the Monday that has just passed is not sent late.</p>
-		<div class="buttons"><button type="button" onclick={sendSummary} disabled={busy || !start.configured || !!start.problem || !start.config.enabled} title="Sends the summary to the saved recipients now">Send the summary now</button></div>
+		<div class="buttons"><button type="button" onclick={sendSummary} disabled={busy || !start.configured || !!start.problem || !start.config.enabled} title="Sends the summary to the saved recipients now">{data.servers.length > 1 ? `Send the summary for ${serverName} now` : 'Send the summary now'}</button></div>
 	</fieldset>
 
 	{#if problems.length && (enabled || host || from || to)}<ul class="bad small problems">{#each problems as p (p)}<li>{p}</li>{/each}</ul>{/if}

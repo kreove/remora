@@ -8,13 +8,15 @@ import { json } from '@sveltejs/kit';
 import { requireWriteAccess } from '#lib/server/auth/require.ts';
 import { accessBlocked, createReadOnlyExport, findExport, parseExportHosts, parseExportRequest } from '#lib/server/files-access.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getExportSettings, getServices } from '#lib/server/instance.ts';
+import { getExportSettings, getServices, primaryOnly } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
 import { writeFailure } from '#lib/server/write-routes.ts';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async (event) => {
 	const actor = requireWriteAccess(event);
+	const other = primaryOnly();
+	if (other) return json({ message: `Not exported: ${other}` }, { status: 404 });
 	const { hub, writer } = await getServices();
 	try {
 		let body: unknown;

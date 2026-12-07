@@ -19,7 +19,7 @@ import { describeDays } from '../space.ts';
 import { describeQuota, errorText, quotaLevel, quotaPercent, tempLevel, tempLimits, type DiskFact, type QuotaRow } from '../watch.ts';
 import { taskState } from '../snapshots.ts';
 import { lastSlot, levelAtLeast, levelTone, type Condition, type NotifyConfig, type NotifyLogEntry, type NotifyStatus } from '../notify.ts';
-import type { ActiveCondition, NotifyStore } from './notify-store.ts';
+import type { ActiveCondition, NotifyState } from './notify-store.ts';
 import type { Message, Send } from './notify-mail.ts';
 import { composeSummary, type SummaryData } from './summary.ts';
 
@@ -230,7 +230,7 @@ const RETRY_MS = 10 * 60_000;
 const LOG_KEEP = 20;
 
 export interface NotifierOptions {
-	store: NotifyStore;
+	store: NotifyState;
 	sources: Sources;
 	send: Send;
 	now?: () => number;

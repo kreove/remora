@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { href } from '#lib/href.ts';
 	import { tick } from 'svelte';
 	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, MIN_QUOTA, SIZE_KEYS, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
 	import type { FilesAccess } from '#lib/files-access.ts';
@@ -310,13 +311,13 @@
 				</p>
 				{#if detail.app_holds.length}
 					<p class="facts muted">
-						{#each detail.app_holds as h, i (h.app)}{i ? '; ' : 'Mounted by '}<a href="/apps#app-{h.app}">{h.app}</a> ({h.running ? 'running' : 'stopped'}, <span class="mono">{h.source}</span>){/each}.
+						{#each detail.app_holds as h, i (h.app)}{i ? '; ' : 'Mounted by '}<a href={href(`/apps#app-${h.app}`)}>{h.app}</a> ({h.running ? 'running' : 'stopped'}, <span class="mono">{h.source}</span>){/each}.
 						{#if detail.app_holds.some((h) => h.running)}A running app keeps its own copy of every dataset that was mounted when it started, which can make a dataset "busy" when you delete it: stop or restart that app first.{/if}
 					</p>
 				{/if}
 				{#if detail.origin}
 					<p class="facts muted">
-						Clone of <a class="mono" href="/snapshots?dataset={encodeURIComponent(detail.origin.split('@')[0] ?? '')}" title="Show the snapshots of {detail.origin.split('@')[0]}">{detail.origin}</a>.
+						Clone of <a class="mono" href={href(`/snapshots?dataset=${encodeURIComponent(detail.origin.split('@')[0] ?? '')}`)} title="Show the snapshots of {detail.origin.split('@')[0]}">{detail.origin}</a>.
 						That snapshot can't be deleted while this dataset exists.
 					</p>
 				{/if}

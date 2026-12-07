@@ -3,6 +3,7 @@
  * the /api/live event stream. One instance per app, shared through context.
  */
 import { createContext } from 'svelte';
+import { serverOfPath, serverPath } from './servers.ts';
 import { REALTIME_HISTORY, type ConnectionStatus, type LiveSnapshot, type RealtimeSample } from './live.ts';
 
 const ACTIVE_JOB_STATES = new Set(['RUNNING', 'WAITING']);
@@ -59,7 +60,8 @@ export class LiveStore {
 
 	/** Opens the event stream. Returns a function that closes it. */
 	connect(): () => void {
-		const source = new EventSource('/api/live');
+		// the stream of the server this page is for
+		const source = new EventSource(serverPath(serverOfPath(location.pathname), '/api/live'));
 		const on = <T>(type: string, fn: (data: T) => void) =>
 			source.addEventListener(type, (e) => fn(JSON.parse((e as MessageEvent<string>).data) as T));
 
