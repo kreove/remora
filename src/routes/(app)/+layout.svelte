@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import { capacityNotices, isDismissed, parseDismissed, type CapacityNotice, type Dismissed } from '#lib/capacity.ts';
@@ -6,8 +7,10 @@
 	import { secretNotice } from '#lib/secret.ts';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import JobTray from '#lib/components/JobTray.svelte';
 	import { LiveStore, setLive } from '#lib/live.svelte.ts';
+	import { buildNav, isCurrent, NAV_COOKIE, openGroupFor, toggleGroup } from '#lib/nav.ts';
 	import { setViewer } from '#lib/viewer.ts';
 	import type { LayoutProps } from './$types';
 
@@ -60,25 +63,44 @@
 		}
 	}
 
-	const nav = $derived([
-		{ href: '/', label: 'Overview', badge: 0 },
-		{ href: '/datasets', label: 'Datasets', badge: 0 },
-		{ href: '/space', label: 'Space', badge: 0 },
-		{ href: '/zfs', label: 'ZFS', badge: live.pools.filter((p) => p.status !== 'ONLINE' || p.healthy === false).length },
-		{ href: '/monitoring', label: 'Monitoring', badge: 0 },
-		{ href: '/shares', label: 'Shares', badge: 0 },
-		{ href: '/system', label: 'System', badge: 0 },
-		{ href: '/network', label: 'Network', badge: 0 },
-		...(data.filesEnabled ? [{ href: '/files', label: 'Files', badge: 0 }] : []),
-		{ href: '/snapshots', label: 'Snapshots', badge: live.snapshotTasks.filter((t) => (t.state as { state?: unknown } | null)?.state === 'ERROR').length },
-		{ href: '/apps', label: 'Apps', badge: live.apps.filter((a) => a.upgrade_available).length },
-		{ href: '/alerts', label: 'Alerts', badge: live.activeAlerts.length },
-		{ href: '/jobs', label: 'Jobs', badge: live.activeJobs.length },
-		...(data.viewer?.isAdmin ? [{ href: '/users', label: 'Users', badge: 0 }, { href: '/notifications', label: 'Notifications', badge: 0 }, { href: '/audit', label: 'Audit', badge: 0 }] : [])
-	]);
+	const groups = $derived(
+		buildNav({
+			filesEnabled: data.filesEnabled,
+			isAdmin: !!data.viewer?.isAdmin,
+			badges: {
+				'/zfs': live.pools.filter((p) => p.status !== 'ONLINE' || p.healthy === false).length,
+				'/snapshots': live.snapshotTasks.filter((t) => (t.state as { state?: unknown } | null)?.state === 'ERROR').length,
+				'/apps': live.apps.filter((a) => a.upgrade_available).length,
+				'/alerts': live.activeAlerts.length,
+				'/jobs': live.activeJobs.length
+			}
+		})
+	);
 
-	function isCurrent(href: string): boolean {
-		return href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
+	// Which menu groups are closed is remembered in a cookie (so the server draws them closed from the start). Going to a page opens
+	// the group it is in.
+	// svelte-ignore state_referenced_locally
+	let collapsed = $state<string[]>(openGroupFor(data.navCollapsed, buildNav({ filesEnabled: data.filesEnabled, isAdmin: !!data.viewer?.isAdmin }), page.url.pathname));
+	// no folding animation while the page is first drawn
+	let navReady = $state(false);
+	$effect(() => {
+		navReady = true;
+	});
+	$effect(() => {
+		const path = page.url.pathname;
+		const list = untrack(() => groups);
+		const next = openGroupFor(untrack(() => collapsed), list, path);
+		if (next.length !== untrack(() => collapsed).length) {
+			collapsed = next;
+			remember();
+		}
+	});
+	function remember(): void {
+		document.cookie = `${NAV_COOKIE}=${encodeURIComponent(JSON.stringify(collapsed))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+	}
+	function toggle(id: string): void {
+		collapsed = toggleGroup(collapsed, id);
+		remember();
 	}
 </script>
 
@@ -94,12 +116,29 @@
 			<img src={favicon} alt="" width="26" height="26" />
 			<span>Remora</span>
 		</a>
-		<nav>
-			{#each nav as item (item.href)}
-				<a href={item.href} aria-current={isCurrent(item.href) ? 'page' : undefined}>
-					<span>{item.label}</span>
-					{#if item.badge}<span class="count">{item.badge}</span>{/if}
-				</a>
+		<nav aria-label="Main">
+			{#each groups as group (group.id)}
+				{@const open = group.label === null || !collapsed.includes(group.id)}
+				<div class="group" class:closed={!open}>
+					{#if group.label !== null}
+						<button type="button" class="head" aria-expanded={open} aria-controls="nav-{group.id}" onclick={() => toggle(group.id)}>
+							<svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+							<span class="name">{group.label}</span>
+							{#if !open && group.badge}<span class="count" title="{group.badge} needing a look in {group.label}">{group.badge}</span>{/if}
+						</button>
+					{/if}
+					<div class="items" class:ready={navReady} id="nav-{group.id}">
+						<div class="inner">
+							{#each group.items as item (item.href)}
+								<a href={item.href} aria-current={isCurrent(page.url.pathname, item.href) ? 'page' : undefined}>
+									<Icon name={item.icon} />
+									<span class="label">{item.label}</span>
+									{#if item.badge}<span class="count">{item.badge}</span>{/if}
+								</a>
+							{/each}
+						</div>
+					</div>
+				</div>
 			{/each}
 		</nav>
 		<div class="spacer"></div>
@@ -186,24 +225,108 @@
 	}
 	nav {
 		display: grid;
+		gap: 0.15rem;
+		/* a short window scrolls the menu, not the whole sidebar */
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		margin: 0 -0.35rem;
+		padding: 0 0.35rem;
+	}
+	.group + .group {
+		margin-top: 0.4rem;
+	}
+	.head {
+		all: unset;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+		width: 100%;
+		padding: 0.3rem 0.4rem;
+		border-radius: 6px;
+		cursor: pointer;
+		color: var(--muted);
+		font-size: 0.72rem;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+	.head:hover {
+		color: var(--text);
+		background: var(--panel-2);
+	}
+	.head:focus-visible,
+	nav a:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.chev {
+		flex: none;
+		transition: transform 0.15s ease;
+		transform: rotate(90deg);
+	}
+	.closed .chev {
+		transform: rotate(0deg);
+	}
+	.name {
+		flex: 1;
+	}
+	/* The links of a closed group fold away (and leave the tab order: visibility hidden). */
+	.items {
+		display: grid;
+		grid-template-rows: 1fr;
+		visibility: visible;
+	}
+	.items.ready {
+		transition:
+			grid-template-rows 0.18s ease,
+			visibility 0.18s;
+	}
+	.closed .items {
+		grid-template-rows: 0fr;
+		visibility: hidden;
+	}
+	.inner {
+		display: grid;
 		gap: 2px;
+		overflow: hidden;
+		min-height: 0;
 	}
 	nav a {
 		display: flex;
-		justify-content: space-between;
 		align-items: center;
-		padding: 0.45rem 0.6rem;
+		gap: 0.6rem;
+		padding: 0.42rem 0.6rem;
 		border-radius: 6px;
 		color: var(--text);
 		text-decoration: none;
 	}
+	nav a :global(.icon) {
+		color: var(--muted);
+	}
 	nav a:hover {
 		background: var(--panel-2);
+	}
+	nav a:hover :global(.icon) {
+		color: var(--text);
 	}
 	nav a[aria-current='page'] {
 		background: var(--accent-soft);
 		color: var(--accent);
 		font-weight: 600;
+	}
+	nav a[aria-current='page'] :global(.icon) {
+		color: var(--accent);
+	}
+	nav a .label {
+		flex: 1;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.items.ready,
+		.chev {
+			transition: none;
+		}
 	}
 	.count {
 		font-size: 0.72rem;
@@ -348,11 +471,31 @@
 			grid-auto-flow: column;
 			grid-auto-columns: max-content;
 			overflow-x: auto;
-			padding-bottom: 0.25rem;
+			overflow-y: hidden;
+			margin: 0;
+			padding: 0 0 0.25rem;
+		}
+		/* No groups on a phone: every page in one row, with its icon. */
+		.group,
+		.items,
+		.inner {
+			display: contents;
+		}
+		.group + .group {
+			margin-top: 0;
+		}
+		.head {
+			display: none;
+		}
+		.closed .items {
+			visibility: visible;
 		}
 		nav a {
 			white-space: nowrap;
-			gap: 0.5rem;
+			gap: 0.45rem;
+		}
+		nav a .label {
+			flex: none;
 		}
 		.viewer {
 			padding-bottom: 0;
