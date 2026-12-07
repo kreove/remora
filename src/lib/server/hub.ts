@@ -389,11 +389,13 @@ export class Hub {
 				return null;
 			}
 		};
-		const [services, update, updateConfig, nfsClients] = await Promise.all([
+		const [services, update, updateConfig, nfsClients, nfsClients4, nfsClients3] = await Promise.all([
 			optional('Services', rpc(client, 'service.query', servicesQuery())),
 			optional('Update status', rpc(client, 'update.status', [])),
 			optional('Update settings', rpc(client, 'update.config', [])),
-			optional('NFS clients', rpc(client, 'nfs.client_count', []))
+			optional('NFS client count', rpc(client, 'nfs.client_count', [])),
+			optional('NFSv4 clients', rpc(client, 'nfs.get_nfs4_clients', [])),
+			optional('NFSv3 clients', rpc(client, 'nfs.get_nfs3_clients', []))
 		]);
 		const on = (s: { enabled?: unknown }) => s.enabled !== false;
 		return toSystem({
@@ -402,6 +404,8 @@ export class Hub {
 			update,
 			updateConfig,
 			nfsClients,
+			nfsClients4,
+			nfsClients3,
 			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
 			problems
 		});

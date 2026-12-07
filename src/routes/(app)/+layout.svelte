@@ -330,7 +330,7 @@
 	}
 	@media (max-width: 760px) {
 		.app {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		aside {
 			position: static;
@@ -339,8 +339,23 @@
 			flex-wrap: wrap;
 			align-items: center;
 		}
+		/* The links run in one row of their own that scrolls sideways, instead of widening the whole page. */
 		nav {
+			order: 3;
+			flex: 0 0 100%;
+			min-width: 0;
 			grid-auto-flow: column;
+			grid-auto-columns: max-content;
+			overflow-x: auto;
+			padding-bottom: 0.25rem;
+		}
+		nav a {
+			white-space: nowrap;
+			gap: 0.5rem;
+		}
+		.viewer {
+			padding-bottom: 0;
+			border-bottom: none;
 		}
 		.spacer,
 		.sys {

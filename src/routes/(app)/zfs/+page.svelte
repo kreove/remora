@@ -328,6 +328,7 @@
 	}
 	.pool {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.9rem;
 		margin-bottom: 1.2rem;
 	}

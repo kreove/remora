@@ -2,7 +2,7 @@
  * Turns the service list, update status and a few counts into what the System page shows (`lib/system.ts`).
  * Read defensively: a field TrueNAS leaves out or nulls must not hide the rest.
  */
-import { SHARE_SERVICE, serviceLabel, serviceNote, type ServiceRow, type SystemResponse, type UpdateInfo } from '../system.ts';
+import { SHARE_SERVICE, serviceLabel, serviceNote, type NfsClient, type ServiceRow, type SystemResponse, type UpdateInfo } from '../system.ts';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
@@ -55,12 +55,76 @@ export function toUpdate(status: unknown, config: unknown): UpdateInfo | null {
 	};
 }
 
+const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : null);
+
+/** "10.2.110.193:962" → "10.2.110.193"; "[fe80::1]:962" → "fe80::1". */
+function hostOf(address: string | null): string | null {
+	if (!address) return null;
+	const v6 = /^\[(.+)\]:\d+$/.exec(address);
+	if (v6) return v6[1]!;
+	return /^[^:]+:\d+$/.test(address) ? address.replace(/:\d+$/, '') : address;
+}
+
+/**
+ * NFS clients from `nfs.get_nfs4_clients` and `nfs.get_nfs3_clients`. Keeps who they are and how busy they are; the open file names
+ * and lock owners TrueNAS also lists are not passed on. Busiest (most open files) first, then by name.
+ */
+export function toNfsClients(v4: unknown, v3: unknown): NfsClient[] {
+	const out: NfsClient[] = [];
+	for (const raw of Array.isArray(v4) ? v4 : []) {
+		if (!raw || typeof raw !== 'object') continue;
+		const c = raw as { id?: unknown; info?: Record<string, unknown>; states?: unknown };
+		const info = c.info ?? {};
+		const minor = whole(info['minor version']);
+		let opens = 0;
+		let writing = 0;
+		let locks = 0;
+		let delegations = 0;
+		for (const group of Array.isArray(c.states) ? c.states : []) {
+			if (!group || typeof group !== 'object') continue;
+			for (const s of Object.values(group as Record<string, unknown>)) {
+				if (!s || typeof s !== 'object') continue;
+				const { type, access } = s as { type?: unknown; access?: unknown };
+				const kind = typeof type === 'string' ? type.toLowerCase() : '';
+				if (kind === 'open') {
+					opens++;
+					if (typeof access === 'string' && access.includes('w')) writing++;
+				} else if (kind === 'lock') locks++;
+				else if (kind.startsWith('deleg')) delegations++;
+			}
+		}
+		out.push({
+			id: String(c.id ?? ''),
+			name: text(info.name)?.replace(/^Linux NFSv4(\.\d+)?\s+/, '') ?? null,
+			address: hostOf(text(info.address)),
+			version: minor === null ? 'NFSv4' : `NFSv4.${minor}`,
+			status: text(info.status),
+			idleSeconds: whole(info['seconds from last renew']),
+			callback: text(info['callback state']),
+			export: null,
+			opens,
+			writing,
+			locks,
+			delegations
+		});
+	}
+	for (const raw of Array.isArray(v3) ? v3 : []) {
+		if (!raw || typeof raw !== 'object') continue;
+		const c = raw as { ip?: unknown; export?: unknown };
+		const address = text(c.ip);
+		out.push({ id: `v3:${address ?? ''}:${text(c.export) ?? ''}`, name: null, address, version: 'NFSv3', status: null, idleSeconds: null, callback: null, export: text(c.export), opens: 0, writing: 0, locks: 0, delegations: 0 });
+	}
+	return out.sort((a, b) => b.opens - a.opens || (a.name ?? a.address ?? '').localeCompare(b.name ?? b.address ?? ''));
+}
+
 export interface SystemFacts {
 	version: string | null;
 	services: unknown;
 	update: unknown;
 	updateConfig: unknown;
 	nfsClients: unknown;
+	nfsClients4?: unknown;
+	nfsClients3?: unknown;
 	enabledShares: { cifs: number; nfs: number };
 	problems: string[];
 }
@@ -68,12 +132,14 @@ export interface SystemFacts {
 export function toSystem(facts: SystemFacts, now = Date.now()): SystemResponse {
 	const services = toServices(facts.services, facts.enabledShares);
 	const update = toUpdate(facts.update, facts.updateConfig);
-	const clients = typeof facts.nfsClients === 'number' && Number.isFinite(facts.nfsClients) ? facts.nfsClients : null;
+	const nfsClientList = toNfsClients(facts.nfsClients4, facts.nfsClients3);
+	const listed = Array.isArray(facts.nfsClients4) || Array.isArray(facts.nfsClients3);
+	const clients = listed ? nfsClientList.length : typeof facts.nfsClients === 'number' && Number.isFinite(facts.nfsClients) ? facts.nfsClients : null;
 	const notes: SystemResponse['notes'] = [];
 	for (const s of services) if (s.note && s.tone !== 'ok' && s.tone !== '') notes.push({ tone: s.tone === 'bad' ? 'bad' : 'warn', text: `${s.label}: ${s.note}` });
 	if (update?.newVersion) notes.push({ tone: 'info', text: `TrueNAS has an update: ${update.newVersion}. Updating is done in TrueNAS.` });
 	if (update?.code === 'REBOOT_REQUIRED') notes.push({ tone: 'warn', text: 'TrueNAS has installed an update and needs a restart to use it.' });
 	if (update?.error) notes.push({ tone: 'warn', text: `TrueNAS could not check for updates: ${update.error}` });
 	if (update && update.checksAutomatically === false) notes.push({ tone: 'info', text: 'TrueNAS is not set to check for updates by itself.' });
-	return { version: facts.version, services, update, nfsClients: clients, notes, problems: facts.problems, readAt: now };
+	return { version: facts.version, services, update, nfsClients: clients, nfsClientList, notes, problems: facts.problems, readAt: now };
 }

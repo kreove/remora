@@ -34,12 +34,38 @@ export interface UpdateInfo {
 	error: string | null;
 }
 
+/** One NFS client as TrueNAS lists it. Names, addresses and counts only: no file names, no owner ids. */
+export interface NfsClient {
+	id: string;
+	/** What the client calls itself (its host name), without the "Linux NFSv4.1" prefix. Null when it gives none (NFSv3). */
+	name: string | null;
+	/** IP address, without the port. */
+	address: string | null;
+	/** "NFSv3", "NFSv4.0", "NFSv4.1", … */
+	version: string;
+	/** NFSv4: confirmed, unconfirmed, courtesy, expired. Null for NFSv3. */
+	status: string | null;
+	/** NFSv4: seconds since the client last checked in. */
+	idleSeconds: number | null;
+	/** NFSv4: is the server able to call the client back (UP/DOWN). */
+	callback: string | null;
+	/** NFSv3: the export it uses. */
+	export: string | null;
+	/** NFSv4 state it holds: open files, of those open for writing, locks, delegations. */
+	opens: number;
+	writing: number;
+	locks: number;
+	delegations: number;
+}
+
 export interface SystemResponse {
 	version: string | null;
 	services: ServiceRow[];
 	update: UpdateInfo | null;
 	/** NFS clients connected right now. */
 	nfsClients: number | null;
+	/** Who they are, busiest first. Empty when TrueNAS could not list them (see `problems`). */
+	nfsClientList: NfsClient[];
 	notes: Array<{ tone: 'bad' | 'warn' | 'info'; text: string }>;
 	/** Parts that could not be read (the rest is still shown). */
 	problems: string[];

@@ -49,12 +49,19 @@
 	}
 
 	const system = $derived(data.system);
+
+	/** "12 s ago", "3 min ago": how long since a client last checked in. */
+	function idle(seconds: number): string {
+		if (seconds < 90) return `${seconds} s ago`;
+		if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
+		return `${Math.round(seconds / 3600)} h ago`;
+	}
 </script>
 
 <header class="page-head">
 	<div>
 		<h1>System</h1>
-		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server; nothing here changes anything.</p>
+		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB and NFS can be started, stopped and restarted; everything else is read-only.</p>
 	</div>
 	<div class="actions">
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
@@ -128,7 +135,46 @@
 			</div>
 		{/if}
 		{#if note}<p class="small {note.ok ? 'muted' : 'err'}" role="status">{note.text}</p>{/if}
-		{#if system.nfsClients !== null}<p class="muted small">{system.nfsClients} NFS client{system.nfsClients === 1 ? ' is' : 's are'} connected right now.</p>{/if}
+	</section>
+
+	<section class="panel block" aria-label="NFS clients">
+		<h2>NFS clients</h2>
+		{#if system.nfsClientList.length}
+			<p class="muted small">
+				{system.nfsClientList.length} connected right now, busiest first. Open files and locks are what the client holds on the server at this moment.
+				SMB is not listed: TrueNAS 25.10 gives no list of SMB sessions to anything but a full administrator.
+			</p>
+			<div class="scroll">
+				<table>
+					<thead>
+						<tr><th>Client</th><th>Protocol</th><th class="num">Open files</th><th class="num">Locks</th><th>Last check-in</th></tr>
+					</thead>
+					<tbody>
+						{#each system.nfsClientList as c (c.id)}
+							<tr>
+								<td>
+									{c.name ?? c.address ?? 'unknown'}
+									{#if c.name && c.address}<span class="mono muted rawname">{c.address}</span>{/if}
+									{#if c.export}<span class="mono muted rawname">{c.export}</span>{/if}
+								</td>
+								<td>{c.version}</td>
+								<td class="num">{c.opens}{#if c.writing}<span class="muted small"> ({c.writing} writing)</span>{/if}</td>
+								<td class="num">{c.locks}</td>
+								<td>
+									{#if c.idleSeconds !== null}{idle(c.idleSeconds)}{:else}–{/if}
+									{#if c.status && c.status !== 'confirmed'}<span class="warn"> · {c.status}</span>{/if}
+									{#if c.callback && c.callback !== 'UP'}<span class="warn" title="The server cannot call this client back, so it cannot recall delegations"> · callback {c.callback.toLowerCase()}</span>{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{:else if system.nfsClients !== null}
+			<p class="muted small">{system.nfsClients === 0 ? 'No NFS clients are connected.' : `${system.nfsClients} NFS client${system.nfsClients === 1 ? ' is' : 's are'} connected; TrueNAS did not list them.`}</p>
+		{:else}
+			<p class="muted small">TrueNAS did not report its NFS clients.</p>
+		{/if}
 	</section>
 
 	<section class="panel block" aria-label="Updates">
@@ -267,6 +313,12 @@
 	}
 	.err {
 		color: var(--bad);
+	}
+	th.num {
+		text-align: right;
+	}
+	.warn {
+		color: var(--warn);
 	}
 	.rawname {
 		margin-left: 0.4rem;

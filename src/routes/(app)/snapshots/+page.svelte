@@ -787,6 +787,7 @@
 	}
 	.gap {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: baseline;
 		padding: 0.4rem 1rem;

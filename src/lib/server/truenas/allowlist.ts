@@ -62,6 +62,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'update.status',
 	'update.config',
 	'nfs.client_count',
+	'nfs.get_nfs3_clients',
+	'nfs.get_nfs4_clients',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'

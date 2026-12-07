@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { serviceNote } from '../system.ts';
-import { toServices, toSystem, toUpdate } from './system.ts';
+import { toNfsClients, toServices, toSystem, toUpdate } from './system.ts';
 
 const svc = (service: string, enable: boolean, state: string) => ({ id: 1, service, enable, state });
 const SHARES = { cifs: 3, nfs: 2 };
@@ -105,5 +105,55 @@ describe('toSystem', () => {
 		expect(r.nfsClients).toBeNull();
 		expect(r.services).toEqual([]);
 		expect(r.problems).toEqual(['Services: boom']);
+	});
+});
+
+describe('toNfsClients', () => {
+	const v4 = (id: string, name: string, address: string, states: unknown[] = [], extra: Record<string, unknown> = {}) => ({
+		id,
+		info: { clientid: 1, address, status: 'confirmed', 'seconds from last renew': 12, name, 'minor version': 1, 'callback state': 'UP', 'Implementation name': 'Linux 6.18 x86_64', ...extra },
+		states
+	});
+
+	it('keeps who a client is and how busy it is, drops the port and the Linux prefix', () => {
+		const [c] = toNfsClients([v4('1', 'Linux NFSv4.1 cluster-01-worker', '10.2.110.193:962')], []);
+		expect(c).toEqual({ id: '1', name: 'cluster-01-worker', address: '10.2.110.193', version: 'NFSv4.1', status: 'confirmed', idleSeconds: 12, callback: 'UP', export: null, opens: 0, writing: 0, locks: 0, delegations: 0 });
+	});
+
+	it('counts open files, writers, locks and delegations, and never passes a file name on', () => {
+		const states = [
+			{ a: { type: 'open', access: 'rw', deny: '--', superblock: '00:4e:407', filename: '/secret/plans.docx', owner: 'x' } },
+			{ b: { type: 'open', access: 'r-', superblock: '00:4e:407', filename: '/other' } },
+			{ c: { type: 'lock', superblock: '00:4e:407', filename: '/f', owner: 'y' } },
+			{ d: { type: 'deleg', access: 'r', filename: '/g' } }
+		];
+		const [c] = toNfsClients([v4('1', 'dell-hvm-01', '10.1.1.1:900', states)], []);
+		expect(c).toMatchObject({ opens: 2, writing: 1, locks: 1, delegations: 1 });
+		expect(JSON.stringify(toNfsClients([v4('1', 'h', '10.1.1.1:900', states)], []))).not.toMatch(/secret|plans|owner/);
+	});
+
+	it('lists the busiest first, and NFSv3 clients with their export', () => {
+		const busy = [{ a: { type: 'open', access: 'rw' } }];
+		const list = toNfsClients([v4('1', 'Linux NFSv4.1 b-idle', '10.0.0.2:1'), v4('2', 'Linux NFSv4.1 a-busy', '10.0.0.3:1', busy)], [{ ip: '10.0.0.9', export: '/mnt/vault/media' }]);
+		expect(list.map((c) => c.name ?? c.address)).toEqual(['a-busy', '10.0.0.9', 'b-idle']);
+		expect(list[1]).toMatchObject({ version: 'NFSv3', export: '/mnt/vault/media', name: null });
+	});
+
+	it('handles IPv6 addresses, names without the prefix and junk', () => {
+		expect(toNfsClients([v4('1', 'snet-plex01/10.2.102.93', '[fe80::1]:962')], [])[0]).toMatchObject({ name: 'snet-plex01/10.2.102.93', address: 'fe80::1' });
+		expect(toNfsClients(null, undefined)).toEqual([]);
+		expect(toNfsClients([null, 3, {}], [null, 'x'])).toHaveLength(1);
+	});
+});
+
+describe('toSystem NFS clients', () => {
+	const base = { version: null, services: [], update: null, updateConfig: null, enabledShares: { cifs: 0, nfs: 0 }, problems: [] };
+	it('counts the listed clients, and falls back to the count TrueNAS gives when they could not be listed', () => {
+		const listed = toSystem({ ...base, nfsClients: 99, nfsClients4: [{ id: '1', info: { name: 'x', address: '1.1.1.1:1' }, states: [] }], nfsClients3: [] });
+		expect(listed.nfsClients).toBe(1);
+		expect(listed.nfsClientList).toHaveLength(1);
+		const fallback = toSystem({ ...base, nfsClients: 17, nfsClients4: null, nfsClients3: null });
+		expect(fallback.nfsClients).toBe(17);
+		expect(fallback.nfsClientList).toEqual([]);
 	});
 });
