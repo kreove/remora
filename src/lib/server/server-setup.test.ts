@@ -1,0 +1,229 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setAuditSink, AuditUnavailable } from './audit.ts';
+import { previewSetup, runSetup, SetupError, type OpenSession, type SetupRequest } from './server-setup.ts';
+import { isBootstrapMethod, isReadMethod, isWriteMethod, MethodNotAllowed } from './truenas/allowlist.ts';
+import { BootstrapError, BootstrapSession } from './truenas/bootstrap-session.ts';
+import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
+
+const PASSWORD = 'Sup3r-secret-admin-pw';
+const OTP = '123456';
+const actor = { id: 'u1', name: 'Kim' };
+const request = (over: Partial<SetupRequest> = {}): SetupRequest => ({ host: 'nas2.lan', fingerprint: '', admin: { username: 'truenas_admin', password: PASSWORD }, writeSets: [], ...over });
+
+describe('the setup allowlist', () => {
+	it('is its own list: none of its creating methods is a read or a write method', () => {
+		for (const m of ['privilege.create', 'api_key.create', 'api_key.delete', 'auth.login_ex']) {
+			expect(isBootstrapMethod(m), m).toBe(true);
+			expect(isReadMethod(m), m).toBe(false);
+			expect(isWriteMethod(m), m).toBe(false);
+		}
+	});
+	it('never lets a setup update or delete anything but its own key', () => {
+		for (const m of ['user.update', 'user.delete', 'group.update', 'group.delete', 'privilege.update', 'privilege.delete', 'api_key.update', 'pool.dataset.delete', 'pool.export']) expect(isBootstrapMethod(m), m).toBe(false);
+	});
+});
+
+describe('against a fake TrueNAS', () => {
+	let server: FakeTrueNAS;
+	let lines: string[];
+	let existing: { groups: unknown[]; users: unknown[]; privileges: unknown[] };
+	let nextId: number;
+	let adminRoles: string[];
+	let failOn: string | null;
+
+	const connect: OpenSession = (req) => BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true, timeoutMs: 3000 }, req.admin);
+	const calls = (m: string) => server.calls.filter((c) => c.method === m);
+	const created = () => server.calls.map((c) => c.method).filter((m) => ['group.create', 'user.create', 'privilege.create', 'api_key.create'].includes(m));
+	const auditEntries = () => lines.map((l) => JSON.parse(l.slice(l.indexOf('{'))) as { method: string; outcome: string; target: string; server?: string; error?: string });
+
+	beforeEach(async () => {
+		server = await FakeTrueNAS.start();
+		lines = [];
+		existing = { groups: [], users: [], privileges: [] };
+		nextId = 100;
+		adminRoles = ['FULL_ADMIN'];
+		failOn = null;
+		setAuditSink((l) => lines.push(l));
+		const h = server.handlers;
+		h.set('auth.login_ex', ([data], client) => {
+			const d = data as { mechanism: string; username: string; password: string };
+			if (d.username === 'otp_admin') return { response_type: 'OTP_REQUIRED' };
+			client.authenticated = d.username === 'truenas_admin' && d.password === PASSWORD;
+			return client.authenticated ? { response_type: 'SUCCESS', authenticator: 'LEVEL_1' } : { response_type: 'AUTH_ERR' };
+		});
+		h.set('auth.login_ex_continue', ([data], client) => {
+			client.authenticated = (data as { otp_token: string }).otp_token === OTP;
+			return client.authenticated ? { response_type: 'SUCCESS', authenticator: 'LEVEL_2' } : { response_type: 'AUTH_ERR' };
+		});
+		h.set('auth.logout', () => true);
+		h.set('auth.me', () => ({ pw_name: 'truenas_admin', privilege: { roles: { $set: adminRoles } } }));
+		h.set('group.query', () => existing.groups);
+		h.set('user.query', () => existing.users);
+		h.set('privilege.query', () => existing.privileges);
+		const make = (method: string) =>
+			h.set(method, ([data]) => {
+				if (failOn === method) throw new Error(`${method} refused for ${JSON.stringify(data).includes(PASSWORD) ? 'x' : 'a reason'}`);
+				const id = nextId++;
+				return method === 'api_key.create' ? { id, key: `${id}-key-text-${String(id).repeat(8)}`, name: (data as { name: string }).name } : { id, ...(data as object) };
+			});
+		for (const m of ['group.create', 'user.create', 'privilege.create', 'api_key.create']) make(m);
+		h.set('api_key.delete', () => true);
+	});
+	afterEach(async () => {
+		await server.close();
+		setAuditSink((l) => console.log(l));
+	});
+
+	describe('the administrator login', () => {
+		it('logs in with the password, and a wrong one is refused with words that name neither the account nor the password', async () => {
+			const s = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, { username: 'truenas_admin', password: PASSWORD });
+			await s.close();
+			expect(calls('auth.logout')).toHaveLength(1);
+			const bad = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, { username: 'truenas_admin', password: 'nope-wrong' }).catch((e) => e as BootstrapError);
+			expect(bad).toBeInstanceOf(BootstrapError);
+			expect((bad as BootstrapError).kind).toBe('auth');
+			expect((bad as BootstrapError).message).toBe('The administrator name or password was not accepted.');
+		});
+		it('asks for the one-time code when the administrator has two-factor authentication, and uses it', async () => {
+			const noCode = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, { username: 'otp_admin', password: PASSWORD }).catch((e) => e as BootstrapError);
+			expect((noCode as BootstrapError).kind).toBe('otp');
+			const ok = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, { username: 'otp_admin', password: PASSWORD, otp: OTP });
+			await ok.close();
+			const wrong = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, { username: 'otp_admin', password: PASSWORD, otp: '000000' }).catch((e) => e as BootstrapError);
+			expect((wrong as BootstrapError).message).toBe('The one-time code was not accepted.');
+		});
+		it('does not try again by itself after a refusal', async () => {
+			await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true, timeoutMs: 1500 }, { username: 'truenas_admin', password: 'nope-wrong' }).catch(() => {});
+			await new Promise((r) => setTimeout(r, 400));
+			expect(calls('auth.login_ex')).toHaveLength(1);
+		});
+		it('refuses to send a login over plain text or without checking the certificate, and refuses any method that is not on its list', async () => {
+			await expect(BootstrapSession.open({ url: server.url, tls: {} }, request().admin)).rejects.toThrow(/over TLS/);
+			await expect(BootstrapSession.open({ url: server.url, tls: { insecure: true }, allowInsecureTransport: true }, request().admin)).rejects.toThrow(/certificate/);
+			expect(server.calls).toHaveLength(0);
+			const s = await BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true }, request().admin);
+			await expect(s.call('pool.dataset.delete', ['tank'])).rejects.toBeInstanceOf(MethodNotAllowed);
+			await expect(s.call('user.update', [1, {}])).rejects.toBeInstanceOf(MethodNotAllowed);
+			await s.close();
+			expect(calls('pool.dataset.delete')).toHaveLength(0);
+		});
+	});
+
+	describe('previewSetup', () => {
+		it('says what would be created, creates nothing and logs out', async () => {
+			const p = await previewSetup(request({ writeSets: ['shares'] }), connect);
+			expect(p.adminUser).toBe('truenas_admin');
+			expect(p.hostname).toBe('fake');
+			expect(p.plan.ok).toBe(true);
+			expect(p.plan.steps.map((s) => `${s.who}:${s.kind}:${s.action}`)).toContain('writer:privilege:create');
+			expect(created()).toEqual([]);
+			expect(calls('auth.logout')).toHaveLength(1);
+		});
+		it('blocks an administrator that cannot do this', async () => {
+			adminRoles = ['READONLY_ADMIN'];
+			const p = await previewSetup(request(), connect);
+			expect(p.plan.ok).toBe(false);
+			expect(created()).toEqual([]);
+		});
+	});
+
+	describe('runSetup', () => {
+		it('creates the read-only user with its group, privilege and key, in that order, and hands the key to commit', async () => {
+			let committed: { readKey: string; writeKey: string | null } | null = null;
+			const r = await runSetup(request(), actor, 'nas2', async (made) => void (committed = { readKey: made.readKey, writeKey: made.writeKey }), new Date('2026-12-07T14:05:09Z'), connect);
+			expect(created()).toEqual(['group.create', 'user.create', 'privilege.create', 'api_key.create']);
+			expect(calls('group.create')[0]!.params).toEqual([{ name: 'remora-readers', smb: false }]);
+			expect(calls('user.create')[0]!.params[0]).toMatchObject({ username: 'remora-reader', group_create: true, groups: [100], password_disabled: true, shell: '/usr/sbin/nologin', smb: false, ssh_password_enabled: false, home_create: false });
+			expect(calls('privilege.create')[0]!.params).toEqual([{ name: 'Remora reads', local_groups: [100], ds_groups: [], roles: ['READONLY_ADMIN'], web_shell: false }]);
+			expect(calls('api_key.create')[0]!.params).toEqual([{ name: 'remora-20261207140509', username: 'remora-reader' }]);
+			expect(r.readKey).toMatch(/key-text/);
+			expect(r.writeKey).toBeNull();
+			expect(committed).toEqual({ readKey: r.readKey, writeKey: null });
+			expect(calls('auth.logout')).toHaveLength(1);
+		});
+
+		it('makes the write user with only the roles of the picked features, and both keys last', async () => {
+			const r = await runSetup(request({ writeSets: ['shares', 'datasets'] }), actor, 'nas2', async () => {}, new Date(), connect);
+			expect(created()).toEqual(['group.create', 'user.create', 'privilege.create', 'group.create', 'user.create', 'privilege.create', 'api_key.create', 'api_key.create']);
+			const writes = calls('privilege.create')[1]!.params[0] as { name: string; roles: string[] };
+			expect(writes.name).toBe('Remora writes');
+			expect(writes.roles).toEqual(['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE', 'DATASET_WRITE', 'DATASET_DELETE']);
+			expect(r.writeKey).toMatch(/key-text/);
+			expect(r.readKey).not.toBe(r.writeKey);
+		});
+
+		it('changes nothing that exists and only adds keys to a user that is already there', async () => {
+			existing = {
+				groups: [{ id: 50, name: 'remora-readers', builtin: false }],
+				users: [{ id: 60, username: 'remora-reader', local: true, builtin: false, group: { id: 61 }, groups: [50] }],
+				privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], local_groups: [{ id: 50, gid: 3001 }] }]
+			};
+			const r = await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+			expect(created()).toEqual(['api_key.create']);
+			expect(r.created).toEqual(['API key for remora-reader']);
+		});
+
+		it('creates nothing when something that exists is not what Remora would have made', async () => {
+			existing = { groups: [], users: [{ id: 60, username: 'remora-reader', local: false, builtin: false, group: { id: 1 }, groups: [] }], privileges: [] };
+			const err = await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect).catch((e) => e as SetupError);
+			expect(err).toBeInstanceOf(SetupError);
+			expect((err as SetupError).message).toMatch(/Nothing was created: .*not a plain local account/);
+			expect(created()).toEqual([]);
+		});
+
+		it('audits every creation as requested then ok, on the new server, naming the administrator, never a password or a key', async () => {
+			await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+			const entries = auditEntries();
+			expect(entries.map((e) => `${e.method}:${e.outcome}`)).toEqual([
+				'group.create:requested', 'group.create:ok', 'user.create:requested', 'user.create:ok', 'privilege.create:requested', 'privilege.create:ok', 'api_key.create:requested', 'api_key.create:ok'
+			]);
+			expect(entries.every((e) => e.server === 'nas2')).toBe(true);
+			expect(entries[0]!.target).toBe('group remora-readers on nas2.lan (as administrator truenas_admin)');
+			const text = lines.join('\n');
+			expect(text).not.toContain(PASSWORD);
+			expect(text).not.toMatch(/key-text/);
+		});
+
+		it('stops before creating anything when the audit log cannot be written', async () => {
+			setAuditSink(() => {
+				throw new AuditUnavailable('disk full');
+			});
+			const err = await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect).catch((e) => e as SetupError);
+			expect((err as SetupError).message).toMatch(/Stopped: .*disk full/);
+			expect(created()).toEqual([]);
+		});
+
+		it('says what was already made when a step fails, with TrueNAS\'s reason and no password', async () => {
+			failOn = 'privilege.create';
+			const err = (await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+			expect(err.message).toContain('Stopped at "privilege "Remora reads"');
+			expect(err.message).toContain('a reason');
+			expect(err.message).toContain('Already created: group remora-readers, user remora-reader.');
+			expect(err.message).not.toContain(PASSWORD);
+			expect(err.done).toEqual(['group remora-readers', 'user remora-reader']);
+			expect(calls('api_key.create')).toHaveLength(0);
+			expect(auditEntries().at(-1)).toMatchObject({ method: 'privilege.create', outcome: 'failed' });
+		});
+
+		it('deletes the keys it made when saving the server fails, so no working key is left behind', async () => {
+			const err = (await runSetup(request({ writeSets: ['shares'] }), actor, 'nas2', async () => {
+				throw new Error('could not save the servers file');
+			}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+			expect(err.message).toContain('could not save the servers file');
+			// group 100, user 101, privilege 102 and the same for the writer (103 to 105): the two keys are 106 and 107
+			expect(calls('api_key.create')).toHaveLength(2);
+			expect(calls('api_key.delete').map((c) => c.params[0])).toEqual([106, 107]);
+			expect(auditEntries().filter((e) => e.method === 'api_key.delete').map((e) => e.outcome)).toEqual(['requested', 'ok', 'requested', 'ok']);
+		});
+
+		it('tells the person when a key it made could not be removed again', async () => {
+			server.handlers.set('api_key.delete', () => {
+				throw new Error('nope');
+			});
+			const err = (await runSetup(request(), actor, 'nas2', async () => {
+				throw new Error('could not save the servers file');
+			}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+			expect(err.message).toMatch(/API key for remora-reader could not be removed again: delete it in TrueNAS/);
+		});
+	});
+});

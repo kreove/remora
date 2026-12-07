@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatDateTime } from '#lib/format.ts';
 	import type { CertificateInfo, ServerCheck, ServerRow, ServersView } from '#lib/servers.ts';
+	import { WRITE_SETS, type SetupPlan } from '#lib/server-setup.ts';
 	import { postJson } from '#lib/write.ts';
 
 	let view = $state<ServersView | null>(null);
@@ -46,8 +47,54 @@
 	let cert = $state<CertificateInfo | null>(null);
 	let saveAnyway = $state(false);
 
+	// --- setting Remora up on the new server with an administrator's login. The password is held here only until the request that
+	// needs it is done, sent over HTTPS to Remora's server, used once and never stored there. ---
+	let mode = $state<'setup' | 'keys'>('setup');
+	let adminUser = $state('');
+	let adminPassword = $state('');
+	let adminOtp = $state('');
+	let sets = $state<string[]>(WRITE_SETS.filter((s) => s.default).map((s) => s.id));
+	interface Preview {
+		plan: SetupPlan;
+		adminUser: string;
+		hostname: string | null;
+		version: string | null;
+	}
+	let preview = $state<(Preview & { key: string }) | null>(null);
+	// a preview only counts for the host, certificate, login and features it was made for
+	const previewKey = $derived(JSON.stringify([form?.host.trim(), form?.fingerprint.trim(), adminUser.trim(), sets]));
+	const freshPreview = $derived(preview && preview.key === previewKey ? preview : null);
+	function toggleSet(id: string): void {
+		sets = sets.includes(id) ? sets.filter((x) => x !== id) : [...sets, id];
+	}
+	function forgetLogin(): void {
+		adminPassword = '';
+		adminOtp = '';
+	}
+	function setupBody(f: Form) {
+		return { host: f.host, fingerprint: f.fingerprint, setup: { admin: { username: adminUser.trim(), password: adminPassword, ...(adminOtp.trim() ? { otp: adminOtp.trim() } : {}) }, writeSets: sets } };
+	}
+	async function runPreview(): Promise<void> {
+		if (!form) return;
+		busy = true;
+		error = null;
+		const key = previewKey;
+		const r = await postJson<Preview>('/api/servers', { action: 'setup-preview', ...setupBody(form) });
+		busy = false;
+		if (r.ok) preview = { ...r.data, key };
+		else {
+			preview = null;
+			error = r.message;
+		}
+	}
+
 	function openAdd(): void {
 		form = { id: null, name: '', host: '', fingerprint: '', readKey: '', writeKey: '', removeWriteKey: false, hadWriteKey: false };
+		mode = 'setup';
+		adminUser = '';
+		forgetLogin();
+		preview = null;
+		sets = WRITE_SETS.filter((s) => s.default).map((s) => s.id);
 		reset();
 	}
 	function openEdit(s: ServerRow): void {
@@ -64,6 +111,8 @@
 	}
 	function close(): void {
 		form = null;
+		forgetLogin();
+		preview = null;
 		reset();
 	}
 
@@ -101,6 +150,22 @@
 		busy = true;
 		error = null;
 		const f = form;
+		if (!f.id && mode === 'setup') {
+			// add the server and let Remora create its own users and keys on it; the keys never come to the browser
+			const r = await postJson<ServersView & { setup?: { created: string[]; warnings: string[]; readUser: string | null; writeUser: string | null } }>('/api/servers', { action: 'add', name: f.name, ...setupBody(f) });
+			busy = false;
+			forgetLogin();
+			if (!r.ok) {
+				error = r.message;
+				return;
+			}
+			view = r.data;
+			const made = r.data.setup;
+			note = { ok: true, text: `Added ${f.name}. Remora created ${made?.created.join(', ') || 'nothing new (it was already set up)'}, and is connecting to it.${made?.warnings.length ? ` ${made.warnings.join(' ')}` : ''} The administrator login was not kept.` };
+			form = null;
+			preview = null;
+			return;
+		}
 		const body = f.id
 			? { action: 'update', id: f.id, name: f.name, host: f.host, fingerprint: f.fingerprint, ...(f.readKey ? { readKey: f.readKey } : {}), ...(f.removeWriteKey ? { writeKey: null } : f.writeKey ? { writeKey: f.writeKey } : {}), ...(saveAnyway ? { skipCheck: true } : {}) }
 			: { action: 'add', name: f.name, host: f.host, fingerprint: f.fingerprint, readKey: f.readKey, ...(f.writeKey ? { writeKey: f.writeKey } : {}), ...(saveAnyway ? { skipCheck: true } : {}) };
@@ -225,6 +290,45 @@
 			{/if}
 		</fieldset>
 
+		{#if !form.id}
+			<fieldset class="choice">
+				<legend class="small muted">How should Remora get its access?</legend>
+				<label class="check"><input type="radio" bind:group={mode} value="setup" /> <span><strong>Set it up for me</strong> <span class="muted small">with an administrator's login on that server (recommended)</span></span></label>
+				<label class="check"><input type="radio" bind:group={mode} value="keys" /> <span><strong>I already have API keys</strong></span></label>
+			</fieldset>
+		{/if}
+
+		{#if !form.id && mode === 'setup'}
+			<fieldset>
+				<legend class="small muted">Administrator login</legend>
+				<p class="muted small">Remora logs in once with this, creates its own users on the server (<code>remora-reader</code>, and <code>remora-writer</code> if you pick features below) with their groups, privileges and API keys, and logs out again. <strong>The login is used for this one request and is never stored, logged or shown again.</strong> Nothing that already exists on the server is changed or deleted.</p>
+				<div class="grid">
+					<label>User name <input bind:value={adminUser} placeholder="truenas_admin" autocomplete="off" spellcheck="false" /></label>
+					<label>Password <input type="password" bind:value={adminPassword} autocomplete="off" spellcheck="false" /></label>
+					<label>One-time code <span class="muted">(only with two-factor authentication)</span> <input bind:value={adminOtp} inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" /></label>
+				</div>
+			</fieldset>
+
+			<fieldset>
+				<legend class="small muted">What may Remora change on that server?</legend>
+				<p class="muted small">The read-only user is always made. Tick the features that should also work; with none ticked Remora stays read-only there. You can see exactly what will be created before anything is.</p>
+				{#each WRITE_SETS as s (s.id)}
+					<label class="check top"><input type="checkbox" checked={sets.includes(s.id)} onchange={() => toggleSet(s.id)} /> <span>{s.label}{#if s.caution}<span class="warn-text small"> ⚠ {s.caution}</span>{/if}</span></label>
+				{/each}
+			</fieldset>
+
+			{#if freshPreview}
+				<div class="check-result {freshPreview.plan.ok ? 'ok' : 'bad'}" role="status" aria-label="What would be created">
+					<p><strong>Logged in as {freshPreview.adminUser}</strong> on {freshPreview.hostname ?? form.host}{freshPreview.version ? `, TrueNAS ${freshPreview.version}` : ''}. {freshPreview.plan.ok ? 'This is what Remora would do:' : 'Remora cannot set this server up:'}</p>
+					<ul class="steps">
+						{#each freshPreview.plan.steps as st (st.who + st.kind)}
+							<li class={st.action}><span class="badge {st.action === 'create' ? 'ok' : st.action === 'reuse' ? 'info' : 'bad'}">{st.action === 'create' ? 'create' : st.action === 'reuse' ? 'already there' : 'blocked'}</span> {st.detail}</li>
+						{/each}
+					</ul>
+					{#each freshPreview.plan.warnings as w (w)}<p class="warn-text small">⚠ {w}</p>{/each}
+				</div>
+			{/if}
+		{:else}
 		<fieldset>
 			<legend class="small muted">API keys</legend>
 			<p class="muted small">Create a TrueNAS user that holds only the <em>Read-Only Administrator</em> role and an API key for it; Remora checks the key when you press "Check connection".</p>
@@ -234,6 +338,7 @@
 			</label>
 			{#if form.id && form.hadWriteKey}<label class="check"><input type="checkbox" bind:checked={form.removeWriteKey} /> Remove the write key (Remora becomes read-only on this server)</label>{/if}
 		</fieldset>
+		{/if}
 
 		{#if check}
 			<div class="check-result {check.ok ? 'ok' : 'bad'}" role="status">
@@ -250,8 +355,13 @@
 
 		<div class="buttons">
 			<button type="button" onclick={close} disabled={busy}>Cancel</button>
-			<button type="button" onclick={runCheck} disabled={busy || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Working…' : 'Check connection'}</button>
-			<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Saving…' : form.id ? 'Save' : 'Add server'}</button>
+			{#if !form.id && mode === 'setup'}
+				<button type="button" onclick={runPreview} disabled={busy || !form.host.trim() || !adminUser.trim() || !adminPassword}>{busy ? 'Working…' : 'Show what would be created'}</button>
+				<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || !freshPreview?.plan.ok || !adminPassword}>{busy ? 'Setting up…' : 'Create the users and add the server'}</button>
+			{:else}
+				<button type="button" onclick={runCheck} disabled={busy || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Working…' : 'Check connection'}</button>
+				<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Saving…' : form.id ? 'Save' : 'Add server'}</button>
+			{/if}
 		</div>
 	</form>
 {/if}
@@ -369,6 +479,22 @@
 	}
 	.check-result.bad {
 		border-color: var(--bad);
+	}
+	.choice {
+		display: flex;
+		gap: 1.2rem;
+		flex-wrap: wrap;
+	}
+	label.check.top {
+		align-items: flex-start;
+	}
+	.steps {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 0.3rem;
+		font-size: 0.9rem;
 	}
 	.break {
 		word-break: break-all;

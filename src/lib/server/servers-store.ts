@@ -92,16 +92,23 @@ function key(v: unknown, what: string): string {
 	return v.trim();
 }
 
-/** The new server from the page's fields, checked. The id comes from the name unless one is given. */
-export function parseAdd(raw: unknown): StoredServer {
+/** The fields of a new server that are not keys, checked. The id comes from the name unless one is given. */
+export function parseServerFields(raw: unknown, allowed: readonly string[] = ['name', 'id', 'host', 'fingerprint']): Pick<StoredServer, 'id' | 'name' | 'host' | 'fingerprint'> {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ServersError('Expected a JSON object.');
 	const b = raw as Record<string, unknown>;
-	const extra = Object.keys(b).filter((k) => !['name', 'id', 'host', 'fingerprint', 'readKey', 'writeKey'].includes(k));
+	const extra = Object.keys(b).filter((k) => !allowed.includes(k));
 	if (extra.length) throw new ServersError(`Not accepted here: ${extra.join(', ')}.`);
 	const n = name(b.name);
 	const id = typeof b.id === 'string' && b.id.trim() ? b.id.trim() : slugifyServerName(n);
 	if (!validServerId(id)) throw new ServersError('The id is lower case letters, digits and dashes, starting with a letter (it appears in the address), and not one Remora already uses.');
-	return { id, name: n, host: host(b.host), fingerprint: fingerprint(b.fingerprint), readKey: key(b.readKey, 'read key'), writeKey: b.writeKey ? key(b.writeKey, 'write key') : null };
+	return { id, name: n, host: host(b.host), fingerprint: fingerprint(b.fingerprint) };
+}
+
+/** The new server from the page's fields, checked. The id comes from the name unless one is given. */
+export function parseAdd(raw: unknown): StoredServer {
+	const fields = parseServerFields(raw, ['name', 'id', 'host', 'fingerprint', 'readKey', 'writeKey']);
+	const b = raw as Record<string, unknown>;
+	return { ...fields, readKey: key(b.readKey, 'read key'), writeKey: b.writeKey ? key(b.writeKey, 'write key') : null };
 }
 
 export function parseUpdate(raw: unknown): UpdateInput {

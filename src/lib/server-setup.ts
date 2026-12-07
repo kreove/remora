@@ -1,0 +1,151 @@
+/**
+ * Setting Remora up on a new TrueNAS server from an administrator's login: what is created and under which rules. Pure, so the rules
+ * can be tested; `server/server-setup.ts` does the talking to TrueNAS.
+ *
+ * Remora gets the same shape of access it has on the first server: a read-only user (`remora-reader`, privilege `Remora reads` =
+ * Read-Only Administrator) and, if changes are wanted there, a write user (`remora-writer`, privilege `Remora writes`) that holds only
+ * the roles of the features that were picked. Each user belongs to its own group, the privilege is given to that group, and each
+ * user gets an API key, which is what Remora keeps.
+ *
+ * **Nothing that already exists is ever changed.** What is missing is created, what is there is reused (and only an API key is added),
+ * and what is there but is not what Remora would have made (a user that is not a local account, a privilege that holds roles Remora
+ * never uses) blocks the setup, with the reason, instead of being edited.
+ */
+
+export const SETUP_NAMES = {
+	reader: { user: 'remora-reader', group: 'remora-readers', privilege: 'Remora reads', fullName: 'Remora (read-only)' },
+	writer: { user: 'remora-writer', group: 'remora-writers', privilege: 'Remora writes', fullName: 'Remora (changes)' }
+} as const;
+
+export type SetupWho = keyof typeof SETUP_NAMES;
+
+export const READ_ROLES: readonly string[] = ['READONLY_ADMIN'];
+
+/** A group of TrueNAS roles that belongs to one thing Remora can do. */
+export interface WriteSet {
+	id: string;
+	label: string;
+	roles: readonly string[];
+	/** On by default. The broad ones (that can do much more than Remora ever asks) are off. */
+	default: boolean;
+	/** Said next to the tick box when the role can do far more than the feature needs. */
+	caution?: string;
+}
+
+export const WRITE_SETS: readonly WriteSet[] = [
+	{ id: 'shares', label: 'SMB and NFS shares, and starting and stopping those services', roles: ['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE'], default: true },
+	{ id: 'apps', label: 'Apps: start, stop, upgrade, install, delete', roles: ['APPS_WRITE'], default: true },
+	{ id: 'snapshots', label: 'Snapshots and periodic snapshot tasks', roles: ['SNAPSHOT_WRITE', 'SNAPSHOT_DELETE', 'SNAPSHOT_TASK_WRITE'], default: true },
+	{ id: 'datasets', label: 'Datasets: create, edit, delete empty ones', roles: ['DATASET_WRITE', 'DATASET_DELETE'], default: true },
+	{ id: 'files', label: 'File permissions and access control lists', roles: ['FILESYSTEM_ATTRS_WRITE'], default: true },
+	{ id: 'scrub-schedule', label: 'Scrub schedules', roles: ['POOL_SCRUB_WRITE'], default: true },
+	{ id: 'scrub-control', label: 'Starting and stopping a scrub', roles: ['POOL_WRITE'], default: false, caution: 'TrueNAS has no narrower role for this: it also allows creating, exporting and destroying pools and replacing disks. Remora never asks for that, but the key could.' },
+	{ id: 'accounts', label: 'Sharing users and groups', roles: ['ACCOUNT_WRITE'], default: false, caution: 'This role also allows changing any user\'s password, sudo rights and API keys. Remora only creates plain sharing accounts, but the key could do more.' }
+];
+
+/** The roles a set of picked features needs, without repeats. Unknown ids are ignored. */
+export function rolesFor(setIds: readonly string[]): string[] {
+	const roles = new Set<string>();
+	for (const s of WRITE_SETS) if (setIds.includes(s.id)) for (const r of s.roles) roles.add(r);
+	return [...roles];
+}
+
+/** Every role Remora might ever give its write user: anything a reused privilege holds beyond these blocks the setup. */
+const KNOWN_WRITE_ROLES = new Set(WRITE_SETS.flatMap((s) => s.roles));
+/** TrueNAS adds roles that the picked ones imply (APPS_WRITE brings CATALOG_WRITE, and so on): these are fine in a reused privilege. */
+const IMPLIED_OK = /^(?:[A-Z_]+_READ|READONLY_ADMIN|CATALOG_WRITE|POOL_SCRUB_WRITE|SHARING_[A-Z]+_WRITE|DOCKER_WRITE)$/;
+
+/** What the setup found on the server, from read-only queries. */
+export interface ServerState {
+	/** The administrator's own roles (from `auth.me`). */
+	adminRoles: readonly string[];
+	groups: ReadonlyArray<{ id: number; name: string; builtin: boolean }>;
+	users: ReadonlyArray<{ id: number; username: string; local: boolean; builtin: boolean; /** Ids of the groups it belongs to, its own group included. */ memberOf: readonly number[] }>;
+	privileges: ReadonlyArray<{ id: number; name: string; roles: readonly string[]; localGroups: readonly number[] }>;
+}
+
+export interface SetupInput {
+	/** Whether to make the write user, and which features it is for. Empty: only the read-only user. */
+	writeSets: readonly string[];
+}
+
+export type StepKind = 'group' | 'user' | 'privilege' | 'key';
+export type StepAction = 'create' | 'reuse' | 'blocked';
+
+export interface SetupStep {
+	who: SetupWho;
+	kind: StepKind;
+	/** The object's name (for a key: the user it belongs to). */
+	name: string;
+	action: StepAction;
+	/** One sentence for the person: what will happen, or why it can't. */
+	detail: string;
+}
+
+export interface SetupPlan {
+	/** False when anything blocks. */
+	ok: boolean;
+	/** Reasons it can't go ahead (a blocked step, or the administrator can't do this). */
+	problems: string[];
+	/** Things worth knowing that do not stop it. */
+	warnings: string[];
+	steps: SetupStep[];
+	writer: boolean;
+}
+
+/** Whether an administrator can create users, groups, privileges and API keys. */
+export function adminCanSetUp(roles: readonly string[]): boolean {
+	return roles.includes('FULL_ADMIN') || ['ACCOUNT_WRITE', 'PRIVILEGE_WRITE', 'API_KEY_WRITE'].every((r) => roles.includes(r));
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerState, steps: SetupStep[], warnings: string[]): void {
+	const n = SETUP_NAMES[who];
+	const group = state.groups.find((g) => g.name === n.group);
+	const user = state.users.find((u) => u.username === n.user);
+	const priv = state.privileges.find((p) => p.name === n.privilege);
+
+	if (!group) steps.push({ who, kind: 'group', name: n.group, action: 'create', detail: `Create the group ${n.group}.` });
+	else if (group.builtin) steps.push({ who, kind: 'group', name: n.group, action: 'blocked', detail: `${n.group} exists but is a built-in group; Remora does not use those.` });
+	else steps.push({ who, kind: 'group', name: n.group, action: 'reuse', detail: `${n.group} exists already and is left as it is.` });
+
+	if (!user) steps.push({ who, kind: 'user', name: n.user, action: 'create', detail: `Create the user ${n.user}: no password, no shell, no home folder, no SMB access.` });
+	else if (!user.local || user.builtin) steps.push({ who, kind: 'user', name: n.user, action: 'blocked', detail: `${n.user} exists but is not a plain local account (it comes from a directory service or is built in).` });
+	else if (group && !group.builtin && !user.memberOf.includes(group.id)) steps.push({ who, kind: 'user', name: n.user, action: 'blocked', detail: `${n.user} exists but is not in ${n.group}, so the privilege would not reach it. Remora does not change existing users.` });
+	else steps.push({ who, kind: 'user', name: n.user, action: 'reuse', detail: `${n.user} exists already and is left as it is; it only gets a new API key.` });
+
+	const groupId = group?.id;
+	if (!priv) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'create', detail: `Create the privilege "${n.privilege}" for ${n.group}: ${wantedRoles.join(', ')}.` });
+	else {
+		const allowed = who === 'reader' ? (r: string) => r === 'READONLY_ADMIN' || /_READ$/.test(r) : (r: string) => KNOWN_WRITE_ROLES.has(r) || IMPLIED_OK.test(r);
+		const stray = priv.roles.filter((r) => !allowed(r));
+		const missing = wantedRoles.filter((r) => !priv.roles.includes(r));
+		const forOtherGroup = groupId === undefined || !priv.localGroups.includes(groupId);
+		if (stray.length) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists and holds roles Remora never uses (${stray.slice(0, 4).join(', ')}${stray.length > 4 ? ', …' : ''}). Remora does not change it: fix it in TrueNAS or give the key to someone else.` });
+		else if (forOtherGroup) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists but is not given to ${n.group}${groupId === undefined ? ' (which does not exist yet)' : ''}. Remora does not change it.` });
+		else {
+			steps.push({ who, kind: 'privilege', name: n.privilege, action: 'reuse', detail: `The privilege "${n.privilege}" exists already and is left as it is.` });
+			if (missing.length && !sameSet(priv.roles, wantedRoles)) warnings.push(`The existing privilege "${n.privilege}" lacks ${missing.join(', ')}, so the features that need them will not work. Remora does not change it.`);
+			const extra = priv.roles.filter((r) => !wantedRoles.includes(r) && !IMPLIED_OK.test(r));
+			if (extra.length) warnings.push(`The existing privilege "${n.privilege}" also holds ${extra.join(', ')}, which you did not pick for this server.`);
+		}
+	}
+	steps.push({ who, kind: 'key', name: n.user, action: 'create', detail: `Create an API key for ${n.user}. Remora keeps it and shows it to no one.` });
+}
+
+/** What setting up would do on a server in this state. Never touches what exists: it only creates what is missing. */
+export function planSetup(state: ServerState, input: SetupInput): SetupPlan {
+	const steps: SetupStep[] = [];
+	const warnings: string[] = [];
+	const problems: string[] = [];
+	if (!adminCanSetUp(state.adminRoles)) {
+		problems.push('That administrator cannot create users, groups, privileges and API keys. Use a full administrator (such as truenas_admin), or one that holds Account Write, Privilege Write and API Key Write.');
+	}
+	const wantedWriteRoles = rolesFor(input.writeSets);
+	planOne('reader', READ_ROLES, state, steps, warnings);
+	const writer = wantedWriteRoles.length > 0;
+	if (writer) planOne('writer', wantedWriteRoles, state, steps, warnings);
+	for (const s of steps) if (s.action === 'blocked') problems.push(s.detail);
+	return { ok: problems.length === 0, problems, warnings, steps, writer };
+}

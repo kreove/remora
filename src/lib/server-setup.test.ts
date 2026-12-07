@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { adminCanSetUp, planSetup, rolesFor, SETUP_NAMES, WRITE_SETS, type ServerState } from './server-setup.ts';
+
+const FULL = ['FULL_ADMIN'];
+const empty = (over: Partial<ServerState> = {}): ServerState => ({ adminRoles: FULL, groups: [], users: [], privileges: [], ...over });
+const existingReader = (): Partial<ServerState> => ({
+	groups: [{ id: 50, name: 'remora-readers', builtin: false }],
+	users: [{ id: 60, username: 'remora-reader', local: true, builtin: false, memberOf: [50] }],
+	privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [50] }]
+});
+const actions = (p: ReturnType<typeof planSetup>) => p.steps.map((s) => `${s.who}:${s.kind}:${s.action}`);
+
+describe('write sets', () => {
+	it('turn picked features into roles, without repeats, and ignore unknown ids', () => {
+		expect(rolesFor(['shares', 'snapshots'])).toEqual(['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE', 'SNAPSHOT_WRITE', 'SNAPSHOT_DELETE', 'SNAPSHOT_TASK_WRITE']);
+		expect(rolesFor(['nope'])).toEqual([]);
+		expect(rolesFor([])).toEqual([]);
+	});
+	it('keep the roles that can do far more than Remora asks off by default, and say why', () => {
+		const broad = WRITE_SETS.filter((s) => !s.default);
+		expect(broad.map((s) => s.id)).toEqual(['scrub-control', 'accounts']);
+		for (const s of broad) expect(s.caution).toBeTruthy();
+		expect(WRITE_SETS.filter((s) => s.default).every((s) => !s.roles.includes('POOL_WRITE') && !s.roles.includes('ACCOUNT_WRITE'))).toBe(true);
+	});
+});
+
+describe('adminCanSetUp', () => {
+	it('accepts a full administrator, or one with the three roles that are needed', () => {
+		expect(adminCanSetUp(['FULL_ADMIN'])).toBe(true);
+		expect(adminCanSetUp(['ACCOUNT_WRITE', 'PRIVILEGE_WRITE', 'API_KEY_WRITE'])).toBe(true);
+		expect(adminCanSetUp(['ACCOUNT_WRITE', 'PRIVILEGE_WRITE'])).toBe(false);
+		expect(adminCanSetUp(['READONLY_ADMIN'])).toBe(false);
+	});
+});
+
+describe('planSetup on an empty server', () => {
+	it('makes only the read-only user when no feature is picked', () => {
+		const p = planSetup(empty(), { writeSets: [] });
+		expect(p.ok).toBe(true);
+		expect(p.writer).toBe(false);
+		expect(actions(p)).toEqual(['reader:group:create', 'reader:user:create', 'reader:privilege:create', 'reader:key:create']);
+		expect(p.steps[0]!.name).toBe(SETUP_NAMES.reader.group);
+	});
+	it('also makes the write user, with the roles of the picked features', () => {
+		const p = planSetup(empty(), { writeSets: ['shares', 'datasets'] });
+		expect(p.writer).toBe(true);
+		expect(actions(p).filter((a) => a.startsWith('writer'))).toEqual(['writer:group:create', 'writer:user:create', 'writer:privilege:create', 'writer:key:create']);
+		expect(p.steps.find((s) => s.who === 'writer' && s.kind === 'privilege')!.detail).toContain('SHARING_SMB_WRITE, SHARING_NFS_WRITE, DATASET_WRITE, DATASET_DELETE');
+	});
+	it('refuses an administrator that cannot create these things', () => {
+		const p = planSetup(empty({ adminRoles: ['READONLY_ADMIN'] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems[0]).toMatch(/cannot create users/);
+	});
+});
+
+describe('planSetup never changes what exists', () => {
+	it('reuses a complete earlier setup and only adds keys', () => {
+		const p = planSetup(empty(existingReader()), { writeSets: [] });
+		expect(p.ok).toBe(true);
+		expect(actions(p)).toEqual(['reader:group:reuse', 'reader:user:reuse', 'reader:privilege:reuse', 'reader:key:create']);
+	});
+	it('blocks a user that is not a plain local account', () => {
+		const p = planSetup(empty({ ...existingReader(), users: [{ id: 60, username: 'remora-reader', local: false, builtin: false, memberOf: [50] }] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toMatch(/not a plain local account/);
+	});
+	it('blocks a user that is not in the group the privilege is for', () => {
+		const p = planSetup(empty({ ...existingReader(), users: [{ id: 60, username: 'remora-reader', local: true, builtin: false, memberOf: [] }] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toMatch(/not in remora-readers/);
+	});
+	it('blocks a read privilege that holds a role that can change things', () => {
+		const p = planSetup(empty({ ...existingReader(), privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN', 'FULL_ADMIN'], localGroups: [50] }] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toMatch(/FULL_ADMIN/);
+	});
+	it('blocks a privilege that exists but belongs to another group, or to a group that does not exist', () => {
+		expect(planSetup(empty({ ...existingReader(), privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [99] }] }), { writeSets: [] }).ok).toBe(false);
+		const p = planSetup(empty({ privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [99] }] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toMatch(/does not exist yet/);
+	});
+	it('reuses a write privilege that holds roles TrueNAS added by itself, and warns about a missing feature', () => {
+		const state = empty({
+			groups: [{ id: 50, name: 'remora-readers', builtin: false }, { id: 51, name: 'remora-writers', builtin: false }],
+			users: [
+				{ id: 60, username: 'remora-reader', local: true, builtin: false, memberOf: [50] },
+				{ id: 61, username: 'remora-writer', local: true, builtin: false, memberOf: [51] }
+			],
+			privileges: [
+				{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [50] },
+				{ id: 71, name: 'Remora writes', roles: ['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE', 'APPS_WRITE', 'CATALOG_WRITE'], localGroups: [51] }
+			]
+		});
+		const p = planSetup(state, { writeSets: ['shares', 'apps', 'datasets'] });
+		expect(p.ok).toBe(true);
+		expect(p.warnings.join(' ')).toMatch(/lacks DATASET_WRITE, DATASET_DELETE/);
+		expect(actions(p).every((a) => a.endsWith('reuse') || a.endsWith('key:create'))).toBe(true);
+	});
+	it('blocks a write privilege that holds roles Remora never gives', () => {
+		const state = empty({
+			groups: [{ id: 51, name: 'remora-writers', builtin: false }],
+			privileges: [{ id: 71, name: 'Remora writes', roles: ['SHARING_SMB_WRITE', 'FULL_ADMIN'], localGroups: [51] }]
+		});
+		const p = planSetup(state, { writeSets: ['shares'] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toMatch(/FULL_ADMIN/);
+	});
+});

@@ -49,7 +49,7 @@ export class FakeTrueNAS {
 			socket.on('message', async (raw) => {
 				const msg = JSON.parse(raw.toString()) as { id: number; method: string; params: unknown[] };
 				this.calls.push({ method: msg.method, params: msg.params });
-				if (!client.authenticated && msg.method !== 'auth.login_with_api_key') {
+				if (!client.authenticated && msg.method !== 'auth.login_with_api_key' && msg.method !== 'auth.login_ex' && msg.method !== 'auth.login_ex_continue') {
 					socket.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'Not authenticated', data: { errname: 'ENOTAUTHENTICATED', reason: 'Not authenticated' } } }));
 					return;
 				}

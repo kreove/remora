@@ -171,10 +171,40 @@ export const WRITE_METHODS: ReadonlyMap<string, WriteMethod> = new Map(Object.en
  */
 const WRITE_CONNECTION_EXTRAS = new Set(['auth.login_with_api_key', 'core.ping', 'core.get_jobs', 'core.subscribe', 'core.unsubscribe']);
 
+/**
+ * The setup of a new server (user's OK 2026-12-07): with an admin's user name and password, typed once on the Servers page and never
+ * kept, Remora creates its own read-only user and (if wanted) its write user with the privileges they need, and their API keys. That
+ * login is a full administrator's, so it gets a list of its own: it is used by a one-shot session (`bootstrap-session.ts`) that is
+ * closed right after, and none of these methods is on the read or write allowlist (a test asserts that). Reads first, then only
+ * group, user, privilege and API key *creation*: nothing is ever updated, and the only delete is of an API key the same session just made (so a failed setup leaves no working key behind).
+ */
+const BOOTSTRAP_METHODS = new Set([
+	'auth.login_ex',
+	'auth.login_ex_continue',
+	'auth.logout',
+	'auth.me',
+	'core.ping',
+	'system.info',
+	'user.query',
+	'group.query',
+	'privilege.query',
+	'api_key.query',
+	'group.create',
+	'user.create',
+	'privilege.create',
+	'api_key.create',
+	// only ever for a key this same session just made and could not use (see server-setup.ts)
+	'api_key.delete'
+]);
+
+export function isBootstrapMethod(method: string): boolean {
+	return BOOTSTRAP_METHODS.has(method);
+}
+
 export class MethodNotAllowed extends Error {
 	override name = 'MethodNotAllowed';
 	readonly method: string;
-	constructor(method: string, list: 'read' | 'write') {
+	constructor(method: string, list: 'read' | 'write' | 'setup') {
 		super(`Method "${method}" is not on the ${list} allowlist`);
 		this.method = method;
 	}

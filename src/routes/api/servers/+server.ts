@@ -9,8 +9,9 @@
 import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import { allServices, getServersStore, listServers, primaryHost } from '#lib/server/instance.ts';
-import { checkServer, readCertificate } from '#lib/server/server-check.ts';
-import { MAX_SERVERS, parseAdd, parseUpdate, ServersError, type StoredServer } from '#lib/server/servers-store.ts';
+import { checkServer, readCertificate, type ServerCheck } from '#lib/server/server-check.ts';
+import { previewSetup, runSetup, SetupError, type SetupRequest } from '#lib/server/server-setup.ts';
+import { MAX_SERVERS, parseAdd, parseServerFields, parseUpdate, ServersError, type StoredServer } from '#lib/server/servers-store.ts';
 import type { ServerRow, ServersView } from '#lib/servers.ts';
 import type { RequestHandler } from './$types';
 
@@ -45,6 +46,41 @@ export const GET: RequestHandler = async (event) => {
 };
 
 const fail = (message: string, status = 400) => json({ message }, { status });
+
+/**
+ * The administrator login for setting a new server up: used for this one request and then forgotten. It is only ever read from the
+ * body of a POST, never from the address, never logged, and not echoed back in any answer.
+ */
+function readSetup(raw: unknown): { admin: { username: string; password: string; otp?: string }; writeSets: string[] } {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ServersError("Give the administrator's user name and password.");
+	const b = raw as Record<string, unknown>;
+	const extra = Object.keys(b).filter((k) => !['admin', 'writeSets'].includes(k));
+	if (extra.length) throw new ServersError(`Not accepted here: ${extra.join(', ')}.`);
+	const a = b.admin && typeof b.admin === 'object' && !Array.isArray(b.admin) ? (b.admin as Record<string, unknown>) : {};
+	const username = typeof a.username === 'string' ? a.username.trim() : '';
+	const password = typeof a.password === 'string' ? a.password : '';
+	const otp = typeof a.otp === 'string' ? a.otp.replace(/\s/g, '') : '';
+	if (!username || username.length > 64 || /[\u0000-\u001f\u007f]/.test(username)) throw new ServersError("Give the administrator's user name.");
+	if (!password || password.length > 1024) throw new ServersError("Give the administrator's password.");
+	if (otp && !/^[0-9]{6,8}$/.test(otp)) throw new ServersError('The one-time code is 6 to 8 digits.');
+	const sets = Array.isArray(b.writeSets) ? b.writeSets : [];
+	if (sets.length > 20 || sets.some((x) => typeof x !== 'string' || x.length > 40)) throw new ServersError('Pick the features from the list.');
+	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[] };
+}
+
+/** At most this many administrator logins per Remora user in a window, so a typo loop cannot lock the TrueNAS administrator out. */
+const LOGIN_WINDOW_MS = 10 * 60_000;
+const LOGIN_MAX = 5;
+const loginTries = new Map<string, number[]>();
+function allowLogin(user: string, now = Date.now()): boolean {
+	const recent = (loginTries.get(user) ?? []).filter((t) => now - t < LOGIN_WINDOW_MS);
+	if (recent.length >= LOGIN_MAX) {
+		loginTries.set(user, recent);
+		return false;
+	}
+	loginTries.set(user, [...recent, now]);
+	return true;
+}
 
 /** The server's connection settings with whatever the request leaves out filled in from the stored server. */
 function merged(stored: StoredServer | undefined, body: Record<string, unknown>): { host: string; fingerprint: string; readKey: string; writeKey: string | null } {
@@ -82,6 +118,37 @@ export const POST: RequestHandler = async (event) => {
 		}
 		if (!store) return fail('Servers can\'t be added on this Remora: REMORA_SERVERS_FILE is not set.', 409);
 		const reserved = primaryHost() ? [primaryHost()!] : [];
+		if (action === 'setup-preview') {
+			// reads only: shows what setting up would create on that server
+			const { setup, host, fingerprint } = fields as { setup?: unknown; host?: unknown; fingerprint?: unknown };
+			const s = parseServerFields({ name: 'preview', host, fingerprint });
+			const login = readSetup(setup);
+			if (!allowLogin(actor.id)) return fail('Too many administrator logins in a short time. Wait a few minutes: repeated wrong passwords can lock that account.', 429);
+			const request: SetupRequest = { host: s.host, fingerprint: s.fingerprint, ...login };
+			return json(await previewSetup(request), { headers: NO_STORE });
+		}
+		if (action === 'add' && fields.setup !== undefined) {
+			// add a server and set Remora up on it with an administrator's login (never kept)
+			const { setup, ...plain } = fields;
+			const fixed = parseServerFields(plain);
+			const login = readSetup(setup);
+			const current = store.list();
+			if (current.length >= MAX_SERVERS) return fail(`At most ${MAX_SERVERS} servers.`, 409);
+			if (current.some((c) => c.id === fixed.id)) return fail(`There is already a server with the id "${fixed.id}".`, 409);
+			if ([...current.map((c) => c.host), ...reserved].some((h) => h.toLowerCase() === fixed.host.toLowerCase())) return fail(`${fixed.host} is already in the list.`, 409);
+			if (!allowLogin(actor.id)) return fail('Too many administrator logins in a short time. Wait a few minutes: repeated wrong passwords can lock that account.', 429);
+			const seen: { check: ServerCheck | null } = { check: null };
+			const result = await runSetup({ host: fixed.host, fingerprint: fixed.fingerprint, ...login }, actor, fixed.id, async (made) => {
+				// the new keys must work before the server is kept: otherwise runSetup removes them again
+				const server: StoredServer = { ...fixed, readKey: made.readKey, writeKey: made.writeKey };
+				const check = await checkServer(server);
+				seen.check = check;
+				if (!check.ok) throw new ServersError(`The new keys did not work: ${check.problem ?? 'the check failed.'}`);
+				await store.add(actor, server, reserved);
+			});
+			const verdict = seen.check;
+			return json({ id: fixed.id, ...(await view()), setup: { created: result.created, warnings: [...result.plan.warnings, ...(verdict?.warnings ?? [])], readUser: verdict?.read?.user ?? null, writeUser: verdict?.write?.user ?? null } }, { status: 201, headers: NO_STORE });
+		}
 		if (action === 'add') {
 			const server = parseAdd(fields);
 			if (skipCheck !== true) {
@@ -112,6 +179,7 @@ export const POST: RequestHandler = async (event) => {
 		}
 		return fail('Unknown action.');
 	} catch (err) {
+		if (err instanceof SetupError) return fail(err.message, 409);
 		if (err instanceof ServersError) return fail(err.message, err.message.startsWith('Not changed') || /no longer|already/.test(err.message) ? 409 : 400);
 		return fail(`${(err as Error).message}`, 502);
 	}

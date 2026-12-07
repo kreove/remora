@@ -1,0 +1,214 @@
+/**
+ * Setting Remora up on a new TrueNAS server (user's OK 2026-12-07): with an administrator's login, typed once on the Servers page,
+ * create Remora's read-only user and (if wanted) its write user with the privileges they need, and their API keys. The rules about what
+ * is created and what is left alone are in `lib/server-setup.ts`; this file does the talking.
+ *
+ * What keeps this safe:
+ * - The login lives in one `BootstrapSession` (no retries, certificate checked before it is sent, closed at the end) and is never stored,
+ *   logged, audited or put in an error message.
+ * - Only the methods on the setup allowlist can be called, and only to read or to *create*: nothing on the server is changed or deleted.
+ * - Every creation is audited like a TrueNAS write (`requested` first; if that can't be written the step is not taken). The audit says
+ *   what was made, on which server, as which administrator; never a password or a key.
+ * - The API keys go straight into the servers file; they are not sent to the browser.
+ */
+import { API_VERSION } from '../api/generated/index.ts';
+import { planSetup, SETUP_NAMES, rolesFor, READ_ROLES, type ServerState, type SetupPlan, type SetupStep, type SetupWho } from '../server-setup.ts';
+import { audit, AuditUnavailable } from './audit.ts';
+import { toKeyReport } from './server-check.ts';
+import { BootstrapError, BootstrapSession, type AdminLogin } from './truenas/bootstrap-session.ts';
+import { apiUrl, ConfigError, parseConfig } from './truenas/config.ts';
+import type { Actor } from './writer.ts';
+
+export interface SetupRequest {
+	host: string;
+	/** The pinned certificate; empty means it has to chain to a trusted authority. */
+	fingerprint: string;
+	admin: AdminLogin;
+	/** The ids of the features the write user is for (see WRITE_SETS); empty: no write user. */
+	writeSets: readonly string[];
+}
+
+/** Why a setup could not be done or finished, in words for the person. `done` lists what was created before it stopped. */
+export class SetupError extends Error {
+	override name = 'SetupError';
+	readonly done: string[];
+	constructor(message: string, done: string[] = []) {
+		super(message);
+		this.done = done;
+	}
+}
+
+export interface SetupPreview {
+	plan: SetupPlan;
+	/** The administrator's TrueNAS user, as the server reports it. */
+	adminUser: string;
+	hostname: string | null;
+	version: string | null;
+}
+
+export interface SetupResult {
+	readKey: string;
+	writeKey: string | null;
+	/** What was made, in order, for the audit trail and the page. */
+	created: string[];
+	plan: SetupPlan;
+}
+
+/** Opens the administrator's session. Replaceable in tests (against a fake server on plain ws://). */
+export type OpenSession = (req: SetupRequest) => Promise<BootstrapSession>;
+
+const open: OpenSession = async (req) => {
+	let cfg;
+	try {
+		cfg = parseConfig({ TRUENAS_HOST: req.host, TRUENAS_API_KEY: 'placeholder-not-used', TRUENAS_TLS_FINGERPRINT: req.fingerprint || undefined });
+	} catch (err) {
+		throw new SetupError(err instanceof ConfigError ? err.message : 'The host is not valid.');
+	}
+	try {
+		return await BootstrapSession.open({ url: apiUrl(cfg.host, API_VERSION), tls: cfg.tls }, req.admin);
+	} catch (err) {
+		throw new SetupError(err instanceof BootstrapError ? err.message : 'Could not connect to the server.');
+	}
+};
+
+const rows = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
+const idOf = (v: unknown): number | null => (typeof v === 'number' ? v : v && typeof v === 'object' && typeof (v as { id?: unknown }).id === 'number' ? (v as { id: number }).id : null);
+
+/** Reads who the administrator is and which of Remora's objects already exist. Changes nothing. */
+async function readState(s: BootstrapSession): Promise<{ state: ServerState; adminUser: string; hostname: string | null; version: string | null }> {
+	const names = Object.values(SETUP_NAMES);
+	const me = toKeyReport(await s.call('auth.me', []));
+	const info = (await s.call('system.info', []).catch(() => null)) as { hostname?: unknown; version?: unknown } | null;
+	const groups = rows(await s.call('group.query', [[['name', 'in', names.map((n) => n.group)]], { select: ['id', 'name', 'builtin'] }]));
+	const users = rows(await s.call('user.query', [[['username', 'in', names.map((n) => n.user)]], { select: ['id', 'username', 'local', 'builtin', 'group', 'groups'] }]));
+	const privileges = rows(await s.call('privilege.query', [[['name', 'in', names.map((n) => n.privilege)]], { select: ['id', 'name', 'roles', 'local_groups'] }]));
+	const state: ServerState = {
+		adminRoles: me.roles,
+		groups: groups.flatMap((g) => (typeof g.id === 'number' && typeof g.name === 'string' ? [{ id: g.id, name: g.name, builtin: g.builtin === true }] : [])),
+		users: users.flatMap((u) => {
+			if (typeof u.id !== 'number' || typeof u.username !== 'string') return [];
+			const member = [idOf(u.group), ...(Array.isArray(u.groups) ? u.groups.map(idOf) : [])].filter((x): x is number => x !== null);
+			return [{ id: u.id, username: u.username, local: u.local === true, builtin: u.builtin === true, memberOf: member }];
+		}),
+		privileges: privileges.flatMap((p) =>
+			typeof p.id === 'number' && typeof p.name === 'string'
+				? [{ id: p.id, name: p.name, roles: Array.isArray(p.roles) ? p.roles.filter((r): r is string => typeof r === 'string') : [], localGroups: Array.isArray(p.local_groups) ? p.local_groups.map(idOf).filter((x): x is number => x !== null) : [] }]
+				: []
+		)
+	};
+	return { state, adminUser: me.user, hostname: typeof info?.hostname === 'string' ? info.hostname : null, version: typeof info?.version === 'string' ? info.version : null };
+}
+
+/** What setting up would do on this server. Reads only; the login is closed before this returns. */
+export async function previewSetup(req: SetupRequest, connect: OpenSession = open): Promise<SetupPreview> {
+	const s = await connect(req);
+	try {
+		const r = await readState(s);
+		return { plan: planSetup(r.state, { writeSets: req.writeSets }), adminUser: r.adminUser, hostname: r.hostname, version: r.version };
+	} catch (err) {
+		throw err instanceof SetupError ? err : new SetupError(err instanceof BootstrapError ? err.message : 'Could not read the server.');
+	} finally {
+		await s.close();
+	}
+}
+
+/** Unique per run (to the second), so a retry does not collide with the key of an earlier try. */
+function keyName(now: Date): string {
+	return `remora-${now.toISOString().slice(0, 19).replace(/[-:T]/g, '')}`;
+}
+
+/**
+ * Makes what the plan says is missing, then the API keys, then hands the keys to `commit` (which saves the server) while the login is
+ * still open. Re-reads the server first and plans again, so what was shown earlier is not trusted. Keys can't be read back from TrueNAS,
+ * so if anything fails after a key was made (including `commit`), the keys this session made are deleted again: no working key is left
+ * on the server that Remora did not keep. Throws SetupError, with what was already made, when something is blocked or fails.
+ */
+export async function runSetup(req: SetupRequest, actor: Actor, serverId: string, commit: (result: SetupResult) => Promise<void>, now = new Date(), connect: OpenSession = open): Promise<SetupResult> {
+	const s = await connect(req);
+	const created: string[] = [];
+	const madeKeys: Array<{ id: number; user: string }> = [];
+	try {
+		const read = await readState(s);
+		const plan = planSetup(read.state, { writeSets: req.writeSets });
+		if (!plan.ok) throw new SetupError(`Nothing was created: ${plan.problems.join(' ')}`);
+		const where = `${req.host} (as administrator ${read.adminUser})`;
+
+		const step = async (method: string, action: string, target: string, params: unknown[]): Promise<unknown> => {
+			const base = { user: actor, method, action, target: `${target} on ${where}`, server: serverId };
+			try {
+				audit({ ...base, outcome: 'requested' });
+			} catch (err) {
+				if (err instanceof AuditUnavailable) throw new SetupError(`Stopped: ${err.message}`, created);
+				throw err;
+			}
+			try {
+				const result = await s.call(method, params);
+				audit({ ...base, outcome: 'ok' });
+				return result;
+			} catch (err) {
+				const message = err instanceof BootstrapError ? err.message : 'The call failed.';
+				try {
+					audit({ ...base, outcome: 'failed', error: message });
+				} catch {
+					// still on stdout
+				}
+				throw new SetupError(`Stopped at "${target}": ${message}${created.length ? ` Already created: ${created.join(', ')}.` : ''}`, created);
+			}
+		};
+
+		const who: SetupWho[] = plan.writer ? ['reader', 'writer'] : ['reader'];
+		// everything but the keys first: a failure here leaves nothing that works on its own
+		for (const w of who) {
+			const n = SETUP_NAMES[w];
+			const roles = w === 'reader' ? [...READ_ROLES] : rolesFor(req.writeSets);
+			const actionOf = (kind: SetupStep['kind']) => plan.steps.find((p) => p.who === w && p.kind === kind)!.action;
+			let groupId: number | null = read.state.groups.find((g) => g.name === n.group)?.id ?? null;
+			if (actionOf('group') === 'create') {
+				groupId = idOf(await step('group.create', 'create service group', `group ${n.group}`, [{ name: n.group, smb: false }]));
+				if (groupId === null) throw new SetupError('Stopped: TrueNAS did not say which group it made.', created);
+				created.push(`group ${n.group}`);
+			}
+			if (actionOf('user') === 'create') {
+				await step('user.create', 'create service user', `user ${n.user}`, [
+					{ username: n.user, full_name: n.fullName, group_create: true, groups: [groupId], password_disabled: true, shell: '/usr/sbin/nologin', home: '/var/empty', home_create: false, smb: false, ssh_password_enabled: false }
+				]);
+				created.push(`user ${n.user}`);
+			}
+			if (actionOf('privilege') === 'create') {
+				await step('privilege.create', 'create privilege', `privilege "${n.privilege}" (${roles.length} role${roles.length === 1 ? '' : 's'})`, [{ name: n.privilege, local_groups: [groupId], ds_groups: [], roles, web_shell: false }]);
+				created.push(`privilege ${n.privilege}`);
+			}
+		}
+		// then the keys, last
+		const keys: Partial<Record<SetupWho, string>> = {};
+		for (const w of who) {
+			const n = SETUP_NAMES[w];
+			const made = (await step('api_key.create', 'create API key', `API key for ${n.user}`, [{ name: keyName(now), username: n.user }])) as { id?: unknown; key?: unknown } | null;
+			if (typeof made?.key !== 'string' || !made.key) throw new SetupError(`Stopped: TrueNAS did not return the API key for ${n.user}.`, created);
+			if (typeof made.id === 'number') madeKeys.push({ id: made.id, user: n.user });
+			keys[w] = made.key;
+			created.push(`API key for ${n.user}`);
+		}
+		const result: SetupResult = { readKey: keys.reader!, writeKey: keys.writer ?? null, created, plan };
+		await commit(result);
+		return result;
+	} catch (err) {
+		// a key that was made but is not going to be kept must not stay valid on the server
+		const stuck: string[] = [];
+		for (const k of madeKeys) {
+			const base = { user: actor, method: 'api_key.delete', action: 'delete unused API key', target: `API key for ${k.user} (made by this setup, not kept) on ${req.host}`, server: serverId };
+			try {
+				audit({ ...base, outcome: 'requested' });
+				await s.call('api_key.delete', [k.id]);
+				audit({ ...base, outcome: 'ok' });
+			} catch {
+				stuck.push(k.user);
+			}
+		}
+		const note = stuck.length ? ` The API key for ${stuck.join(' and ')} could not be removed again: delete it in TrueNAS (Credentials, Users, API keys).` : '';
+		if (err instanceof SetupError) throw new SetupError(err.message + note, err.done);
+		throw new SetupError((err instanceof BootstrapError ? err.message : (err as Error).message || 'The setup failed.') + note, created);
+	} finally {
+		await s.close();
+	}
+}
