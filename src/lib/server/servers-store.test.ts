@@ -142,6 +142,9 @@ describe('ServersStore', () => {
 		const s = await ServersStore.open(file);
 		await s.add(actor, add());
 		expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(1);
-		if (process.platform !== 'win32') expect(((await import('node:fs/promises')).stat(file).then((st) => st.mode & 0o777))).resolves.toBe(0o600);
+		if (process.platform !== 'win32') {
+			const { stat } = await import('node:fs/promises');
+			expect((await stat(file)).mode & 0o777).toBe(0o600);
+		}
 	});
 });
