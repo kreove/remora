@@ -10,7 +10,7 @@ import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import { allServices, getServersStore, listServers, primaryHost } from '#lib/server/instance.ts';
 import { checkServer, readCertificate, type ServerCheck } from '#lib/server/server-check.ts';
-import { previewSetup, runSetup, SetupError, type SetupRequest } from '#lib/server/server-setup.ts';
+import { auditSetupFailure, previewSetup, runSetup, SetupError, type SetupRequest } from '#lib/server/server-setup.ts';
 import { MAX_SERVERS, parseAdd, parseServerFields, parseUpdate, ServersError, type StoredServer } from '#lib/server/servers-store.ts';
 import type { ServerRow, ServersView } from '#lib/servers.ts';
 import type { RequestHandler } from './$types';
@@ -125,7 +125,12 @@ export const POST: RequestHandler = async (event) => {
 			const login = readSetup(setup);
 			if (!allowLogin(actor.id)) return fail('Too many administrator logins in a short time. Wait a few minutes: repeated wrong passwords can lock that account.', 429);
 			const request: SetupRequest = { host: s.host, fingerprint: s.fingerprint, ...login };
-			return json(await previewSetup(request), { headers: NO_STORE });
+			try {
+				return json(await previewSetup(request), { headers: NO_STORE });
+			} catch (err) {
+				if (err instanceof SetupError) auditSetupFailure(actor, null, s.host, login.admin.username, 'preview', err.message);
+				throw err;
+			}
 		}
 		if (action === 'add' && fields.setup !== undefined) {
 			// add a server and set Remora up on it with an administrator's login (never kept)
@@ -145,6 +150,10 @@ export const POST: RequestHandler = async (event) => {
 				seen.check = check;
 				if (!check.ok) throw new ServersError(`The new keys did not work: ${check.problem ?? 'the check failed.'}`);
 				await store.add(actor, server, reserved);
+			}).catch((err: unknown) => {
+				// an attempt that stops before anything is created leaves no other trace, so it is recorded here
+				if (err instanceof SetupError) auditSetupFailure(actor, fixed.id, fixed.host, login.admin.username, 'setup', err.message);
+				throw err;
 			});
 			const verdict = seen.check;
 			return json({ id: fixed.id, ...(await view()), setup: { created: result.created, warnings: [...result.plan.warnings, ...(verdict?.warnings ?? [])], readUser: verdict?.read?.user ?? null, writeUser: verdict?.write?.user ?? null } }, { status: 201, headers: NO_STORE });

@@ -113,6 +113,34 @@ export async function previewSetup(req: SetupRequest, connect: OpenSession = ope
 }
 
 /** Unique per run (to the second), so a retry does not collide with the key of an earlier try. */
+/** What TrueNAS answers when a user has just been given a privilege and it does not see it yet (or really does not have it). */
+const MEMBERSHIP_NOT_YET = /privilege role membership/i;
+
+/** What TrueNAS reports for one of Remora's users and its privilege, in a sentence: the facts that decide whether a key can be made. */
+async function describeMembership(s: BootstrapSession, who: SetupWho): Promise<string> {
+	const n = SETUP_NAMES[who];
+	try {
+		const user = rows(await s.call('user.query', [[['username', '=', n.user]], { select: ['id', 'username', 'roles', 'group', 'groups'] }]))[0];
+		const priv = rows(await s.call('privilege.query', [[['name', '=', n.privilege]], { select: ['id', 'name', 'roles', 'local_groups'] }]))[0];
+		const roles = Array.isArray(user?.roles) ? user.roles.length : null;
+		const groups = [idOf(user?.group), ...(Array.isArray(user?.groups) ? user.groups.map(idOf) : [])].filter((x) => x !== null);
+		const given = Array.isArray(priv?.local_groups) ? priv.local_groups.map(idOf).filter((x) => x !== null) : [];
+		const privRoles = Array.isArray(priv?.roles) ? priv.roles.length : null;
+		return `TrueNAS reports ${n.user} with ${roles === null ? 'no role information' : roles === 0 ? 'no roles' : `${roles} roles`}, in groups [${groups.join(', ')}]; the privilege "${n.privilege}" ${priv ? `holds ${privRoles ?? '?'} role(s) and is given to groups [${given.join(', ')}]` : 'was not found'}. ${groups.some((g) => given.includes(g as number)) ? 'The membership looks right, so TrueNAS may need a moment: try again in a minute.' : 'The user is not in a group the privilege is given to: fix that in TrueNAS (Credentials, Users).'}`;
+	} catch {
+		return 'Remora could not read back what TrueNAS thinks of the user.';
+	}
+}
+
+/** Records a setup attempt that ended in an error, including those that stop before anything is created (a refused login, something that exists and blocks it): they change nothing, so nothing else records them. */
+export function auditSetupFailure(actor: Actor, serverId: string | null, host: string, adminUser: string, phase: 'preview' | 'setup', message: string): void {
+	try {
+		audit({ user: actor, method: 'remora.setup', action: phase === 'preview' ? 'preview server setup' : 'set up server', target: `${serverId ? `server ${serverId}` : 'a new server'} on ${host} (as administrator ${adminUser})`, outcome: 'failed', error: message.slice(0, 400), ...(serverId ? { server: serverId } : {}) });
+	} catch {
+		// still on stdout
+	}
+}
+
 function keyName(now: Date): string {
 	return `remora-${now.toISOString().slice(0, 19).replace(/[-:T]/g, '')}`;
 }
@@ -123,7 +151,7 @@ function keyName(now: Date): string {
  * so if anything fails after a key was made (including `commit`), the keys this session made are deleted again: no working key is left
  * on the server that Remora did not keep. Throws SetupError, with what was already made, when something is blocked or fails.
  */
-export async function runSetup(req: SetupRequest, actor: Actor, serverId: string, commit: (result: SetupResult) => Promise<void>, now = new Date(), connect: OpenSession = open): Promise<SetupResult> {
+export async function runSetup(req: SetupRequest, actor: Actor, serverId: string, commit: (result: SetupResult) => Promise<void>, now = new Date(), connect: OpenSession = open, retry: { times: number; delayMs: number } = { times: 6, delayMs: 3000 }): Promise<SetupResult> {
 	const s = await connect(req);
 	const created: string[] = [];
 	const madeKeys: Array<{ id: number; user: string }> = [];
@@ -133,7 +161,12 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 		if (!plan.ok) throw new SetupError(`Nothing was created: ${plan.problems.join(' ')}`);
 		const where = `${req.host} (as administrator ${read.adminUser})`;
 
-		const step = async (method: string, action: string, target: string, params: unknown[]): Promise<unknown> => {
+		/**
+		 * One audited creation. `forUser`: the call makes an API key for that user, and TrueNAS may need a moment to see the user's new
+		 * group membership and privilege: "lacks privilege role membership" is retried a few times, and if it persists the answer says what
+		 * TrueNAS reports for that user, so the cause can be seen instead of guessed.
+		 */
+		const step = async (method: string, action: string, target: string, params: unknown[], forUser?: SetupWho): Promise<unknown> => {
 			const base = { user: actor, method, action, target: `${target} on ${where}`, server: serverId };
 			try {
 				audit({ ...base, outcome: 'requested' });
@@ -142,11 +175,20 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 				throw err;
 			}
 			try {
-				const result = await s.call(method, params);
-				audit({ ...base, outcome: 'ok' });
-				return result;
+				for (let attempt = 0; ; attempt++) {
+					try {
+						const result = await s.call(method, params);
+						audit({ ...base, outcome: 'ok' });
+						return result;
+					} catch (err) {
+						const waiting = forUser && attempt < retry.times && err instanceof BootstrapError && MEMBERSHIP_NOT_YET.test(err.message);
+						if (!waiting) throw err;
+						await new Promise((r) => setTimeout(r, retry.delayMs));
+					}
+				}
 			} catch (err) {
-				const message = err instanceof BootstrapError ? err.message : 'The call failed.';
+				let message = err instanceof BootstrapError ? err.message : 'The call failed.';
+				if (forUser && MEMBERSHIP_NOT_YET.test(message)) message += ` ${await describeMembership(s, forUser)}`;
 				try {
 					audit({ ...base, outcome: 'failed', error: message });
 				} catch {
@@ -183,7 +225,7 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 		const keys: Partial<Record<SetupWho, string>> = {};
 		for (const w of who) {
 			const n = SETUP_NAMES[w];
-			const made = (await step('api_key.create', 'create API key', `API key for ${n.user}`, [{ name: keyName(now), username: n.user }])) as { id?: unknown; key?: unknown } | null;
+			const made = (await step('api_key.create', 'create API key', `API key for ${n.user}`, [{ name: keyName(now), username: n.user }], w)) as { id?: unknown; key?: unknown } | null;
 			if (typeof made?.key !== 'string' || !made.key) throw new SetupError(`Stopped: TrueNAS did not return the API key for ${n.user}.`, created);
 			if (typeof made.id === 'number') madeKeys.push({ id: made.id, user: n.user });
 			keys[w] = made.key;

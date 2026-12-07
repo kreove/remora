@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink, AuditUnavailable } from './audit.ts';
-import { previewSetup, runSetup, SetupError, type OpenSession, type SetupRequest } from './server-setup.ts';
+import { auditSetupFailure, previewSetup, runSetup, SetupError, type OpenSession, type SetupRequest } from './server-setup.ts';
 import { isBootstrapMethod, isReadMethod, isWriteMethod, MethodNotAllowed } from './truenas/allowlist.ts';
 import { BootstrapError, BootstrapSession } from './truenas/bootstrap-session.ts';
 import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
@@ -224,6 +224,68 @@ describe('against a fake TrueNAS', () => {
 				throw new Error('could not save the servers file');
 			}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
 			expect(err.message).toMatch(/API key for remora-reader could not be removed again: delete it in TrueNAS/);
+		});
+
+		describe('when TrueNAS does not see the new membership yet', () => {
+			const quick = { times: 4, delayMs: 5 };
+			// the plan asks for all of Remora's names at once ("in"); the explanation after a refusal asks for one ("=")
+			const isLookup = (filters: unknown) => JSON.stringify(filters).includes('"="');
+			const notYet = () => {
+				throw new Error('[EINVAL] api_key_create: User lacks privilege role membership.');
+			};
+
+			it('waits and tries the key again, and is audited once as requested then ok', async () => {
+				let tries = 0;
+				server.handlers.set('api_key.create', ([data]) => {
+					if (++tries <= 2) return notYet();
+					return { id: 300 + tries, key: `${tries}-key-text-${'x'.repeat(12)}`, name: (data as { name: string }).name };
+				});
+				const r = await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect, quick);
+				expect(tries).toBe(3);
+				expect(r.readKey).toMatch(/key-text/);
+				expect(auditEntries().filter((e) => e.method === 'api_key.create').map((e) => e.outcome)).toEqual(['requested', 'ok']);
+			});
+
+			it('says what TrueNAS reports for the user when it keeps refusing, and removes nothing it did not make', async () => {
+				server.handlers.set('api_key.create', notYet);
+				server.handlers.set('user.query', ([filters]) => (isLookup(filters) ? [{ id: 60, username: 'remora-reader', local: true, builtin: false, roles: [], group: { id: 61 }, groups: [50] }] : []));
+				server.handlers.set('privilege.query', ([filters]) => (isLookup(filters) ? [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], local_groups: [{ id: 99 }] }] : []));
+				const err = (await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect, quick).catch((e) => e as SetupError)) as SetupError;
+				expect(calls('api_key.create')).toHaveLength(5);
+				expect(err.message).toContain('lacks privilege role membership');
+				expect(err.message).toContain('remora-reader with no roles, in groups [61, 50]');
+				expect(err.message).toContain('given to groups [99]');
+				expect(err.message).toContain('not in a group the privilege is given to');
+				expect(calls('api_key.delete')).toHaveLength(0);
+			});
+
+			it('says the membership looks right when it does, so the person knows to simply wait', async () => {
+				server.handlers.set('api_key.create', notYet);
+				server.handlers.set('user.query', ([filters]) => (isLookup(filters) ? [{ id: 60, username: 'remora-reader', roles: [], group: { id: 61 }, groups: [50] }] : []));
+				server.handlers.set('privilege.query', ([filters]) => (isLookup(filters) ? [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], local_groups: [{ id: 50 }] }] : []));
+				const err = (await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect, quick).catch((e) => e as SetupError)) as SetupError;
+				expect(err.message).toContain('The membership looks right, so TrueNAS may need a moment: try again in a minute.');
+			});
+
+			it('does not retry other errors', async () => {
+				server.handlers.set('api_key.create', () => {
+					throw new Error('[EINVAL] something else');
+				});
+				await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect, quick).catch(() => {});
+				expect(calls('api_key.create')).toHaveLength(1);
+			});
+		});
+	});
+
+	describe('auditSetupFailure', () => {
+		it('records an attempt that stopped before anything was created, with the reason and no password', () => {
+			auditSetupFailure(actor, 'file02', 'file02.example.test', 'truenas_admin', 'setup', 'The administrator name or password was not accepted.');
+			auditSetupFailure(actor, null, 'file02.example.test', 'truenas_admin', 'preview', 'The server\'s certificate is not trusted.');
+			const e = auditEntries();
+			expect(e.map((x) => `${x.method}:${x.outcome}:${x.server ?? '-'}`)).toEqual(['remora.setup:failed:file02', 'remora.setup:failed:-']);
+			expect(e[0]!.target).toBe('server file02 on file02.example.test (as administrator truenas_admin)');
+			expect(e[1]!.target).toBe('a new server on file02.example.test (as administrator truenas_admin)');
+			expect(e[0]!.error).toContain('not accepted');
 		});
 	});
 });
