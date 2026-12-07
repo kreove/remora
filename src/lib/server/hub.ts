@@ -48,6 +48,9 @@ import {
 	recentJobsQuery,
 	smbSharesQuery,
 	scrubTasksQuery,
+	certificatesQuery,
+	interfacesQuery,
+	networkSettingsQuery,
 	servicesQuery,
 	serviceStateQuery,
 	snapshotTasksQuery,
@@ -61,6 +64,14 @@ import {
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
+import { toNetwork } from './network.ts';
+import type { NetworkResponse } from '../network.ts';
+import { changeOver, describeDays, forecast } from '../space.ts';
+import { alertMessage } from '../format.ts';
+import { levelAtLeast } from '../notify.ts';
+import { taskState } from '../snapshots.ts';
+import type { SummaryData, SummaryPool } from './summary.ts';
+import type { ForecastLike } from './notifier.ts';
 import { toServices, toSystem } from './system.ts';
 import type { ServiceRow, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
@@ -160,6 +171,7 @@ export class Hub {
 	#jobs = new Map<number, Job & { seenAt: number }>();
 	#realtime: RealtimeSample[] = [];
 	#datasetsVersion = 0;
+	#networkCache: { at: number; value: NetworkResponse } | null = null;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
 	#snapshotTasks: SnapshotTask[] = [];
 	#snapshotsVersion = 0;
@@ -410,6 +422,106 @@ export class Hub {
 			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
 			problems
 		});
+	}
+
+	/** Per pool, when the usable space runs out at the growth Remora has recorded (no TrueNAS call; from the history it keeps). */
+	forecasts(now = Date.now()): ForecastLike[] {
+		const samples = this.#space.samples();
+		const last = samples[samples.length - 1];
+		if (!last) return [];
+		const out: ForecastLike[] = [];
+		for (const name of Object.keys(last.pools)) {
+			const points = samples.filter((s) => s.pools[name]).map((s) => ({ t: s.t, value: s.pools[name]![0] }));
+			const total = last.pools[name]![1];
+			const f = forecast(points, total, now);
+			out.push({ pool: name, daysLeft: f.state === 'ok' ? f.daysLeft : null, perDay: f.perDay, left: Math.max(0, total - last.pools[name]![0]) });
+		}
+		return out;
+	}
+
+	/**
+	 * Everything the weekly summary says, read now: the pools' growth from Remora's own record, alerts, failed tasks, services,
+	 * certificates and ports, updates. A part that cannot be read is named in `problems` and left out.
+	 */
+	async summary(now = Date.now()): Promise<SummaryData> {
+		const problems: string[] = [];
+		const [system, network] = await Promise.all([
+			this.system().catch((err: Error) => (problems.push(`System: ${err.message}`), null)),
+			this.network().catch((err: Error) => (problems.push(`Network: ${err.message}`), null))
+		]);
+		for (const p of [...(system?.problems ?? []), ...(network?.problems ?? [])]) problems.push(p);
+		const samples = this.#space.samples();
+		const last = samples[samples.length - 1];
+		const pools: SummaryPool[] = this.#pools
+			.filter((p) => typeof p.name === 'string')
+			.map((p) => {
+				const name = p.name as string;
+				const rec = last?.pools[name];
+				const points = samples.filter((s) => s.pools[name]).map((s) => ({ t: s.t, value: s.pools[name]![0] }));
+				const size = Number(p.size) || 0;
+				return {
+					name,
+					usedFraction: size ? (Number(p.allocated) || 0) / size : null,
+					left: typeof p.usable_left === 'number' ? p.usable_left : null,
+					change7: rec ? changeOver(samples, (s) => s.pools[name]?.[0], rec[0], 7, now) : null,
+					change30: rec ? changeOver(samples, (s) => s.pools[name]?.[0], rec[0], 30, now) : null,
+					forecast: rec ? forecast(points, rec[1], now) : null
+				};
+			});
+		const attention: string[] = [];
+		for (const a of this.#alerts) {
+			if (a.dismissed || !levelAtLeast(a.level, 'WARNING')) continue;
+			attention.push(`TrueNAS alert (${String(a.level).toLowerCase()}): ${alertMessage(a)}`);
+		}
+		for (const t of this.#snapshotTasks) {
+			const st = taskState(t.state);
+			if (st.state === 'ERROR') attention.push(`The snapshot task for ${String(t.dataset)} failed${st.error ? `: ${st.error}` : ''}`);
+		}
+		for (const n of system?.notes ?? []) if (n.tone !== 'info') attention.push(n.text);
+		for (const n of network?.notes ?? []) if (n.tone !== 'info') attention.push(n.text);
+		for (const p of pools) {
+			if (p.usedFraction !== null && p.usedFraction >= 0.8) attention.push(`Pool ${p.name} is ${Math.floor(p.usedFraction * 100)}% full`);
+			if (p.forecast?.state === 'ok' && p.forecast.daysLeft !== null && p.forecast.daysLeft <= 60) attention.push(`Pool ${p.name} is forecast to be full in ${describeDays(p.forecast.daysLeft)}`);
+		}
+		for (const pool of this.#pools) if (typeof pool.status === 'string' && pool.status !== 'ONLINE') attention.push(`Pool ${String(pool.name)} is ${pool.status.toLowerCase()}`);
+		return {
+			host: this.#system?.hostname ?? this.#opts.host ?? 'TrueNAS',
+			pools,
+			attention,
+			update: system?.update?.newVersion ?? null,
+			apps: this.#apps.filter((a) => a.upgrade_available === true).map((a) => ({ name: String(a.name), to: typeof a.latest_version === 'string' ? a.latest_version : null })),
+			nfsClients: system?.nfsClients ?? null,
+			problems
+		};
+	}
+
+	/** The Network page, but at most once a minute: for the notifier, which asks every minute. */
+	async networkCached(maxAgeMs = 55_000): Promise<NetworkResponse> {
+		const now = Date.now();
+		if (this.#networkCache && now - this.#networkCache.at < maxAgeMs) return this.#networkCache.value;
+		const value = await this.network();
+		this.#networkCache = { at: now, value };
+		return value;
+	}
+
+	/** The Network page: interfaces, settings and certificates, read fresh (a part that fails is listed in `problems`). */
+	async network(): Promise<NetworkResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [interfaces, settings, certificates] = await Promise.all([
+			optional('Interfaces', rpc(client, 'interface.query', interfacesQuery())),
+			optional('Network settings', rpc(client, 'network.configuration.config', networkSettingsQuery())),
+			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
+		]);
+		return toNetwork({ interfaces, settings, certificates, problems });
 	}
 
 	/** The services and what stands out about each, read fresh (for the notifier; the System page reads more). */

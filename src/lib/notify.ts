@@ -7,14 +7,19 @@
  * whether there is one).
  */
 
-export const EVENT_KINDS = ['space', 'alerts', 'services', 'health'] as const;
+export const EVENT_KINDS = ['space', 'forecast', 'alerts', 'services', 'health', 'network', 'certificates', 'apps', 'tasks'] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const EVENT_LABELS: Record<EventKind, { label: string; hint: string }> = {
 	space: { label: 'Pool space', hint: 'A pool passes 80% (amber) or 90% (red) full.' },
+	forecast: { label: 'Pool forecast', hint: 'A pool is forecast to fill within 60 days (amber) or 14 days (red), from the growth Remora has recorded.' },
 	alerts: { label: 'TrueNAS alerts', hint: 'A new alert at or above the level below.' },
 	services: { label: 'Service stopped', hint: 'A service that enabled shares need is not running (SMB, NFS). A stop you do from Remora is not reported.' },
-	health: { label: 'Pool health', hint: 'A pool is degraded, faulted or offline.' }
+	health: { label: 'Pool health', hint: 'A pool is degraded, faulted or offline.' },
+	network: { label: 'Network link', hint: 'A port that has an address is down.' },
+	certificates: { label: 'Certificates', hint: 'A TrueNAS certificate ends within 30 days (red within 7), or the Entra client secret within 45 days (red within 14).' },
+	apps: { label: 'App updates', hint: 'An app has a newer version to install.' },
+	tasks: { label: 'Snapshot tasks', hint: 'A periodic snapshot task failed its last run.' }
 };
 
 export const ALERT_LEVELS = ['WARNING', 'ERROR', 'CRITICAL'] as const;
@@ -29,6 +34,18 @@ export const SECURITY_LABELS: Record<Security, string> = {
 	none: 'None (plain text, only for a relay on a trusted network, usually port 25)'
 };
 
+export interface WeeklyConfig {
+	enabled: boolean;
+	/** 0 = Sunday … 6 = Saturday, as in the time zone below. */
+	day: number;
+	/** 0-23, in the time zone below. */
+	hour: number;
+	/** An IANA name such as Europe/Copenhagen. */
+	timezone: string;
+}
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
 export interface NotifyConfig {
 	enabled: boolean;
 	host: string;
@@ -42,6 +59,8 @@ export interface NotifyConfig {
 	minAlertLevel: AlertLevel;
 	/** Also send a message when a condition has gone away. */
 	tellWhenCleared: boolean;
+	/** A summary of how things stand, sent once a week. */
+	weekly: WeeklyConfig;
 }
 
 export const DEFAULT_CONFIG: NotifyConfig = {
@@ -52,9 +71,10 @@ export const DEFAULT_CONFIG: NotifyConfig = {
 	username: '',
 	from: '',
 	to: [],
-	events: { space: true, alerts: true, services: true, health: true },
+	events: { space: true, forecast: true, alerts: true, services: true, health: true, network: true, certificates: true, apps: true, tasks: true },
 	minAlertLevel: 'WARNING',
-	tellWhenCleared: true
+	tellWhenCleared: true,
+	weekly: { enabled: false, day: 1, hour: 8, timezone: 'Europe/Copenhagen' }
 };
 
 /** What the page shows: the settings, and whether a password is stored (never the password). */
@@ -104,12 +124,17 @@ export function splitAddresses(v: unknown): string[] {
 	return [...new Set(parts.map((p) => p.trim()).filter(Boolean))];
 }
 
-/** The settings from a form or a file, checked. Returns the problems found (empty when fine). */
-export function parseConfig(raw: unknown): { config: NotifyConfig; problems: string[] } {
+/**
+ * The settings from a form or a file, checked. Returns the problems found (empty when fine). `missingEvents` is what an event kind
+ * that is not mentioned counts as: a form always sends every kind, but a file written before a kind existed does not, and a kind
+ * nobody has switched on must not start reporting by itself.
+ */
+export function parseConfig(raw: unknown, missingEvents = true): { config: NotifyConfig; problems: string[] } {
 	const problems: string[] = [];
 	const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 	const text = (k: string): string => (typeof body[k] === 'string' ? (body[k] as string).trim() : '');
 	const events = { ...DEFAULT_CONFIG.events };
+	for (const k of EVENT_KINDS) events[k] = missingEvents;
 	const rawEvents = body.events && typeof body.events === 'object' ? (body.events as Record<string, unknown>) : {};
 	for (const k of EVENT_KINDS) if (typeof rawEvents[k] === 'boolean') events[k] = rawEvents[k];
 	const security = (SECURITY as readonly string[]).includes(String(body.security)) ? (body.security as Security) : DEFAULT_CONFIG.security;
@@ -125,8 +150,12 @@ export function parseConfig(raw: unknown): { config: NotifyConfig; problems: str
 		to: splitAddresses(body.to),
 		events,
 		minAlertLevel,
-		tellWhenCleared: typeof body.tellWhenCleared === 'boolean' ? body.tellWhenCleared : DEFAULT_CONFIG.tellWhenCleared
+		tellWhenCleared: typeof body.tellWhenCleared === 'boolean' ? body.tellWhenCleared : DEFAULT_CONFIG.tellWhenCleared,
+		weekly: weeklyOf(body.weekly)
 	};
+	if (config.weekly.enabled && !validTimezone(config.weekly.timezone)) problems.push('The time zone for the weekly summary is not one Remora knows (use a name such as Europe/Copenhagen).');
+	if (config.weekly.enabled && !(Number.isInteger(config.weekly.hour) && config.weekly.hour >= 0 && config.weekly.hour <= 23)) problems.push('The hour of the weekly summary is from 0 to 23.');
+	if (config.weekly.enabled && !(Number.isInteger(config.weekly.day) && config.weekly.day >= 0 && config.weekly.day <= 6)) problems.push('Pick a day for the weekly summary.');
 	if (config.host && (!HOST.test(config.host) || config.host.length > 253)) problems.push('The mail server is a host name or an IP address.');
 	if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) problems.push('The port is a number from 1 to 65535.');
 	if (config.username.length > 254) problems.push('The user name is too long.');
@@ -140,6 +169,41 @@ export function parseConfig(raw: unknown): { config: NotifyConfig; problems: str
 		if (!EVENT_KINDS.some((k) => config.events[k])) problems.push('Pick at least one thing to tell about.');
 	}
 	return { config, problems };
+}
+
+function weeklyOf(raw: unknown): WeeklyConfig {
+	const w = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	const d = DEFAULT_CONFIG.weekly;
+	return {
+		enabled: w.enabled === true,
+		day: typeof w.day === 'number' ? w.day : d.day,
+		hour: typeof w.hour === 'number' ? w.hour : d.hour,
+		timezone: typeof w.timezone === 'string' && w.timezone.trim() ? w.timezone.trim() : d.timezone
+	};
+}
+
+export function validTimezone(name: string): boolean {
+	try {
+		new Intl.DateTimeFormat('en-GB', { timeZone: name });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The most recent moment, at or before `now`, that is `hour`:00 on `day` in the time zone (epoch ms). Searched in quarter hours so
+ * zones with odd offsets work; at most eight days back.
+ */
+export function lastSlot(now: number, weekly: Pick<WeeklyConfig, 'day' | 'hour' | 'timezone'>): number {
+	const QUARTER = 900_000;
+	const fmt = new Intl.DateTimeFormat('en-US', { timeZone: weekly.timezone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+	const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+	for (let t = Math.floor(now / QUARTER) * QUARTER, i = 0; i < 8 * 96; t -= QUARTER, i++) {
+		const parts = Object.fromEntries(fmt.formatToParts(new Date(t)).map((p) => [p.type, p.value]));
+		if (names.indexOf(parts.weekday ?? '') === weekly.day && Number(parts.hour) === weekly.hour && Number(parts.minute) === 0) return t;
+	}
+	return now;
 }
 
 const LEVEL_RANK: Record<string, number> = { INFO: 0, NOTICE: 1, WARNING: 2, ERROR: 3, CRITICAL: 4, ALERT: 5, EMERGENCY: 6 };

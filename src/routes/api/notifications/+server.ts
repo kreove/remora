@@ -38,7 +38,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch {
 		return json({ message: 'The request body must be a JSON object.' }, { status: 400 });
 	}
-	const known = ['enabled', 'host', 'port', 'security', 'username', 'from', 'to', 'events', 'minAlertLevel', 'tellWhenCleared', 'password', 'clearPassword'];
+	const known = ['enabled', 'host', 'port', 'security', 'username', 'from', 'to', 'events', 'minAlertLevel', 'tellWhenCleared', 'weekly', 'password', 'clearPassword'];
 	const extra = Object.keys(body).filter((k) => !known.includes(k));
 	if (extra.length) return json({ message: `Not accepted here: ${extra.join(', ')}.` }, { status: 400 });
 	const { config, problems } = parseConfig(body);

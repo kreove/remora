@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, levelAtLeast, levelTone, parseConfig, splitAddresses } from './notify.ts';
+import { DEFAULT_CONFIG, lastSlot, levelAtLeast, levelTone, parseConfig, splitAddresses, validTimezone } from './notify.ts';
 
 const good = { enabled: true, host: 'mail.doman.dk', port: 587, security: 'starttls', username: '', from: 'remora@doman.dk', to: ['kim@doman.dk'] };
 
@@ -31,8 +31,14 @@ describe('parseConfig', () => {
 	});
 
 	it('needs something to report when switched on', () => {
-		const events = { space: false, alerts: false, services: false, health: false };
+		const events = Object.fromEntries(Object.keys(DEFAULT_CONFIG.events).map((k) => [k, false]));
 		expect(parseConfig({ ...good, events }).problems).toContain('Pick at least one thing to tell about.');
+	});
+
+	it('counts a kind that is not mentioned as off when told to, as for a file written before the kind existed', () => {
+		const old = { ...good, events: { space: true, alerts: false, services: true, health: true } };
+		expect(parseConfig(old, false).config.events).toEqual({ ...DEFAULT_CONFIG.events, forecast: false, network: false, certificates: false, apps: false, tasks: false, alerts: false });
+		expect(parseConfig(old).config.events.apps).toBe(true);
 	});
 
 	it('ignores junk', () => {
@@ -50,5 +56,31 @@ describe('alert levels', () => {
 		expect(levelTone('WARNING')).toBe('warn');
 		expect(levelTone('ERROR')).toBe('bad');
 		expect(levelTone('CRITICAL')).toBe('bad');
+	});
+});
+
+describe('lastSlot', () => {
+	const mon8 = { day: 1, hour: 8, timezone: 'Europe/Copenhagen' };
+	it('finds the Monday 08:00 that has just passed, in winter time', () => {
+		expect(lastSlot(Date.UTC(2026, 11, 7, 6, 59), mon8)).toBe(Date.UTC(2026, 11, 7, 7, 0) - 7 * 86_400_000);
+		expect(lastSlot(Date.UTC(2026, 11, 7, 7, 0), mon8)).toBe(Date.UTC(2026, 11, 7, 7, 0));
+		expect(lastSlot(Date.UTC(2026, 11, 9, 12, 0), mon8)).toBe(Date.UTC(2026, 11, 7, 7, 0));
+	});
+	it('follows summer time', () => {
+		expect(lastSlot(Date.UTC(2026, 6, 6, 6, 0), mon8)).toBe(Date.UTC(2026, 6, 6, 6, 0));
+		expect(lastSlot(Date.UTC(2026, 6, 6, 5, 59), mon8)).toBe(Date.UTC(2026, 5, 29, 6, 0));
+	});
+	it('works in zones with half-hour offsets, and rounds to the slot not the minute asked', () => {
+		expect(lastSlot(Date.UTC(2026, 11, 7, 3, 20), { day: 1, hour: 8, timezone: 'Asia/Kolkata' })).toBe(Date.UTC(2026, 11, 7, 2, 30));
+		expect(lastSlot(Date.UTC(2026, 11, 7, 7, 40), mon8)).toBe(Date.UTC(2026, 11, 7, 7, 0));
+	});
+	it('checks time zone names and the weekly settings', () => {
+		expect(validTimezone('Europe/Copenhagen')).toBe(true);
+		expect(validTimezone('Mars/Olympus')).toBe(false);
+		const good = { enabled: true, host: 'm', from: 'a@b.dk', to: ['c@d.dk'] };
+		expect(parseConfig({ ...good, weekly: { enabled: true, day: 1, hour: 8, timezone: 'Mars/Olympus' } }).problems.join()).toMatch(/time zone/);
+		expect(parseConfig({ ...good, weekly: { enabled: true, day: 9, hour: 25, timezone: 'UTC' } }).problems.join()).toMatch(/hour.*day|day.*hour/s);
+		expect(parseConfig({ ...good, weekly: { enabled: true, day: 1, hour: 8, timezone: 'UTC' } }).problems).toEqual([]);
+		expect(parseConfig(good).config.weekly).toEqual(DEFAULT_CONFIG.weekly);
 	});
 });

@@ -2,11 +2,11 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, parseConfig, type NotifyConfig } from '../notify.ts';
+import { DEFAULT_CONFIG, EVENT_KINDS, parseConfig, type NotifyConfig } from '../notify.ts';
 import { setAuditSink } from './audit.ts';
 import type { Message } from './notify-mail.ts';
 import { NotifyError, NotifyStore } from './notify-store.ts';
-import { compose, conditionsOf, Notifier, type AlertLike, type PoolLike, type ServiceLike } from './notifier.ts';
+import { compose, conditionsOf, Notifier, type AlertLike, type PoolLike, type ServiceLike, type Sources } from './notifier.ts';
 
 const on: NotifyConfig = { ...DEFAULT_CONFIG, enabled: true, host: 'mail.doman.dk', from: 'remora@doman.dk', to: ['kim@doman.dk'] };
 const pool = (name: string, used: number, extra: Partial<PoolLike> = {}): PoolLike => ({ name, status: 'ONLINE', healthy: true, size: 100, allocated: used, free: 100 - used, ...extra });
@@ -44,8 +44,70 @@ describe('conditionsOf', () => {
 	});
 
 	it('only looks at what is switched on', () => {
-		const events = { space: false, alerts: false, services: false, health: false };
+		const events = { ...DEFAULT_CONFIG.events, ...Object.fromEntries(EVENT_KINDS.map((k) => [k, false])) } as NotifyConfig['events'];
 		expect(conditionsOf({ ...on, events }, { pools: [pool('a', 99, { status: 'FAULTED' })], alerts: [alert('1', 'CRITICAL')], services: [svc('cifs', false)] })).toEqual([]);
+	});
+});
+
+describe('conditionsOf, the other kinds', () => {
+	const none = { pools: [], alerts: [], services: [] };
+	const NOW = Date.UTC(2026, 11, 7);
+
+	it('reports a pool forecast to fill within 60 days: amber, red inside 14', () => {
+		const forecasts = [
+			{ pool: 'a', daysLeft: 90, perDay: 1e9, left: 9e10 },
+			{ pool: 'b', daysLeft: 45, perDay: 4 * 1024 ** 3, left: 2 * 1024 ** 4 },
+			{ pool: 'c', daysLeft: 9.4, perDay: 1e9, left: 9e9 },
+			{ pool: 'd', daysLeft: null, perDay: null, left: null }
+		];
+		const c = conditionsOf(on, { ...none, forecasts });
+		expect(c.map((x) => [x.key, x.level])).toEqual([['forecast:b', 'warn'], ['forecast:c', 'bad']]);
+		expect(c[0]!.title).toBe('Pool b is forecast to be full in about 6 weeks');
+		expect(c[0]!.text).toMatch(/growing by about 4.00 GiB a day and 2\.00 TiB is left for data/);
+	});
+
+	it('reports apps with an update and failed snapshot tasks', () => {
+		const apps = [{ name: 'plex', upgrade_available: true, latest_version: '1.2.3' }, { name: 'sonarr', upgrade_available: false }, { upgrade_available: true }];
+		const snapshotTasks = [{ id: 3, dataset: 'vault', state: { state: 'ERROR', error: 'dataset is busy' } }, { id: 4, dataset: 'minivault', state: { state: 'FINISHED' } }];
+		const c = conditionsOf(on, { ...none, apps, snapshotTasks });
+		expect(c.map((x) => [x.key, x.level, x.title])).toEqual([
+			['app:plex', 'warn', 'App plex has an update (1.2.3)'],
+			['task:3', 'bad', 'Snapshot task for vault failed']
+		]);
+		expect(c[1]!.text).toMatch(/dataset is busy/);
+	});
+
+	it('reports a port with an address and no link, and certificates that end soon, red inside a week', () => {
+		const net = {
+			interfaces: [
+				{ name: 'eno2', kind: 'physical' as const, description: 'Management', up: false, media: null, mtu: 1500, addresses: ['10.2.1.93/24'], dhcp: false, parent: null, vlan: null, members: [] },
+				{ name: 'eno1', kind: 'physical' as const, description: '', up: false, media: null, mtu: 1500, addresses: [], dhcp: false, parent: null, vlan: null, members: [] }
+			],
+			certificates: [
+				{ id: 1, name: 'web', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 20 * 86_400_000, expired: false, daysLeft: 20 },
+				{ id: 2, name: 'old', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 3 * 86_400_000, expired: false, daysLeft: 3 },
+				{ id: 3, name: 'later', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 300 * 86_400_000, expired: false, daysLeft: 300 }
+			]
+		};
+		const c = conditionsOf(on, { ...none, network: net, now: NOW });
+		expect(c.map((x) => [x.key, x.level])).toEqual([['net:eno2', 'bad'], ['cert:1', 'warn'], ['cert:2', 'bad']]);
+		expect(c[0]!.title).toBe('Network port eno2 is down');
+		expect(conditionsOf(on, { ...none, network: null, now: NOW })).toEqual([]);
+	});
+
+	it('reports the Entra secret from 45 days, red inside 14', () => {
+		const at = (days: number) => NOW + days * 86_400_000;
+		expect(conditionsOf(on, { ...none, secretExpiresAt: at(60), now: NOW })).toEqual([]);
+		const amber = conditionsOf(on, { ...none, secretExpiresAt: at(40), now: NOW });
+		expect(amber.map((x) => [x.key, x.level])).toEqual([['cert:entra', 'warn']]);
+		expect(amber[0]!.title).toMatch(/Entra client secret expires on 2027-01-16 \(in 40 days\)/);
+		expect(conditionsOf(on, { ...none, secretExpiresAt: at(10), now: NOW })[0]!.level).toBe('bad');
+		expect(conditionsOf(on, { ...none, secretExpiresAt: at(-2), now: NOW })[0]!.title).not.toMatch(/sign-in/);
+	});
+
+	it('leaves a kind alone when it is switched off', () => {
+		const events = { ...on.events, forecast: false, apps: false, tasks: false, network: false, certificates: false };
+		expect(conditionsOf({ ...on, events }, { ...none, forecasts: [{ pool: 'b', daysLeft: 5, perDay: 1, left: 1 }], apps: [{ name: 'x', upgrade_available: true }], snapshotTasks: [{ id: 1, dataset: 'v', state: { state: 'ERROR' } }], secretExpiresAt: NOW, now: NOW })).toEqual([]);
 	});
 });
 
@@ -73,6 +135,10 @@ describe('Notifier', () => {
 	let alerts: AlertLike[];
 	let services: ServiceLike[];
 	let ready: boolean;
+	// the other kinds of event: quiet by default, filled in by the tests that need them
+	let extraSources: Pick<Sources, 'forecasts' | 'apps' | 'snapshotTasks' | 'network' | 'secretExpiresAt' | 'summary'>;
+	// look the source up at each call, so a test can swap it after the notifier was made
+	const delegate = () => ({ forecasts: () => extraSources.forecasts(), apps: () => extraSources.apps(), snapshotTasks: () => extraSources.snapshotTasks(), network: () => extraSources.network(), secretExpiresAt: () => extraSources.secretExpiresAt(), summary: (n: number) => extraSources.summary(n) });
 	let clock: number;
 	let notifier: Notifier;
 	const actor = { id: 'u', name: 'Kim' };
@@ -92,11 +158,12 @@ describe('Notifier', () => {
 		alerts = [];
 		services = [svc('cifs', true), svc('nfs', true)];
 		ready = true;
+		extraSources = { forecasts: () => [], apps: () => [], snapshotTasks: () => [], network: async () => null, secretExpiresAt: () => null, summary: async () => ({ host: 'file03', pools: [], attention: [], update: null, apps: [], nfsClients: null, problems: [] }) };
 		clock = 1_000_000;
 		notifier = new Notifier({
 			store,
 			now: () => clock,
-			sources: { ready: () => ready, host: () => 'file03', pools: () => pools, alerts: () => alerts, services: async () => services },
+			sources: { ready: () => ready, host: () => 'file03', pools: () => pools, alerts: () => alerts, services: async () => services, ...delegate() },
 			send: async (_c, _p, m) => {
 				if (fail) throw new Error('relay refused');
 				sent.push(m);
@@ -134,7 +201,7 @@ describe('Notifier', () => {
 		await tick();
 		expect(sent).toHaveLength(1);
 		const again = await NotifyStore.open(file);
-		const second = new Notifier({ store: again, now: () => clock, sources: { ready: () => true, host: () => 'file03', pools: () => pools, alerts: () => alerts, services: async () => services }, send: async (_c, _p, m) => void sent.push(m) });
+		const second = new Notifier({ store: again, now: () => clock, sources: { ready: () => true, host: () => 'file03', pools: () => pools, alerts: () => alerts, services: async () => services, ...delegate() }, send: async (_c, _p, m) => void sent.push(m) });
 		clock += 60_000;
 		await second.check();
 		clock += 60_000;
@@ -240,6 +307,90 @@ describe('Notifier', () => {
 		await tick();
 		expect(sent).toEqual([]);
 		expect(Object.keys(store.active)).toEqual(expect.arrayContaining(['alert:x']));
+	});
+
+	it('reports a pool forecast that appears, once, and a failed snapshot task', async () => {
+		await tick();
+		extraSources.forecasts = () => [{ pool: 'vault', daysLeft: 30, perDay: 1e9, left: 3e10 }];
+		extraSources.snapshotTasks = () => [{ id: 9, dataset: 'vault', state: { state: 'ERROR', error: 'busy' } }];
+		await tick();
+		expect(sent).toEqual([]);
+		await tick();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.subject).toBe('[Remora] file03: 2 problems');
+		expect(sent[0]!.text).toMatch(/forecast to be full in about 4 weeks/);
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(1);
+	});
+
+	it('does not conclude that a certificate or port problem is gone when the network could not be read', async () => {
+		extraSources.network = async () => ({ interfaces: [], certificates: [{ id: 1, name: 'web', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: 0, expired: true, daysLeft: -1 }] });
+		await tick(); // recorded
+		expect(Object.keys(store.active)).toContain('cert:1');
+		extraSources.network = async () => null;
+		await tick();
+		await tick();
+		await tick();
+		expect(sent).toEqual([]);
+		expect(Object.keys(store.active)).toContain('cert:1');
+	});
+
+	describe('the weekly summary', () => {
+		const weekly = { enabled: true, day: 1, hour: 8, timezone: 'Europe/Copenhagen' };
+		const MON_0759 = Date.UTC(2026, 11, 7, 6, 59); // 07:59 in Copenhagen, one minute before the slot
+		beforeEach(async () => {
+			await store.save(actor, { ...on, weekly }, null);
+			await store.markWeekly(Date.UTC(2026, 11, 5)); // the last one went out the Saturday before
+			clock = MON_0759;
+		});
+
+		it('is sent when its slot comes, once', async () => {
+			await notifier.check();
+			expect(sent).toEqual([]);
+			await tick(); // 08:00
+			expect(sent.map((m) => m.subject)).toEqual(['[Remora] file03: weekly summary, all quiet']);
+			expect(store.lastWeekly).toBe(Date.UTC(2026, 11, 7, 7, 0));
+			await tick();
+			await tick(60);
+			expect(sent).toHaveLength(1);
+		});
+
+		it('is not sent late for a slot that passed before it was switched on, and is not repeated after a restart', async () => {
+			await store.markWeekly(Date.UTC(2026, 11, 7, 7, 0));
+			await tick();
+			await tick(120);
+			expect(sent).toEqual([]);
+			const again = await NotifyStore.open(file);
+			expect(again.lastWeekly).toBe(Date.UTC(2026, 11, 7, 7, 0));
+		});
+
+		it('is tried again after ten minutes when it could not be sent, and counts as sent only once it was', async () => {
+			fail = true;
+			await tick();
+			expect(notifier.status().log[0]).toMatchObject({ outcome: 'failed' });
+			await tick(5);
+			expect(notifier.status().log).toHaveLength(1);
+			fail = false;
+			await tick(6);
+			expect(sent).toHaveLength(1);
+		});
+
+		it('says how many things need a look in the subject', async () => {
+			extraSources.summary = async () => ({ host: 'file03', pools: [], attention: ['Pool vault is 96% full', 'A disk is warm'], update: null, apps: [], nfsClients: 17, problems: [] });
+			await tick();
+			expect(sent[0]!.subject).toBe('[Remora] file03: weekly summary, 2 things to look at');
+		});
+
+		it('is not sent when switched off, and "send now" works whatever the schedule says', async () => {
+			await store.save(actor, { ...on, weekly: { ...weekly, enabled: false } }, null);
+			await tick();
+			await tick(60);
+			expect(sent).toEqual([]);
+			await notifier.sendSummary();
+			expect(sent).toHaveLength(1);
+			expect(notifier.status().log[0]).toMatchObject({ outcome: 'sent' });
+		});
 	});
 
 	it('can send a test message with settings that are not saved yet, and logs it', async () => {

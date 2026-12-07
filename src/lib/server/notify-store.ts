@@ -8,7 +8,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_CONFIG, parseConfig, type NotifyConfig } from '../notify.ts';
+import { DEFAULT_CONFIG, parseConfig, WEEKDAYS, type NotifyConfig } from '../notify.ts';
 import { audit, AuditUnavailable } from './audit.ts';
 import type { Actor } from './writer.ts';
 
@@ -30,6 +30,8 @@ interface FileShape {
 	active: Record<string, ActiveCondition>;
 	/** False until the first check after notifications were switched on: what is wrong then is recorded, not mailed. */
 	baselined: boolean;
+	/** When the last weekly summary was due (epoch ms), so a restart does not send it twice. */
+	lastWeekly: number | null;
 }
 
 export type PasswordChange = { set: string } | { clear: true } | null;
@@ -44,6 +46,7 @@ export function describeChange(before: NotifyConfig, after: NotifyConfig, passwo
 	if (JSON.stringify(before.to) !== JSON.stringify(after.to)) out.push(`${after.to.length} recipient${after.to.length === 1 ? '' : 's'}`);
 	if (JSON.stringify(before.events) !== JSON.stringify(after.events) || before.minAlertLevel !== after.minAlertLevel) out.push('what to report');
 	if (before.tellWhenCleared !== after.tellWhenCleared) out.push('cleared messages');
+	if (JSON.stringify(before.weekly) !== JSON.stringify(after.weekly)) out.push(after.weekly.enabled ? `weekly summary on ${WEEKDAYS[after.weekly.day] ?? '?'} at ${after.weekly.hour}:00 (${after.weekly.timezone})` : 'weekly summary off');
 	if (password && 'set' in password) out.push('password changed');
 	if (password && 'clear' in password) out.push('password removed');
 	return `email notifications: ${out.length ? out.join(', ') : 'no change'}`;
@@ -55,6 +58,7 @@ export class NotifyStore {
 	#password: string | null = null;
 	#active: Record<string, ActiveCondition> = {};
 	#baselined = false;
+	#lastWeekly: number | null = null;
 	#problem: string | null = null;
 	#chain: Promise<unknown> = Promise.resolve();
 
@@ -76,7 +80,7 @@ export class NotifyStore {
 		try {
 			const raw = JSON.parse(text) as Partial<FileShape>;
 			if (raw.version !== 1) throw new Error('unknown version');
-			const { config, problems } = parseConfig(raw.config);
+			const { config, problems } = parseConfig(raw.config, false);
 			if (problems.length && config.enabled) throw new Error(problems[0]);
 			store.#config = config;
 			store.#password = typeof raw.password === 'string' && raw.password ? raw.password : null;
@@ -85,6 +89,7 @@ export class NotifyStore {
 				if (v && (v.level === 'warn' || v.level === 'bad') && typeof v.title === 'string' && typeof v.since === 'number') store.#active[k] = v;
 			}
 			store.#baselined = raw.baselined === true;
+			store.#lastWeekly = typeof raw.lastWeekly === 'number' && Number.isFinite(raw.lastWeekly) ? raw.lastWeekly : null;
 		} catch (err) {
 			store.#problem = `The notification settings file isn't valid (${(err as Error).message}); nothing is sent until it is fixed or removed.`;
 			log(store.#problem);
@@ -111,9 +116,27 @@ export class NotifyStore {
 	get baselined(): boolean {
 		return this.#baselined;
 	}
+	get lastWeekly(): number | null {
+		return this.#lastWeekly;
+	}
+
+	/** Records that the weekly summary due at `slot` has been sent. Never throws. */
+	markWeekly(slot: number): Promise<void> {
+		const run = this.#chain.then(async () => {
+			if (this.#problem) return;
+			this.#lastWeekly = slot;
+			try {
+				await this.#persist();
+			} catch {
+				// the next change tries again
+			}
+		});
+		this.#chain = run.catch(() => {});
+		return run.catch(() => {});
+	}
 
 	async #persist(): Promise<void> {
-		const body: FileShape = { version: 1, config: this.#config, password: this.#password, active: this.#active, baselined: this.#baselined };
+		const body: FileShape = { version: 1, config: this.#config, password: this.#password, active: this.#active, baselined: this.#baselined, lastWeekly: this.#lastWeekly };
 		await mkdir(path.dirname(this.file), { recursive: true });
 		const tmp = `${this.file}.${process.pid}.tmp`;
 		await writeFile(tmp, JSON.stringify(body, null, 2) + '\n', { mode: 0o600 });
@@ -147,12 +170,14 @@ export class NotifyStore {
 				if (err instanceof AuditUnavailable) throw new NotifyError(`Not changed: ${err.message}`);
 				throw err;
 			}
-			const before = { config: this.#config, password: this.#password, active: this.#active, baselined: this.#baselined };
+			const before = { config: this.#config, password: this.#password, active: this.#active, baselined: this.#baselined, lastWeekly: this.#lastWeekly };
 			this.#config = next;
 			if (password && 'set' in password) this.#password = password.set;
 			if (password && 'clear' in password) this.#password = null;
 			// Switching on, or adding something to report: what is wrong already is recorded at the next check, not mailed.
 			const turnedOn = (!before.config.enabled && next.enabled) || (Object.keys(next.events) as Array<keyof NotifyConfig['events']>).some((k) => next.events[k] && !before.config.events[k]);
+			// switching the weekly summary on starts counting from now: the slot that has just passed is not sent late
+			if (!before.config.weekly.enabled && next.weekly.enabled) this.#lastWeekly = Date.now();
 			if (turnedOn) {
 				this.#baselined = false;
 				this.#active = {};
@@ -164,6 +189,7 @@ export class NotifyStore {
 				this.#password = before.password;
 				this.#active = before.active;
 				this.#baselined = before.baselined;
+				this.#lastWeekly = before.lastWeekly;
 				try {
 					audit({ ...base, outcome: 'failed', error: (err as Error).message });
 				} catch {

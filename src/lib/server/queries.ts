@@ -235,6 +235,27 @@ export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 
 	return [requests.map((r) => ({ ...r })) as never, { unit, aggregate: true }];
 }
 
+/**
+ * Interfaces for the Network page. `state.*` is asked for by sub-key so the MAC address that comes with it is not read at all.
+ */
+export function interfacesQuery(): Params<'interface.query'> {
+	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'bridge_members', 'lag_ports', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
+}
+
+/**
+ * The network settings. The method takes no parameters, so everything comes back, `httpproxy` (which can hold a password) included:
+ * `toSettings` picks the few fields shown and the rest goes no further than the server.
+ */
+export function networkSettingsQuery(): Params<'network.configuration.config'> {
+	return [];
+}
+
+/** Certificates for the Network page: names, dates and key sizes, **never** `certificate`, `privatekey`, `chain_list` or the signing request. */
+export const CERTIFICATE_FIELDS = ['id', 'name', 'cert_type', 'cert_type_CSR', 'common', 'san', 'from', 'until', 'expired', 'key_type', 'key_length'] as const;
+export function certificatesQuery(): Params<'certificate.query'> {
+	return [[], { select: [...CERTIFICATE_FIELDS], order_by: ['name'] }];
+}
+
 /** The services and whether they run and start at boot. `pids` and the rest are not needed. */
 export function servicesQuery(): Params<'service.query'> {
 	return [[], { select: ['id', 'service', 'enable', 'state'], order_by: ['service'] }];

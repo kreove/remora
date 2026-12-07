@@ -175,7 +175,17 @@ export function getNotify(): Promise<NotifyHandle | null> {
 					host: () => hub.snapshot().system?.hostname ?? hub.connectionStatus().host ?? 'TrueNAS',
 					pools: () => hub.snapshot().pools,
 					alerts: () => hub.snapshot().alerts,
-					services: () => hub.serviceRows()
+					services: () => hub.serviceRows(),
+					forecasts: () => hub.forecasts(),
+					apps: () => hub.snapshot().apps,
+					snapshotTasks: () => hub.snapshot().snapshotTasks,
+					network: async () => {
+						const n = await hub.networkCached();
+						// a part that could not be read must not look like "nothing is wrong"
+						return n.problems.length ? null : { interfaces: n.interfaces, certificates: n.certificates };
+					},
+					secretExpiresAt: () => secretExpiresAt(),
+					summary: (now) => hub.summary(now)
 				},
 				send: sendMail
 			});

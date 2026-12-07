@@ -12,10 +12,15 @@
  * - A service Remora itself was told to stop is not reported (`expectStopped`).
  */
 import { capacityNotices } from '../capacity.ts';
-import { alertMessage } from '../format.ts';
-import { levelAtLeast, levelTone, type Condition, type NotifyConfig, type NotifyLogEntry, type NotifyStatus } from '../notify.ts';
+import { alertMessage, formatBytes } from '../format.ts';
+import { certificateNote, interfaceNote, type CertificateRow, type NetInterface } from '../network.ts';
+import { secretNotice } from '../secret.ts';
+import { describeDays } from '../space.ts';
+import { taskState } from '../snapshots.ts';
+import { lastSlot, levelAtLeast, levelTone, type Condition, type NotifyConfig, type NotifyLogEntry, type NotifyStatus } from '../notify.ts';
 import type { ActiveCondition, NotifyStore } from './notify-store.ts';
 import type { Message, Send } from './notify-mail.ts';
+import { composeSummary, type SummaryData } from './summary.ts';
 
 export interface PoolLike {
 	name?: unknown;
@@ -43,6 +48,31 @@ export interface ServiceLike {
 	note: string | null;
 }
 
+export interface ForecastLike {
+	pool: string;
+	/** Days until the usable space is gone at the current growth; null when there is no forecast (flat, shrinking, too little history). */
+	daysLeft: number | null;
+	perDay: number | null;
+	left: number | null;
+}
+export interface AppLike {
+	name?: unknown;
+	upgrade_available?: unknown;
+	latest_version?: unknown;
+	human_version?: unknown;
+	version?: unknown;
+}
+export interface TaskLike {
+	id?: unknown;
+	dataset?: unknown;
+	enabled?: unknown;
+	state?: unknown;
+}
+export interface NetworkLike {
+	interfaces: NetInterface[];
+	certificates: CertificateRow[];
+}
+
 export interface Sources {
 	/** False while TrueNAS can't be reached: nothing is concluded from an empty list then. */
 	ready(): boolean;
@@ -50,12 +80,39 @@ export interface Sources {
 	pools(): PoolLike[];
 	alerts(): AlertLike[];
 	services(): Promise<ServiceLike[]>;
+	forecasts(): ForecastLike[];
+	apps(): AppLike[];
+	snapshotTasks(): TaskLike[];
+	/** Interfaces and certificates; null when they could not be read. */
+	network(): Promise<NetworkLike | null>;
+	/** When the Entra client secret ends (epoch ms), if known. */
+	secretExpiresAt(): number | null;
+	/** Everything the weekly summary says, read now. */
+	summary(now: number): Promise<SummaryData>;
 }
+
+/** The first part of a condition's key, and the kind of event it belongs to. */
+const KEY_KIND: Record<string, keyof NotifyConfig['events']> = { space: 'space', forecast: 'forecast', alert: 'alerts', service: 'services', health: 'health', net: 'network', cert: 'certificates', app: 'apps', task: 'tasks' };
 
 const PROBLEM_STATUS = new Set(['FAULTED', 'UNAVAIL', 'OFFLINE', 'REMOVED']);
 
 /** The conditions that exist now, for the kinds switched on. `services` is null when they could not be read this time. */
-export function conditionsOf(config: NotifyConfig, input: { pools: PoolLike[]; alerts: AlertLike[]; services: ServiceLike[] | null }, expectedStops: ReadonlySet<string> = new Set()): Condition[] {
+export interface ConditionInput {
+	pools: PoolLike[];
+	alerts: AlertLike[];
+	services: ServiceLike[] | null;
+	forecasts?: ForecastLike[];
+	apps?: AppLike[];
+	snapshotTasks?: TaskLike[];
+	network?: NetworkLike | null;
+	secretExpiresAt?: number | null;
+	now?: number;
+}
+
+export const FORECAST_WARN_DAYS = 60;
+export const FORECAST_URGENT_DAYS = 14;
+
+export function conditionsOf(config: NotifyConfig, input: ConditionInput, expectedStops: ReadonlySet<string> = new Set()): Condition[] {
 	const out: Condition[] = [];
 	if (config.events.space) {
 		for (const n of capacityNotices(input.pools)) out.push({ key: `space:${n.pool}`, kind: 'space', level: n.tone, title: n.text.split('.')[0]!, text: `${n.text} ${n.advice}` });
@@ -79,6 +136,46 @@ export function conditionsOf(config: NotifyConfig, input: { pools: PoolLike[]; a
 			if (id === undefined || id === null) continue;
 			const message = alertMessage(a).trim() || String(a.klass ?? 'alert');
 			out.push({ key: `alert:${String(id)}`, kind: 'alerts', level: levelTone(a.level), title: `TrueNAS alert (${String(a.level).toLowerCase()}): ${message.length > 90 ? `${message.slice(0, 87)}…` : message}`, text: message });
+		}
+	}
+	if (config.events.forecast) {
+		for (const f of input.forecasts ?? []) {
+			if (f.daysLeft === null || f.daysLeft > FORECAST_WARN_DAYS) continue;
+			const when = f.daysLeft < 1 ? 'within a day' : `in ${describeDays(f.daysLeft)}`;
+			const rate = f.perDay !== null && f.perDay > 0 ? ` It is growing by about ${formatBytes(f.perDay)} a day${f.left !== null ? ` and ${formatBytes(f.left)} is left for data` : ''}.` : '';
+			out.push({ key: `forecast:${f.pool}`, kind: 'forecast', level: f.daysLeft <= FORECAST_URGENT_DAYS ? 'bad' : 'warn', title: `Pool ${f.pool} is forecast to be full ${when}`, text: `At its growth over the last weeks, pool ${f.pool} runs out of space ${when}.${rate} The Space page shows which datasets grow.` });
+		}
+	}
+	if (config.events.apps) {
+		for (const a of input.apps ?? []) {
+			const name = typeof a.name === 'string' ? a.name : null;
+			if (!name || a.upgrade_available !== true) continue;
+			const to = typeof a.latest_version === 'string' && a.latest_version ? ` (${a.latest_version})` : '';
+			out.push({ key: `app:${name}`, kind: 'apps', level: 'warn', title: `App ${name} has an update${to}`, text: `A newer version of ${name} is available${to}. The Apps page shows what changes and can install it.` });
+		}
+	}
+	if (config.events.tasks) {
+		for (const t of input.snapshotTasks ?? []) {
+			const st = taskState(t.state);
+			if (st.state !== 'ERROR' || t.id === undefined || t.id === null) continue;
+			out.push({ key: `task:${String(t.id)}`, kind: 'tasks', level: 'bad', title: `Snapshot task for ${String(t.dataset)} failed`, text: `The periodic snapshot task for ${String(t.dataset)} failed its last run${st.error ? `: ${st.error}` : ''}. The Snapshots page lists it.` });
+		}
+	}
+	if (config.events.network && input.network) {
+		for (const i of input.network.interfaces) {
+			const n = interfaceNote(i);
+			if (n) out.push({ key: `net:${i.name}`, kind: 'network', level: 'bad', title: `Network port ${i.name} is down`, text: n.text });
+		}
+	}
+	if (config.events.certificates) {
+		for (const c of input.network?.certificates ?? []) {
+			const n = certificateNote(c);
+			if (n) out.push({ key: `cert:${c.id}`, kind: 'certificates', level: n.tone === 'bad' ? 'bad' : 'warn', title: n.text.replace(/\.$/, ''), text: `${n.text} Renew or replace it in TrueNAS${c.name === 'truenas_default' ? '; Remora pins the certificate, so its TRUENAS_TLS_FINGERPRINT has to be updated afterwards' : ''}.` });
+		}
+		const secret = secretNotice(input.secretExpiresAt, input.now ?? Date.now());
+		if (secret) {
+			const days = Math.ceil(((input.secretExpiresAt as number) - (input.now ?? Date.now())) / 86_400_000);
+			out.push({ key: 'cert:entra', kind: 'certificates', level: days <= 14 ? 'bad' : 'warn', title: secret.text.replace(/\.$/, '').replace(/\. If sign-in.*$/, ''), text: `${secret.text} ${secret.advice}` });
 		}
 	}
 	if (config.events.services && input.services) {
@@ -116,6 +213,7 @@ export class Notifier {
 	#entries: NotifyLogEntry[] = [];
 	#lastCheck: number | null = null;
 	#retryAt = 0;
+	#weeklyRetryAt = 0;
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#running = false;
 
@@ -161,6 +259,41 @@ export class Notifier {
 		}
 	}
 
+	/** Sends the weekly summary now (the "send it now" button), whatever the schedule says. Throws with a readable reason. */
+	async sendSummary(config: NotifyConfig = this.#o.store.config, password: string | null = this.#o.store.secret): Promise<void> {
+		const now = this.#now();
+		const message = composeSummary(await this.#o.sources.summary(now), now);
+		try {
+			await this.#o.send(config, password, message);
+			this.#note({ at: now, outcome: 'sent', subject: message.subject, error: null });
+		} catch (err) {
+			this.#note({ at: now, outcome: 'failed', subject: message.subject, error: (err as Error).message });
+			throw err;
+		}
+	}
+
+	/** Sends the weekly summary when its slot has come and it has not been sent. */
+	async #weekly(now: number): Promise<void> {
+		const { store } = this.#o;
+		const w = store.config.weekly;
+		if (!w.enabled) return;
+		const slot = lastSlot(now, w);
+		const last = store.lastWeekly;
+		if (last === null) {
+			// nothing says when it last ran (the file was edited by hand): count from the slot that has just passed
+			await store.markWeekly(slot);
+			return;
+		}
+		if (slot <= last || now < this.#weeklyRetryAt) return;
+		try {
+			await this.sendSummary();
+			await store.markWeekly(slot);
+		} catch (err) {
+			this.#weeklyRetryAt = now + RETRY_MS;
+			this.#o.log?.(`notifications: the weekly summary could not be sent: ${(err as Error).message}`);
+		}
+	}
+
 	#now(): number {
 		return this.#o.now ? this.#o.now() : Date.now();
 	}
@@ -182,6 +315,7 @@ export class Notifier {
 		const { store, sources } = this.#o;
 		const config = store.config;
 		if (!config.enabled || store.problem || !sources.ready()) return;
+		await this.#weekly(this.#now());
 		let services: ServiceLike[] | null = null;
 		if (config.events.services) {
 			try {
@@ -195,7 +329,20 @@ export class Notifier {
 		// A stop Remora did is only forgotten once the service no longer looks stopped (or is not needed any more).
 		const stopped = new Set((services ?? []).filter((s) => !s.running && s.tone === 'bad').map((s) => s.name));
 		for (const name of [...this.#expected]) if (!stopped.has(name) && services) this.#expected.delete(name);
-		const current = conditionsOf(config, { pools: sources.pools(), alerts: sources.alerts(), services }, this.#expected);
+		const needNetwork = config.events.network || config.events.certificates;
+		let network: NetworkLike | null = null;
+		if (needNetwork) {
+			try {
+				network = await sources.network();
+			} catch {
+				network = null;
+			}
+		}
+		const current = conditionsOf(
+			config,
+			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, secretExpiresAt: sources.secretExpiresAt(), now },
+			this.#expected
+		);
 		const byKey = new Map(current.map((c) => [c.key, c]));
 		const active = store.active;
 
@@ -209,12 +356,13 @@ export class Notifier {
 		// what is on, for kinds that are on (a kind that was switched off keeps nothing)
 		const enabledKey = (key: string): boolean => {
 			const prefix = key.split(':')[0];
-			return prefix === 'space' ? config.events.space : prefix === 'alert' ? config.events.alerts : prefix === 'service' ? config.events.services : prefix === 'health' ? config.events.health : false;
+			const kind = KEY_KIND[prefix ?? ''];
+			return kind ? config.events[kind] : false;
 		};
 		const keep: Record<string, ActiveCondition> = {};
 		for (const [key, v] of Object.entries(active)) if (enabledKey(key)) keep[key] = v;
 		// services could not be read: leave their conditions as they are
-		const unknown = (key: string) => key.startsWith('service:') && services === null;
+		const unknown = (key: string) => (key.startsWith('service:') && services === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
 
 		const news: Condition[] = [];
 		const worse: Condition[] = [];
