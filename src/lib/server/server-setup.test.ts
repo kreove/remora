@@ -82,6 +82,16 @@ describe('against a fake TrueNAS', () => {
 			});
 		for (const m of ['group.create', 'user.create', 'privilege.create', 'api_key.create']) make(m);
 		h.set('api_key.delete', () => true);
+		// as TrueNAS does: the name of an API key is unique on the whole server
+		const keyNames = new Set<string>();
+		h.set('api_key.create', ([data]) => {
+			if (failOn === 'api_key.create') throw new Error('api_key.create refused');
+			const d = data as { name: string; username: string };
+			if (keyNames.has(d.name)) throw new Error('[EINVAL] api_key_create: name must be unique');
+			keyNames.add(d.name);
+			const id = nextId++;
+			return { id, key: `${id}-key-text-${String(id).repeat(8)}`, name: d.name, username: d.username };
+		});
 		h.set('group.create', ([data]) => {
 			if (failOn === 'group.create') throw new Error('group.create refused');
 			const id = nextId++;
@@ -173,7 +183,7 @@ describe('against a fake TrueNAS', () => {
 			expect(calls('group.create')[0]!.params).toEqual([{ name: 'remora-readers', smb: false }]);
 			expect(calls('user.create')[0]!.params[0]).toMatchObject({ username: 'remora-reader', group_create: true, groups: [100], password_disabled: true, shell: '/usr/sbin/nologin', smb: false, ssh_password_enabled: false, home_create: false });
 			expect(calls('privilege.create')[0]!.params).toEqual([{ name: 'Remora reads', local_groups: [3100], ds_groups: [], roles: ['READONLY_ADMIN'], web_shell: false }]);
-			expect(calls('api_key.create')[0]!.params).toEqual([{ name: 'remora-20261207140509', username: 'remora-reader' }]);
+			expect(calls('api_key.create')[0]!.params).toEqual([{ name: 'remora-reader-20261207140509', username: 'remora-reader' }]);
 			expect(r.readKey).toMatch(/key-text/);
 			expect(r.writeKey).toBeNull();
 			expect(committed).toEqual({ readKey: r.readKey, writeKey: null });
@@ -188,6 +198,11 @@ describe('against a fake TrueNAS', () => {
 			expect(writes.roles).toEqual(['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE', 'DATASET_WRITE', 'DATASET_DELETE']);
 			expect(r.writeKey).toMatch(/key-text/);
 			expect(r.readKey).not.toBe(r.writeKey);
+			// one name per key: TrueNAS refuses two keys of the same name anywhere on the server
+			const names = calls('api_key.create').map((c) => (c.params[0] as { name: string }).name);
+			expect(new Set(names).size).toBe(2);
+			expect(names[0]).toMatch(/^remora-reader-/);
+			expect(names[1]).toMatch(/^remora-writer-/);
 		});
 
 		it('changes nothing that exists and only adds keys to a user that is already there', async () => {

@@ -141,8 +141,9 @@ export function auditSetupFailure(actor: Actor, serverId: string | null, host: s
 	}
 }
 
-function keyName(now: Date): string {
-	return `remora-${now.toISOString().slice(0, 19).replace(/[-:T]/g, '')}`;
+/** TrueNAS wants an API key's name to be unique on the whole server, not only for its user: so the name has the user in it, and the time to the second so a retry does not collide with an earlier try. */
+function keyName(user: string, now: Date): string {
+	return `${user}-${now.toISOString().slice(0, 19).replace(/[-:T]/g, '')}`;
 }
 
 /**
@@ -270,7 +271,7 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 		const keys: Partial<Record<SetupWho, string>> = {};
 		for (const w of who) {
 			const n = SETUP_NAMES[w];
-			const made = (await step('api_key.create', 'create API key', `API key for ${n.user}`, [{ name: keyName(now), username: n.user }], w)) as { id?: unknown; key?: unknown } | null;
+			const made = (await step('api_key.create', 'create API key', `API key for ${n.user}`, [{ name: keyName(n.user, now), username: n.user }], w)) as { id?: unknown; key?: unknown } | null;
 			if (typeof made?.key !== 'string' || !made.key) throw new SetupError(`Stopped: TrueNAS did not return the API key for ${n.user}.`, created);
 			if (typeof made.id === 'number') madeKeys.push({ id: made.id, user: n.user });
 			keys[w] = made.key;
