@@ -81,6 +81,14 @@ describe('planSetup never changes what exists', () => {
 		expect(p.ok).toBe(false);
 		expect(p.problems.join(' ')).toMatch(/does not exist yet/);
 	});
+	it('says which group an existing privilege really goes to, so a privilege on a built-in group is plain to see', () => {
+		const p = planSetup(empty({ ...existingReader(), privileges: [{ id: 4, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [31], localGroupNames: ['messagebus'] }] }), { writeSets: [] });
+		expect(p.ok).toBe(false);
+		expect(p.problems.join(' ')).toContain('given to messagebus, not to remora-readers');
+		expect(p.problems.join(' ')).toContain('correct it, or delete it, in TrueNAS');
+		const none = planSetup(empty({ ...existingReader(), privileges: [{ id: 4, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [] }] }), { writeSets: [] });
+		expect(none.problems.join(' ')).toContain('not given to any group, not to remora-readers');
+	});
 	it('reuses a write privilege that holds roles TrueNAS added by itself, and warns about a missing feature', () => {
 		const state = empty({
 			groups: [{ id: 50, name: 'remora-readers', builtin: false }, { id: 51, name: 'remora-writers', builtin: false }],

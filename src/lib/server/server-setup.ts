@@ -79,12 +79,12 @@ async function readState(s: BootstrapSession): Promise<{ state: ServerState; adm
 	const names = Object.values(SETUP_NAMES);
 	const me = toKeyReport(await s.call('auth.me', []));
 	const info = (await s.call('system.info', []).catch(() => null)) as { hostname?: unknown; version?: unknown } | null;
-	const groups = rows(await s.call('group.query', [[['name', 'in', names.map((n) => n.group)]], { select: ['id', 'name', 'builtin'] }]));
+	const groups = rows(await s.call('group.query', [[['name', 'in', names.map((n) => n.group)]], { select: ['id', 'gid', 'name', 'builtin'] }]));
 	const users = rows(await s.call('user.query', [[['username', 'in', names.map((n) => n.user)]], { select: ['id', 'username', 'local', 'builtin', 'group', 'groups'] }]));
 	const privileges = rows(await s.call('privilege.query', [[['name', 'in', names.map((n) => n.privilege)]], { select: ['id', 'name', 'roles', 'local_groups'] }]));
 	const state: ServerState = {
 		adminRoles: me.roles,
-		groups: groups.flatMap((g) => (typeof g.id === 'number' && typeof g.name === 'string' ? [{ id: g.id, name: g.name, builtin: g.builtin === true }] : [])),
+		groups: groups.flatMap((g) => (typeof g.id === 'number' && typeof g.name === 'string' ? [{ id: g.id, gid: typeof g.gid === 'number' ? g.gid : null, name: g.name, builtin: g.builtin === true }] : [])),
 		users: users.flatMap((u) => {
 			if (typeof u.id !== 'number' || typeof u.username !== 'string') return [];
 			const member = [idOf(u.group), ...(Array.isArray(u.groups) ? u.groups.map(idOf) : [])].filter((x): x is number => x !== null);
@@ -92,7 +92,7 @@ async function readState(s: BootstrapSession): Promise<{ state: ServerState; adm
 		}),
 		privileges: privileges.flatMap((p) =>
 			typeof p.id === 'number' && typeof p.name === 'string'
-				? [{ id: p.id, name: p.name, roles: Array.isArray(p.roles) ? p.roles.filter((r): r is string => typeof r === 'string') : [], localGroups: Array.isArray(p.local_groups) ? p.local_groups.map(idOf).filter((x): x is number => x !== null) : [] }]
+				? [{ id: p.id, name: p.name, roles: Array.isArray(p.roles) ? p.roles.filter((r): r is string => typeof r === 'string') : [], localGroups: Array.isArray(p.local_groups) ? p.local_groups.map(idOf).filter((x): x is number => x !== null) : [], localGroupNames: Array.isArray(p.local_groups) ? p.local_groups.flatMap((g) => (g && typeof g === 'object' && typeof (g as { name?: unknown }).name === 'string' ? [(g as { name: string }).name] : [])) : [] }]
 				: []
 		)
 	};
@@ -198,17 +198,62 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 			}
 		};
 
+		/**
+		 * TrueNAS releases disagree about what `local_groups` of a privilege holds: the API text says group ids, but TrueNAS 27.0 took the
+		 * numbers as gids, so a privilege asked for [111] was given to the built-in group that happens to have gid 111 (and its roles to that
+		 * group's members). So the group is asked for by gid first, the answer is read to see which group the privilege was really given to,
+		 * and only if that is exactly Remora's group is it kept. Otherwise the privilege (made seconds ago by this setup) is deleted at once
+		 * and the id is tried. If neither lands on Remora's group, nothing is left behind and the setup stops.
+		 */
+		const makePrivilege = async (name: string, groupName: string, id: number, gid: number | null, roles: string[]): Promise<void> => {
+			const refs = [...new Set([gid, id].filter((x): x is number => typeof x === 'number'))];
+			const target = `privilege "${name}" (${roles.length} role${roles.length === 1 ? '' : 's'})`;
+			let wrongly: string | null = null;
+			for (const [i, ref] of refs.entries()) {
+				let made: unknown;
+				try {
+					made = await step('privilege.create', 'create privilege', target, [{ name, local_groups: [ref], ds_groups: [], roles, web_shell: false }]);
+				} catch (err) {
+					// a number that is no group in the way this release reads it is refused: the other reading may still fit
+					if (i < refs.length - 1 && err instanceof SetupError) continue;
+					throw err;
+				}
+				const madeId = idOf(made);
+				let given: unknown[] | null = Array.isArray((made as { local_groups?: unknown } | null)?.local_groups) ? (made as { local_groups: unknown[] }).local_groups : null;
+				if (given === null && madeId !== null) {
+					const again = rows(await s.call('privilege.query', [[['id', '=', madeId]], { select: ['id', 'local_groups'] }]).catch(() => []))[0];
+					given = Array.isArray(again?.local_groups) ? (again.local_groups as unknown[]) : null;
+				}
+				const ids = (given ?? []).map(idOf);
+				if (given !== null && ids.length === 1 && ids[0] === id) return;
+				const names = (given ?? []).map((g) => (g && typeof g === 'object' && typeof (g as { name?: unknown }).name === 'string' ? (g as { name: string }).name : '?')).join(', ');
+				wrongly = names || 'no group';
+				if (madeId === null) throw new SetupError(`Stopped: TrueNAS gave the privilege "${name}" to ${wrongly} instead of ${groupName}, and did not say which privilege it made, so Remora cannot remove it. Delete "${name}" in TrueNAS now: it gives its roles to ${wrongly}.`, created);
+				try {
+					await step('privilege.delete', 'delete privilege made for the wrong group', `privilege "${name}" (given to ${wrongly} instead of ${groupName})`, [madeId]);
+				} catch {
+					throw new SetupError(`Stopped: TrueNAS gave the privilege "${name}" to ${wrongly} instead of ${groupName}, and Remora could not remove it again. Delete "${name}" in TrueNAS now: it gives its roles to ${wrongly}.`, created);
+				}
+			}
+			throw new SetupError(`Stopped: this TrueNAS gave the privilege "${name}" to ${wrongly ?? 'a different group'} instead of ${groupName}, whichever way Remora asked. Remora removed it again, so nothing wrong is left.${created.length ? ` Already created: ${created.join(', ')}.` : ''}`, created);
+		};
+
 		const who: SetupWho[] = plan.writer ? ['reader', 'writer'] : ['reader'];
 		// everything but the keys first: a failure here leaves nothing that works on its own
 		for (const w of who) {
 			const n = SETUP_NAMES[w];
 			const roles = w === 'reader' ? [...READ_ROLES] : rolesFor(req.writeSets);
 			const actionOf = (kind: SetupStep['kind']) => plan.steps.find((p) => p.who === w && p.kind === kind)!.action;
-			let groupId: number | null = read.state.groups.find((g) => g.name === n.group)?.id ?? null;
+			const existing = read.state.groups.find((g) => g.name === n.group);
+			let groupId: number | null = existing?.id ?? null;
+			let groupGid: number | null = existing?.gid ?? null;
 			if (actionOf('group') === 'create') {
 				groupId = idOf(await step('group.create', 'create service group', `group ${n.group}`, [{ name: n.group, smb: false }]));
 				if (groupId === null) throw new SetupError('Stopped: TrueNAS did not say which group it made.', created);
 				created.push(`group ${n.group}`);
+				// the group's gid, which some TrueNAS releases want where others want the id (see makePrivilege)
+				const madeGroup = rows(await s.call('group.query', [[['id', '=', groupId]], { select: ['id', 'gid', 'name'] }]).catch(() => []))[0];
+				groupGid = typeof madeGroup?.gid === 'number' ? madeGroup.gid : null;
 			}
 			if (actionOf('user') === 'create') {
 				await step('user.create', 'create service user', `user ${n.user}`, [
@@ -217,7 +262,7 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 				created.push(`user ${n.user}`);
 			}
 			if (actionOf('privilege') === 'create') {
-				await step('privilege.create', 'create privilege', `privilege "${n.privilege}" (${roles.length} role${roles.length === 1 ? '' : 's'})`, [{ name: n.privilege, local_groups: [groupId], ds_groups: [], roles, web_shell: false }]);
+				await makePrivilege(n.privilege, n.group, groupId!, groupGid, roles);
 				created.push(`privilege ${n.privilege}`);
 			}
 		}

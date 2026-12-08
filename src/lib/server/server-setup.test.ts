@@ -18,8 +18,12 @@ describe('the setup allowlist', () => {
 			expect(isWriteMethod(m), m).toBe(false);
 		}
 	});
-	it('never lets a setup update or delete anything but its own key', () => {
-		for (const m of ['user.update', 'user.delete', 'group.update', 'group.delete', 'privilege.update', 'privilege.delete', 'api_key.update', 'pool.dataset.delete', 'pool.export']) expect(isBootstrapMethod(m), m).toBe(false);
+	it('never lets a setup update anything, or delete anything but a key or a privilege it just made', () => {
+		for (const m of ['user.update', 'user.delete', 'group.update', 'group.delete', 'privilege.update', 'api_key.update', 'pool.dataset.delete', 'pool.export']) expect(isBootstrapMethod(m), m).toBe(false);
+		for (const m of ['api_key.delete', 'privilege.delete']) {
+			expect(isBootstrapMethod(m), m).toBe(true);
+			expect(isWriteMethod(m), m).toBe(false);
+		}
 	});
 });
 
@@ -30,6 +34,11 @@ describe('against a fake TrueNAS', () => {
 	let nextId: number;
 	let adminRoles: string[];
 	let failOn: string | null;
+	// how this TrueNAS reads the groups of a privilege: by gid (27.0), by id (the API text), or wrongly whichever way (attaches a built-in group)
+	let semantic: 'gid' | 'id' | 'neither';
+	let gidFor: (id: number) => number;
+	let groupsDb: Array<{ id: number; gid: number; name: string }>;
+	let privDb: Array<{ id: number }>;
 
 	const connect: OpenSession = (req) => BootstrapSession.open({ url: server.url, tls: {}, allowInsecureTransport: true, timeoutMs: 3000 }, req.admin);
 	const calls = (m: string) => server.calls.filter((c) => c.method === m);
@@ -43,6 +52,11 @@ describe('against a fake TrueNAS', () => {
 		nextId = 100;
 		adminRoles = ['FULL_ADMIN'];
 		failOn = null;
+		semantic = 'gid';
+		gidFor = (id) => 3000 + id;
+		// two built-in groups whose gids are the ids our groups get (100 and 103), as on file02
+		groupsDb = [{ id: 5, gid: 100, name: 'messagebus' }, { id: 6, gid: 103, name: 'consul' }];
+		privDb = [];
 		setAuditSink((l) => lines.push(l));
 		const h = server.handlers;
 		h.set('auth.login_ex', ([data], client) => {
@@ -68,6 +82,30 @@ describe('against a fake TrueNAS', () => {
 			});
 		for (const m of ['group.create', 'user.create', 'privilege.create', 'api_key.create']) make(m);
 		h.set('api_key.delete', () => true);
+		h.set('group.create', ([data]) => {
+			if (failOn === 'group.create') throw new Error('group.create refused');
+			const id = nextId++;
+			groupsDb.push({ id, gid: gidFor(id), name: (data as { name: string }).name });
+			return { id };
+		});
+		h.set('group.query', ([filters]) => {
+			const f = JSON.stringify(filters);
+			if (f.includes('"id","="')) return groupsDb.filter((g) => f.includes(`"=",${g.id}]`));
+			return existing.groups;
+		});
+		h.set('privilege.create', ([data]) => {
+			if (failOn === 'privilege.create') throw new Error('privilege.create refused for a reason');
+			const d = data as { name: string; roles: string[]; local_groups: number[] };
+			const given = d.local_groups.map((ref) => (semantic === 'neither' ? groupsDb[0] : groupsDb.find((g) => (semantic === 'gid' ? g.gid : g.id) === ref)));
+			if (given.some((g) => !g)) throw new Error('[EINVAL] privilege_create.local_groups.0: Group does not exist');
+			const id = nextId++;
+			privDb.push({ id });
+			return { id, name: d.name, roles: d.roles, local_groups: given };
+		});
+		h.set('privilege.delete', ([id]) => {
+			privDb = privDb.filter((p) => p.id !== id);
+			return true;
+		});
 	});
 	afterEach(async () => {
 		await server.close();
@@ -134,7 +172,7 @@ describe('against a fake TrueNAS', () => {
 			expect(created()).toEqual(['group.create', 'user.create', 'privilege.create', 'api_key.create']);
 			expect(calls('group.create')[0]!.params).toEqual([{ name: 'remora-readers', smb: false }]);
 			expect(calls('user.create')[0]!.params[0]).toMatchObject({ username: 'remora-reader', group_create: true, groups: [100], password_disabled: true, shell: '/usr/sbin/nologin', smb: false, ssh_password_enabled: false, home_create: false });
-			expect(calls('privilege.create')[0]!.params).toEqual([{ name: 'Remora reads', local_groups: [100], ds_groups: [], roles: ['READONLY_ADMIN'], web_shell: false }]);
+			expect(calls('privilege.create')[0]!.params).toEqual([{ name: 'Remora reads', local_groups: [3100], ds_groups: [], roles: ['READONLY_ADMIN'], web_shell: false }]);
 			expect(calls('api_key.create')[0]!.params).toEqual([{ name: 'remora-20261207140509', username: 'remora-reader' }]);
 			expect(r.readKey).toMatch(/key-text/);
 			expect(r.writeKey).toBeNull();
@@ -224,6 +262,57 @@ describe('against a fake TrueNAS', () => {
 				throw new Error('could not save the servers file');
 			}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
 			expect(err.message).toMatch(/API key for remora-reader could not be removed again: delete it in TrueNAS/);
+		});
+
+		describe('how this TrueNAS reads the groups of a privilege', () => {
+			const givenTo = () => calls('privilege.create').map((c) => (c.params[0] as { local_groups: number[] }).local_groups[0]);
+
+			it('asks by gid first, as TrueNAS 27.0 wants it, and keeps the privilege when it landed on Remora\'s group', async () => {
+				await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+				expect(givenTo()).toEqual([3100]);
+				expect(calls('privilege.delete')).toHaveLength(0);
+				expect(privDb).toHaveLength(1);
+			});
+
+			it('tries the id when the number is no group by gid, and keeps that privilege', async () => {
+				semantic = 'id';
+				await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+				expect(givenTo()).toEqual([3100, 100]);
+				expect(calls('privilege.delete')).toHaveLength(0);
+				expect(privDb).toHaveLength(1);
+			});
+
+			it('deletes a privilege that landed on a built-in group, and tries the other reading (what happened on file02)', async () => {
+				// this release reads ids, and our gid happens to be the id of the built-in group messagebus
+				semantic = 'id';
+				gidFor = () => 5;
+				await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+				expect(givenTo()).toEqual([5, 100]);
+				expect(calls('privilege.delete')).toHaveLength(1);
+				expect(privDb).toHaveLength(1);
+				const e = auditEntries().filter((x) => x.method === 'privilege.delete');
+				expect(e.map((x) => x.outcome)).toEqual(['requested', 'ok']);
+				expect(e[0]!.target).toContain('given to messagebus instead of remora-readers');
+			});
+
+			it('leaves nothing behind and says so when neither reading reaches Remora\'s group', async () => {
+				semantic = 'neither';
+				const err = (await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+				expect(err).toBeInstanceOf(SetupError);
+				expect(err.message).toContain('gave the privilege "Remora reads" to messagebus instead of remora-readers, whichever way Remora asked');
+				expect(calls('privilege.delete')).toHaveLength(2);
+				expect(privDb).toHaveLength(0);
+				expect(calls('api_key.create')).toHaveLength(0);
+			});
+
+			it('tells the person to delete it themselves when it cannot remove a mis-attached privilege', async () => {
+				semantic = 'neither';
+				server.handlers.set('privilege.delete', () => {
+					throw new Error('nope');
+				});
+				const err = (await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+				expect(err.message).toContain('could not remove it again. Delete "Remora reads" in TrueNAS now: it gives its roles to messagebus');
+			});
 		});
 
 		describe('when TrueNAS does not see the new membership yet', () => {

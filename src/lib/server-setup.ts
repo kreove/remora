@@ -59,9 +59,9 @@ const IMPLIED_OK = /^(?:[A-Z_]+_READ|READONLY_ADMIN|CATALOG_WRITE|POOL_SCRUB_WRI
 export interface ServerState {
 	/** The administrator's own roles (from `auth.me`). */
 	adminRoles: readonly string[];
-	groups: ReadonlyArray<{ id: number; name: string; builtin: boolean }>;
+	groups: ReadonlyArray<{ id: number; name: string; builtin: boolean; gid?: number | null }>;
 	users: ReadonlyArray<{ id: number; username: string; local: boolean; builtin: boolean; /** Ids of the groups it belongs to, its own group included. */ memberOf: readonly number[] }>;
-	privileges: ReadonlyArray<{ id: number; name: string; roles: readonly string[]; localGroups: readonly number[] }>;
+	privileges: ReadonlyArray<{ id: number; name: string; roles: readonly string[]; localGroups: readonly number[]; /** The names of those groups, for saying where the privilege really goes. */ localGroupNames?: readonly string[] }>;
 }
 
 export interface SetupInput {
@@ -123,7 +123,7 @@ function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerSta
 		const missing = wantedRoles.filter((r) => !priv.roles.includes(r));
 		const forOtherGroup = groupId === undefined || !priv.localGroups.includes(groupId);
 		if (stray.length) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists and holds roles Remora never uses (${stray.slice(0, 4).join(', ')}${stray.length > 4 ? ', …' : ''}). Remora does not change it: fix it in TrueNAS or give the key to someone else.` });
-		else if (forOtherGroup) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists but is not given to ${n.group}${groupId === undefined ? ' (which does not exist yet)' : ''}. Remora does not change it.` });
+		else if (forOtherGroup) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists but is ${priv.localGroupNames?.length ? `given to ${priv.localGroupNames.join(', ')}` : 'not given to any group'}, not to ${n.group}${groupId === undefined ? ' (which does not exist yet)' : ''}. Remora does not change it: correct it, or delete it, in TrueNAS (Credentials, Privileges).` });
 		else {
 			steps.push({ who, kind: 'privilege', name: n.privilege, action: 'reuse', detail: `The privilege "${n.privilege}" exists already and is left as it is.` });
 			if (missing.length && !sameSet(priv.roles, wantedRoles)) warnings.push(`The existing privilege "${n.privilege}" lacks ${missing.join(', ')}, so the features that need them will not work. Remora does not change it.`);

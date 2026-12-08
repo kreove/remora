@@ -176,7 +176,7 @@ const WRITE_CONNECTION_EXTRAS = new Set(['auth.login_with_api_key', 'core.ping',
  * kept, Remora creates its own read-only user and (if wanted) its write user with the privileges they need, and their API keys. That
  * login is a full administrator's, so it gets a list of its own: it is used by a one-shot session (`bootstrap-session.ts`) that is
  * closed right after, and none of these methods is on the read or write allowlist (a test asserts that). Reads first, then only
- * group, user, privilege and API key *creation*: nothing is ever updated, and the only delete is of an API key the same session just made (so a failed setup leaves no working key behind).
+ * group, user, privilege and API key *creation*: nothing is ever updated, and the only deletes are of an API key, or a privilege, that the same session just made (so a failed setup leaves no working key and no mis-attached privilege behind).
  */
 const BOOTSTRAP_METHODS = new Set([
 	'auth.login_ex',
@@ -194,7 +194,9 @@ const BOOTSTRAP_METHODS = new Set([
 	'privilege.create',
 	'api_key.create',
 	// only ever for a key this same session just made and could not use (see server-setup.ts)
-	'api_key.delete'
+	'api_key.delete',
+	// only ever for a privilege this same session just made that TrueNAS attached to the wrong group (see makePrivilege in server-setup.ts)
+	'privilege.delete'
 ]);
 
 export function isBootstrapMethod(method: string): boolean {
