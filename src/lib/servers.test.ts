@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRIMARY_ID, pathAfterSwitch, serverOfPath, serverPath, slugifyServerName, splitServerPath, validServerId } from './servers.ts';
+import { PRIMARY_ID, pathAfterSwitch, serverLink, serverOfPath, serverPath, slugifyServerName, splitServerPath, validServerId } from './servers.ts';
 
 describe('validServerId', () => {
 	it('accepts lower case words with digits and dashes', () => {
@@ -60,6 +60,15 @@ describe('serverPath and serverOfPath', () => {
 	});
 	it('round-trips', () => {
 		for (const p of ['/', '/zfs', '/api/live', '/apps/install/stable/x']) expect(splitServerPath(serverPath('nas2', p))).toEqual({ server: 'nas2', path: p });
+	});
+});
+
+describe('serverLink', () => {
+	it('always names the server, the primary included, so a link to it is not mistaken for "stay where I am"', () => {
+		expect(serverLink('primary', '/zfs')).toBe('/s/primary/zfs');
+		expect(serverLink('primary', '/')).toBe('/s/primary');
+		expect(serverLink('nas2', '/space#pool-tank')).toBe('/s/nas2/space#pool-tank');
+		expect(splitServerPath(serverLink('primary', '/zfs'))).toEqual({ server: 'primary', path: '/zfs' });
 	});
 });
 

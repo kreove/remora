@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { FleetResponse, FleetServer } from '#lib/fleet.ts';
 	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
-	import { serverPath } from '#lib/servers.ts';
+	import { serverLink } from '#lib/servers.ts';
 	import { usageTone } from '#lib/status.ts';
 	import type { PageProps } from './$types';
 
@@ -50,7 +50,7 @@
 		<section class="panel server" aria-label={s.name}>
 			<header>
 				<div class="title">
-					<h2><a href={serverPath(s.id, '/')} data-sveltekit-reload>{s.name}</a></h2>
+					<h2><a href={serverLink(s.id, '/')} data-sveltekit-reload>{s.name}</a></h2>
 					<span class="muted small mono">{s.host}{s.hostname && s.hostname !== s.name ? ` · ${s.hostname}` : ''}{s.version ? ` · TrueNAS ${s.version}` : ''}</span>
 				</div>
 				<span class="badge {t}">{label[t]}</span>
@@ -64,7 +64,7 @@
 						{@const pct = p.usedFraction === null ? null : Math.round(p.usedFraction * 100)}
 						<div class="pool">
 							<div class="row">
-								<a href={serverPath(s.id, `/space#pool-${p.name}`)} data-sveltekit-reload class="mono">{p.name}</a>
+								<a href={serverLink(s.id, `/space#pool-${p.name}`)} data-sveltekit-reload class="mono">{p.name}</a>
 								<span class="muted small">{p.status === 'ONLINE' ? '' : `${p.status.toLowerCase()} · `}{pct === null ? '–' : `${pct}% full`}{p.usableLeft !== null ? ` · ${formatBytes(p.usableLeft)} left` : ''}</span>
 							</div>
 							<div class="bar {p.usedFraction === null ? '' : usageTone(p.usedFraction)}" role="img" aria-label="{pct ?? '?'}% of {p.name} used"><span style:width="{Math.min(100, pct ?? 0)}%"></span></div>

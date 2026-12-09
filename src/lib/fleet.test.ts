@@ -57,9 +57,10 @@ describe('toFleetServer', () => {
 		expect(s.notes[0]).toEqual({ tone: 'bad', text: 'Connection refused', href: '/s/nas2', key: 'link' });
 	});
 
-	it('links the primary server without a prefix', () => {
+	it('names the primary server in its links like any other', () => {
 		const s = toFleetServer({ id: 'primary', name: 'file03', host: 'file03', primary: true }, snap({ pools: [{ name: 'vault', status: 'FAULTED', healthy: false, size: 1, allocated: 0, free: 1 }] }), NOW);
-		expect(s.notes[0]!.href).toBe('/zfs');
+		// always with the server in it, so a link from another server's page really goes to the primary
+		expect(s.notes[0]!.href).toBe('/s/primary/zfs');
 	});
 
 	it('counts only alerts that are active and serious, and the apps and jobs that need attention', () => {

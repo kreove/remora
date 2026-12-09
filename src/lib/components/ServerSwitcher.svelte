@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { FleetServer } from '#lib/fleet.ts';
-	import { pathAfterSwitch, serverPath } from '#lib/servers.ts';
+	import { pathAfterSwitch, serverLink, serverPath } from '#lib/servers.ts';
 
 	interface Props {
 		servers: readonly FleetServer[];
@@ -47,7 +47,7 @@
 		<div class="menu panel" id="server-menu" role="menu" aria-label="Servers">
 			{#each servers as s (s.id)}
 				<!-- a full page load: the page is rebuilt for the other server, nothing of this one carries over -->
-				<a role="menuitem" class="item" class:active={s.id === current} href={serverPath(s.id, target)} data-sveltekit-reload aria-current={s.id === current ? 'true' : undefined}>
+				<a role="menuitem" class="item" class:active={s.id === current} href={serverLink(s.id, target)} data-sveltekit-reload aria-current={s.id === current ? 'true' : undefined}>
 					<span class="dot {tone(s)}" aria-hidden="true"></span>
 					<span class="what">
 						<span class="name">{s.name}</span>

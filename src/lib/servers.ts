@@ -47,6 +47,15 @@ export function serverPath(server: string | null | undefined, path: string): str
 	return path === '/' ? `/s/${server}` : `/s/${server}${path}`;
 }
 
+/**
+ * The address of `path` on a *named* server, with the prefix even for the primary (`/s/primary/zfs`). Use it for a link whose whole point is
+ * to go to that server: an unprefixed address means "stay on the server I am on" to the navigation guard in the layout, so a plain
+ * `/zfs` from another server's page would be sent back to that server instead of to the primary.
+ */
+export function serverLink(server: string, path: string): string {
+	return path === '/' ? `/s/${server}` : `/s/${server}${path}`;
+}
+
 /** Which server a page address is for: the one in its `/s/<id>` prefix, else the primary. */
 export function serverOfPath(pathname: string): string {
 	return splitServerPath(pathname).server ?? PRIMARY_ID;

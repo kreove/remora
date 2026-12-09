@@ -5,7 +5,7 @@
 import { capacityNotices } from './capacity.ts';
 import { certificateNotice } from './certificate.ts';
 import { levelAtLeast, levelTone } from './notify.ts';
-import { serverPath, type ServerInfo } from './servers.ts';
+import { serverLink, type ServerInfo } from './servers.ts';
 import type { LiveSnapshot, LinkState } from './live.ts';
 
 export interface FleetPool {
@@ -65,7 +65,7 @@ export function toFleetServer(info: ServerInfo, snap: LiveSnapshot, now = Date.n
 	const active = snap.alerts.filter((a) => !a.dismissed && levelAtLeast(a.level, 'WARNING'));
 	const connection = snap.connection;
 	const notes: FleetNote[] = [];
-	const at = (path: string) => serverPath(info.id, path);
+	const at = (path: string) => serverLink(info.id, path);
 	if (connection.state !== 'ready' && connection.state !== 'fixtures') {
 		notes.push({ tone: 'bad', text: connection.error?.message ?? `Not connected (${connection.state}).`, href: at('/'), key: 'link' });
 	}
