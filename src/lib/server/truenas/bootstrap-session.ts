@@ -10,7 +10,7 @@
  */
 import type { TLSSocket } from 'node:tls';
 import WebSocket from 'ws';
-import { isBootstrapMethod, MethodNotAllowed } from './allowlist.ts';
+import { isBootstrapMethod, isPowerMethod, MethodNotAllowed } from './allowlist.ts';
 import type { TlsSettings } from './config.ts';
 
 export type BootstrapErrorKind = 'tls' | 'network' | 'auth' | 'otp' | 'protocol' | 'timeout' | 'call';
@@ -37,6 +37,8 @@ export interface BootstrapOptions {
 	timeoutMs?: number;
 	/** For tests against a plain ws:// fake. */
 	allowInsecureTransport?: boolean;
+	/** Which allowlist the session answers to: setting a server up (default) or the power controls. */
+	purpose?: 'setup' | 'power';
 }
 
 interface Pending {
@@ -54,7 +56,10 @@ export class BootstrapSession {
 	/** Strings that must never show up in a message: the password and the code. */
 	readonly #secrets: string[];
 
-	private constructor(ws: WebSocket, timeoutMs: number, secrets: string[]) {
+	readonly #purpose: 'setup' | 'power';
+
+	private constructor(ws: WebSocket, timeoutMs: number, secrets: string[], purpose: 'setup' | 'power') {
+		this.#purpose = purpose;
 		this.#ws = ws;
 		this.#timeoutMs = timeoutMs;
 		this.#secrets = secrets;
@@ -92,7 +97,7 @@ export class BootstrapSession {
 			});
 			ws.on('open', () => {
 				if (!verified) return fail(new BootstrapError('tls', 'The server\'s certificate could not be checked. Nothing was sent.'));
-				resolve(new BootstrapSession(ws, timeoutMs, secrets));
+				resolve(new BootstrapSession(ws, timeoutMs, secrets, options.purpose ?? 'setup'));
 			});
 		});
 		try {
@@ -120,7 +125,8 @@ export class BootstrapSession {
 
 	/** One call, checked against the setup allowlist. Throws BootstrapError with TrueNAS's own reason when the call fails. */
 	call(method: string, params: unknown[] = []): Promise<unknown> {
-		if (!isBootstrapMethod(method)) return Promise.reject(new MethodNotAllowed(method, 'setup'));
+		const allowed = this.#purpose === 'power' ? isPowerMethod(method) : isBootstrapMethod(method);
+		if (!allowed) return Promise.reject(new MethodNotAllowed(method, this.#purpose));
 		return this.#send(method, params);
 	}
 

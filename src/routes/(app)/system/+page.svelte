@@ -13,6 +13,41 @@
 	const viewer = getViewer();
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 
+	// --- Power: restart or shut the server down. TrueNAS lets only a full administrator do it, so the login is typed here for this one action
+	// and Remora forgets it (never stored, logged or shown again). The server's name is typed again to confirm. ---
+	const hostname = $derived(live.system?.hostname ?? '');
+	const canPower = $derived(!!viewer?.isAdmin);
+	let powerAsk = $state<'reboot' | 'shutdown' | null>(null);
+	let powerUser = $state('');
+	let powerPassword = $state('');
+	let powerOtp = $state('');
+	let powerTyped = $state('');
+	let powerNote = $state<{ ok: boolean; text: string } | null>(null);
+
+	function openPower(action: 'reboot' | 'shutdown'): void {
+		powerAsk = action;
+		powerPassword = '';
+		powerOtp = '';
+		powerTyped = '';
+		powerNote = null;
+	}
+
+	async function sendPower(): Promise<void> {
+		if (!powerAsk) return;
+		const action = powerAsk;
+		busy = true;
+		powerNote = null;
+		const r = await postJson('/api/system/power', { action, confirm: powerTyped.trim(), admin: { username: powerUser.trim(), password: powerPassword, ...(powerOtp.trim() ? { otp: powerOtp.trim() } : {}) } });
+		busy = false;
+		powerPassword = '';
+		powerOtp = '';
+		if (r.ok) {
+			powerAsk = null;
+			powerTyped = '';
+			powerNote = { ok: true, text: action === 'reboot' ? `${hostname} is restarting (TrueNAS waits about 10 seconds first). Remora shows it as unreachable until it is back, usually a few minutes.` : `${hostname} is shutting down (TrueNAS waits about 10 seconds first). It stays off until someone switches it on at the machine or through its remote management; Remora cannot do that.` };
+		} else powerNote = { ok: false, text: r.message };
+	}
+
 	// --- SMB and NFS only: start, stop, restart. The server checks the state again and the typed name for stop and restart. ---
 	const CONTROLLED = ['cifs', 'nfs'];
 	type Action = 'start' | 'stop' | 'restart';
@@ -271,6 +306,39 @@
 			<p class="muted">TrueNAS did not report its update status.</p>
 		{/if}
 	</section>
+
+	{#if canPower}
+		<section class="panel block" aria-label="Power">
+			<h2>Power</h2>
+			{#if !powerAsk}
+				<div class="row">
+					<button type="button" onclick={() => openPower('reboot')} disabled={busy}>Restart…</button>
+					<button type="button" onclick={() => openPower('shutdown')} disabled={busy}>Shut down…</button>
+				</div>
+			{:else}
+				<div class="confirm" role="alertdialog" aria-label={powerAsk === 'reboot' ? 'Confirm restarting the server' : 'Confirm shutting the server down'}>
+					<p>
+						{#if powerAsk === 'reboot'}
+							Restart <strong>{hostname}</strong>? Every service on it stops for a few minutes. {system.nfsClients !== null ? `${system.nfsClients} NFS client${system.nfsClients === 1 ? ' is' : 's are'} connected now` : 'NFS clients are connected'}, among them the cluster nodes whose storage lives here and Remora's own Files page: they hang until it is back.
+						{:else}
+							Shut <strong>{hostname}</strong> down? <strong>It stays off until someone switches it on at the machine or through its remote management</strong>: Remora cannot start it again. Everything that uses its storage stops, the cluster nodes and Remora's own Files page included.
+						{/if}
+					</p>
+					<p class="small">TrueNAS lets only a full administrator do this, so give one's login. <strong>It is used for this one request and is never stored, logged or shown again.</strong></p>
+					<label class="field"><span class="small">Administrator</span><input bind:value={powerUser} placeholder="truenas_admin" autocomplete="off" spellcheck="false" aria-label="Administrator user name" /></label>
+					<label class="field"><span class="small">Password</span><input type="password" bind:value={powerPassword} autocomplete="off" spellcheck="false" aria-label="Administrator password" /></label>
+					<label class="field"><span class="small">One-time code <span class="muted">(only with two-factor authentication)</span></span><input bind:value={powerOtp} inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" aria-label="One-time code" /></label>
+					<label class="field"><span class="small">Type the server's name to confirm.</span><input bind:value={powerTyped} autocomplete="off" spellcheck="false" placeholder={hostname} aria-label="Type the server's name to confirm" /></label>
+					<div class="row">
+						<button type="button" onclick={sendPower} disabled={busy || !hostname || powerTyped.trim() !== hostname || !powerUser.trim() || !powerPassword}>{busy ? 'Sending…' : powerAsk === 'reboot' ? 'Restart the server' : 'Shut the server down'}</button>
+						<button type="button" onclick={() => ((powerAsk = null), (powerPassword = ''), (powerOtp = ''))} disabled={busy}>Cancel</button>
+					</div>
+				</div>
+			{/if}
+			{#if powerNote}<p class="small {powerNote.ok ? 'muted' : 'err'}" role="status">{powerNote.text}</p>{/if}
+			<p class="muted small">Restart and shut down need a TrueNAS full administrator, which Remora never keeps a key for: the login is asked for each time. Both are audited with the administrator's name, never the password.</p>
+		</section>
+	{/if}
 {/if}
 
 <style>

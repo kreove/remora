@@ -284,6 +284,13 @@ export function primaryHost(): string | null {
 	return TRUENAS_HOST ?? null;
 }
 
+/** Where to reach a server and how to check its certificate (for the administrator login of the power controls); null when it is not known. */
+export async function connectionTarget(id: string): Promise<{ host: string; fingerprint: string } | null> {
+	if (id === PRIMARY_ID) return TRUENAS_HOST && !REMORA_FIXTURES ? { host: TRUENAS_HOST, fingerprint: TRUENAS_TLS_FINGERPRINT ?? '' } : null;
+	const entry = (await getRegistry()).entries.get(id);
+	return entry?.stored ? { host: entry.stored.host, fingerprint: entry.stored.fingerprint } : null;
+}
+
 /** Every server, the primary first: what the switcher and the fleet page list. */
 export async function listServers(): Promise<ServerInfo[]> {
 	const reg = await getRegistry();

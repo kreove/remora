@@ -227,10 +227,21 @@ export function isBootstrapMethod(method: string): boolean {
 	return BOOTSTRAP_METHODS.has(method);
 }
 
+/**
+ * What a one-shot administrator session may call for the power controls (restart and shut down). A third list on purpose: the setup
+ * session must never be able to restart a server, and neither the read nor the write connection holds the roles these need
+ * (`system.reboot` and `system.shutdown` need FULL_ADMIN, which Remora never keeps a key for). The login is typed for each action.
+ */
+const POWER_METHODS = new Set(['auth.login_ex', 'auth.login_ex_continue', 'auth.logout', 'auth.me', 'core.ping', 'system.info', 'system.reboot', 'system.shutdown']);
+
+export function isPowerMethod(method: string): boolean {
+	return POWER_METHODS.has(method);
+}
+
 export class MethodNotAllowed extends Error {
 	override name = 'MethodNotAllowed';
 	readonly method: string;
-	constructor(method: string, list: 'read' | 'write' | 'setup') {
+	constructor(method: string, list: 'read' | 'write' | 'setup' | 'power') {
 		super(`Method "${method}" is not on the ${list} allowlist`);
 		this.method = method;
 	}

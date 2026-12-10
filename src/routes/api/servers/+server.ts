@@ -8,6 +8,7 @@
  */
 import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
+import { allowAdminLogin as allowLogin } from '#lib/server/admin-login.ts';
 import { allServices, getServersStore, listServers, primaryHost } from '#lib/server/instance.ts';
 import { checkServer, readCertificate, type ServerCheck } from '#lib/server/server-check.ts';
 import { auditSetupFailure, previewSetup, runSetup, SetupError, type SetupRequest } from '#lib/server/server-setup.ts';
@@ -67,20 +68,6 @@ function readSetup(raw: unknown): { admin: { username: string; password: string;
 	const sets = Array.isArray(b.writeSets) ? b.writeSets : [];
 	if (sets.length > 20 || sets.some((x) => typeof x !== 'string' || x.length > 40)) throw new ServersError('Pick the features from the list.');
 	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[], revokeOld: b.revokeOld === true };
-}
-
-/** At most this many administrator logins per Remora user in a window, so a typo loop cannot lock the TrueNAS administrator out. */
-const LOGIN_WINDOW_MS = 10 * 60_000;
-const LOGIN_MAX = 5;
-const loginTries = new Map<string, number[]>();
-function allowLogin(user: string, now = Date.now()): boolean {
-	const recent = (loginTries.get(user) ?? []).filter((t) => now - t < LOGIN_WINDOW_MS);
-	if (recent.length >= LOGIN_MAX) {
-		loginTries.set(user, recent);
-		return false;
-	}
-	loginTries.set(user, [...recent, now]);
-	return true;
 }
 
 /** The server's connection settings with whatever the request leaves out filled in from the stored server. */
