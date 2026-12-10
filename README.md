@@ -87,7 +87,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | Datasets | create, edit (quotas, compression, comments…), delete an empty one | `DATASET_WRITE`, `DATASET_DELETE` |
 | Files | permissions, owner and access control lists | `FILESYSTEM_ATTRS_WRITE` |
 | Users | create, edit and delete sharing accounts and groups only | `ACCOUNT_WRITE` |
-| Services | start, stop and restart SMB and NFS | the share roles above |
+| Services | start, stop and restart SMB and NFS, and set whether they start at boot | the share roles above |
 | Scrubs and pools | start and stop a scrub; create, edit and switch off a pool's scrub schedule; create a pool from free disks | `POOL_WRITE` |
 
 Several of these roles allow more in TrueNAS than Remora uses (`POOL_WRITE` can destroy pools,

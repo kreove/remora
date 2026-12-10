@@ -4,8 +4,7 @@
  * and these rules are what keep it to two services.
  *
  * Only `service.start`, `service.stop` and `service.restart`, only for `cifs` (SMB) and `nfs`, sent as `[service, {silent: false}]`
- * (silent false so a failure is an error and is audited as one, not a quiet `false`). Never `service.update` (so "starts at boot"
- * is never changed), never reload, never any other service (SSH included: stopping it could lock the admin out).
+ * (silent false so a failure is an error and is audited as one, not a quiet `false`). Never reload, never any other service (SSH included: stopping it could lock the admin out).
  * The state is read fresh first: start only a stopped service, stop or restart only a running one. Stop and restart drop every
  * connection, so the caller has to type the service's name again (checked here as well).
  */
@@ -71,4 +70,36 @@ export function serviceBlocked(input: ServiceInput, target: ServiceTarget | null
 export function controlService(writer: Writer, actor: Actor, input: ServiceInput) {
 	const method = input.action === 'start' ? 'service.start' : input.action === 'stop' ? 'service.stop' : 'service.restart';
 	return writer.run(actor, method, [input.service, { silent: false }], `${input.action} ${LABEL[input.service]} service`);
+}
+
+// --- whether the service starts at boot (user's OK 2026-12-10) ---------------------------------------------------------------
+// `service.update` only, sent as `[service, {enable}]` and nothing else, only for `cifs` and `nfs`. The same share roles that allow
+// start/stop allow it (TrueNAS gates `service.*` by method), so the allowlist and these rules are the line: never any other service
+// and never another field. It changes nothing about whether the service runs right now.
+
+export interface ServiceBootInput {
+	service: ControllableService;
+	enable: boolean;
+}
+
+export function parseServiceBootInput(raw: unknown): ServiceBootInput {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('Expected a JSON object.');
+	const body = raw as Record<string, unknown>;
+	const unknown = Object.keys(body).filter((k) => k !== 'service' && k !== 'enable');
+	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
+	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs) and NFS (nfs) services.');
+	if (typeof body.enable !== 'boolean') throw new InputError('enable must be true or false.');
+	return { service: body.service, enable: body.enable };
+}
+
+/** Why the boot setting can't be changed (it already is what was asked for, or the service is missing); null when it can. */
+export function serviceBootBlocked(input: ServiceBootInput, target: ServiceTarget | null): string | null {
+	const label = LABEL[input.service];
+	if (!target) return `TrueNAS lists no ${label} service.`;
+	if (target.enabled === input.enable) return `${label} already ${input.enable ? 'starts' : 'does not start'} at boot.`;
+	return null;
+}
+
+export function setServiceBoot(writer: Writer, actor: Actor, input: ServiceBootInput) {
+	return writer.run(actor, 'service.update', [input.service, { enable: input.enable }], `${LABEL[input.service]} service ${input.enable ? 'starts' : 'no longer starts'} at boot`);
 }

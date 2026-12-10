@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink } from './audit.ts';
-import { controlService, parseServiceInput, serviceBlocked, toServiceTarget, type ServiceInput } from './service-writes.ts';
+import { controlService, parseServiceInput, serviceBlocked, toServiceTarget, type ServiceInput, parseServiceBootInput, serviceBootBlocked, setServiceBoot } from './service-writes.ts';
 import { InputError } from './shares.ts';
 import { isReadMethod, isWriteMethod } from './truenas/allowlist.ts';
 import { TrueNASConnection, type Logger } from './truenas/connection.ts';
@@ -62,12 +62,12 @@ describe('serviceBlocked', () => {
 });
 
 describe('the allowlist', () => {
-	it('lists start, stop and restart for writes only, and nothing else about services', () => {
-		for (const m of ['service.start', 'service.stop', 'service.restart']) {
+	it('lists start, stop, restart and update for writes only, and nothing else about services', () => {
+		for (const m of ['service.start', 'service.stop', 'service.restart', 'service.update']) {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['service.update', 'service.reload', 'service.control', 'smb.update', 'nfs.update', 'ssh.update']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['service.reload', 'service.control', 'smb.update', 'nfs.update', 'ssh.update']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });
 
@@ -83,6 +83,7 @@ describe('service control against a fake TrueNAS', () => {
 		server = await FakeTrueNAS.start();
 		server.apiKey = 'write-key';
 		for (const m of ['service.start', 'service.stop', 'service.restart']) server.handlers.set(m, () => true);
+		server.handlers.set('service.update', () => 7);
 		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
 		conn.start();
 		await conn.waitUntilReady(2000);
@@ -117,5 +118,63 @@ describe('service control against a fake TrueNAS', () => {
 		});
 		await expect(controlService(writer, actor, input())).rejects.toThrow();
 		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'failed']);
+	});
+});
+
+describe('the boot setting', () => {
+	const target = (enabled: boolean) => ({ service: 'nfs', state: 'RUNNING', enabled });
+
+	it('takes cifs or nfs and a boolean, nothing else', () => {
+		expect(parseServiceBootInput({ service: 'cifs', enable: true })).toEqual({ service: 'cifs', enable: true });
+		expect(parseServiceBootInput({ service: 'nfs', enable: false })).toEqual({ service: 'nfs', enable: false });
+		expect(() => parseServiceBootInput({ service: 'ssh', enable: true })).toThrow(/only changes the SMB/);
+		expect(() => parseServiceBootInput({ service: 'nfs', enable: 'yes' })).toThrow(/true or false/);
+		expect(() => parseServiceBootInput({ service: 'nfs' })).toThrow(/true or false/);
+		expect(() => parseServiceBootInput({ service: 'nfs', enable: true, state: 'RUNNING' })).toThrow(/Not accepted here: state/);
+		expect(() => parseServiceBootInput(null)).toThrow(InputError);
+		expect(() => parseServiceBootInput([])).toThrow(InputError);
+	});
+
+	it('is refused when it already is what was asked, or the service is missing', () => {
+		expect(serviceBootBlocked({ service: 'nfs', enable: true }, target(true))).toMatch(/already starts at boot/);
+		expect(serviceBootBlocked({ service: 'nfs', enable: false }, target(false))).toMatch(/already does not start at boot/);
+		expect(serviceBootBlocked({ service: 'nfs', enable: true }, target(false))).toBeNull();
+		expect(serviceBootBlocked({ service: 'nfs', enable: false }, target(true))).toBeNull();
+		expect(serviceBootBlocked({ service: 'cifs', enable: true }, null)).toMatch(/no SMB service/);
+	});
+
+	describe('against a fake TrueNAS', () => {
+		const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+		const actor = { id: 'oid-1', name: 'Kim' };
+		let server: FakeTrueNAS;
+		let conn: TrueNASConnection;
+		let writer: Writer;
+		let audit: string[];
+		beforeEach(async () => {
+			server = await FakeTrueNAS.start();
+			server.apiKey = 'write-key';
+			server.handlers.set('service.update', () => 7);
+			conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
+			conn.start();
+			await conn.waitUntilReady(2000);
+			writer = new Writer({ client: conn, authConfigured: true });
+			audit = [];
+			setAuditSink((l) => audit.push(l));
+		});
+		afterEach(async () => {
+			await conn.stop();
+			await server.close();
+			setAuditSink((l) => console.log(l));
+		});
+
+		it('sends the service and only enable, and audits it', async () => {
+			await setServiceBoot(writer, actor, { service: 'nfs', enable: true });
+			expect(server.calls.at(-1)).toEqual({ method: 'service.update', params: ['nfs', { enable: true }] });
+			expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
+			expect(audit.at(-1)).toContain('"target":"NFS service starts at boot"');
+			await setServiceBoot(writer, actor, { service: 'cifs', enable: false });
+			expect(server.calls.at(-1)).toEqual({ method: 'service.update', params: ['cifs', { enable: false }] });
+			expect(audit.at(-1)).toContain('"target":"SMB service no longer starts at boot"');
+		});
 	});
 });

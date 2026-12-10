@@ -23,6 +23,7 @@
 
 	function open(service: string, label: string, action: Action): void {
 		ask = { service, label, action };
+		bootAsk = null;
 		typed = '';
 		note = null;
 	}
@@ -36,6 +37,20 @@
 		ask = null;
 		const done = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted';
 		note = r.ok ? { ok: true, text: `${label} ${done}.` } : { ok: false, text: r.message };
+		await refresh();
+	}
+
+	// --- whether SMB or NFS starts at boot: a confirmation, then the server checks the setting again. It does not start or stop anything now. ---
+	let bootAsk = $state<{ service: string; label: string; enable: boolean; sharesUsing: number } | null>(null);
+
+	async function setBoot(): Promise<void> {
+		if (!bootAsk) return;
+		const { service, label, enable } = bootAsk;
+		busy = true;
+		const r = await postJson('/api/system/service-boot', { service, enable });
+		busy = false;
+		bootAsk = null;
+		note = r.ok ? { ok: true, text: enable ? `${label} will start at boot.` : `${label} will no longer start at boot.` } : { ok: false, text: r.message };
 		await refresh();
 	}
 
@@ -61,7 +76,7 @@
 <header class="page-head">
 	<div>
 		<h1>System</h1>
-		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB and NFS can be started, stopped and restarted; everything else is read-only.</p>
+		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB and NFS can be started, stopped and restarted, and set to start at boot or not; everything else is read-only.</p>
 	</div>
 	<div class="actions">
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
@@ -92,7 +107,12 @@
 						<tr>
 							<td>{s.label}{#if s.label !== s.name} <span class="muted small mono rawname">{s.name}</span>{/if}</td>
 							<td><span class="badge {s.tone || ''}">{s.running ? 'Running' : s.state === 'STOPPED' ? 'Stopped' : s.state}</span></td>
-							<td>{s.atBoot ? 'Yes' : 'No'}</td>
+							<td>
+								{s.atBoot ? 'Yes' : 'No'}
+								{#if canWrite && CONTROLLED.includes(s.name)}
+									<button type="button" class="link-button" onclick={() => ((bootAsk = { service: s.name, label: s.label.split(' ')[0]!, enable: !s.atBoot, sharesUsing: s.sharesUsing }), (ask = null), (note = null))} disabled={busy}>{s.atBoot ? 'Turn off…' : 'Turn on…'}</button>
+								{/if}
+							</td>
 							<td class="num">{s.sharesUsing || '–'}</td>
 							<td class="muted small">{s.note ?? ''}</td>
 							{#if canWrite}
@@ -131,6 +151,22 @@
 				<div class="row">
 					<button type="button" onclick={run} disabled={busy || (ask.action !== 'start' && typed.trim() !== ask.service)}>{busy ? 'Working…' : ask.action === 'start' ? 'Start' : ask.action === 'stop' ? 'Stop' : 'Restart'}</button>
 					<button type="button" onclick={() => (ask = null)} disabled={busy}>Cancel</button>
+				</div>
+			</div>
+		{/if}
+		{#if bootAsk}
+			<div class="confirm" role="alertdialog" aria-label="Confirm start at boot">
+				<p>
+					{#if bootAsk.enable}
+						Make <strong>{bootAsk.label}</strong> start when the server boots? It does not start it now.
+					{:else}
+						Stop <strong>{bootAsk.label}</strong> from starting when the server boots? It keeps running until it is stopped or the server restarts.
+						{#if bootAsk.sharesUsing > 0}{bootAsk.sharesUsing} enabled share{bootAsk.sharesUsing === 1 ? ' needs' : 's need'} it and will not work after a reboot until someone starts it.{/if}
+					{/if}
+				</p>
+				<div class="row">
+					<button type="button" onclick={setBoot} disabled={busy}>{busy ? 'Working…' : bootAsk.enable ? 'Start at boot' : 'Do not start at boot'}</button>
+					<button type="button" onclick={() => (bootAsk = null)} disabled={busy}>Cancel</button>
 				</div>
 			</div>
 		{/if}

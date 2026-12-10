@@ -160,10 +160,11 @@ const WRITES = {
 	// pool.export, pool.update, pool.replace, pool.remove, pool.detach, pool.attach, pool.offline, pool.expand and boot.scrub stay unlisted.
 	'pool.create': { job: true, action: 'create pool' },
 	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
-	// restricts them to cifs and nfs). service.update (boot setting), reload and every other service stay out.
+	// restricts them to cifs and nfs). service.update is listed too (user's OK 2026-12-10: whether SMB and NFS start at boot), only ever [cifs | nfs, {enable}] (service-writes.ts); reload and every other service stay out.
 	'service.start': { job: false, action: 'start service' },
 	'service.stop': { job: false, action: 'stop service' },
-	'service.restart': { job: false, action: 'restart service' }
+	'service.restart': { job: false, action: 'restart service' },
+	'service.update': { job: false, action: 'change whether a service starts at boot' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;
