@@ -137,8 +137,8 @@ export function toSystem(facts: SystemFacts, now = Date.now()): SystemResponse {
 	const clients = listed ? nfsClientList.length : typeof facts.nfsClients === 'number' && Number.isFinite(facts.nfsClients) ? facts.nfsClients : null;
 	const notes: SystemResponse['notes'] = [];
 	for (const s of services) if (s.note && s.tone !== 'ok' && s.tone !== '') notes.push({ tone: s.tone === 'bad' ? 'bad' : 'warn', text: `${s.label}: ${s.note}` });
-	if (update?.newVersion) notes.push({ tone: 'info', text: `TrueNAS has an update: ${update.newVersion}. Updating is done in TrueNAS.` });
-	if (update?.code === 'REBOOT_REQUIRED') notes.push({ tone: 'warn', text: 'TrueNAS has installed an update and needs a restart to use it.' });
+	if (update?.newVersion) notes.push({ tone: 'info', text: `TrueNAS has an update: ${update.newVersion}. It can be installed from the Updates section below or in TrueNAS.` });
+	if (update?.code === 'REBOOT_REQUIRED') notes.push({ tone: 'warn', text: 'TrueNAS has installed an update and needs a restart to use it. Restart in TrueNAS when it suits: NFS and SMB stop for a few minutes.' });
 	if (update?.error) notes.push({ tone: 'warn', text: `TrueNAS could not check for updates: ${update.error}` });
 	if (update && update.checksAutomatically === false) notes.push({ tone: 'info', text: 'TrueNAS is not set to check for updates by itself.' });
 	return { version: facts.version, services, update, nfsClients: clients, nfsClientList, notes, problems: facts.problems, readAt: now };

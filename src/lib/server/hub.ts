@@ -8,6 +8,7 @@ import { normalizeAcl, type AclDoc } from '../acl.ts';
 import { toEpochMs } from '../format.ts';
 import { poolNames, toFreeDisks, type FreeDisks } from './pool-create.ts';
 import type { EditablePool } from '../pool-edit.ts';
+import { toUpdateTarget, type UpdateTarget } from './update-writes.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
 	Alert,
@@ -45,6 +46,7 @@ import {
 	poolRootQuery,
 	poolRootsAvailableQuery,
 	poolEditQuery,
+	updateVersionsQuery,
 	poolIdQuery,
 	poolScanQuery,
 	poolTopologyQuery,
@@ -591,6 +593,13 @@ export class Hub {
 	/** One service's state and boot setting, read fresh (before it is started, stopped or restarted). Null when TrueNAS has no such service. */
 	async serviceTarget(service: string): Promise<ServiceTarget | null> {
 		return toServiceTarget(await rpc(this.#requireClient(), 'service.query', serviceStateQuery(service)), service);
+	}
+
+	/** What TrueNAS offers to install right now (its status, the train of the new version, whether a download runs), read fresh before an update is installed. */
+	async updateTarget(): Promise<UpdateTarget> {
+		const client = this.#requireClient();
+		const [status, available] = await Promise.all([rpc(client, 'update.status', []), rpc(client, 'update.available_versions', updateVersionsQuery())]);
+		return toUpdateTarget(status, available, typeof this.#system?.version === 'string' ? this.#system.version : null);
 	}
 
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */

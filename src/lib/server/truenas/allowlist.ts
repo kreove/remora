@@ -65,6 +65,7 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'service.query',
 	'update.status',
 	'update.config',
+	'update.available_versions',
 	'nfs.client_count',
 	'nfs.get_nfs3_clients',
 	'nfs.get_nfs4_clients',
@@ -175,7 +176,11 @@ const WRITES = {
 	'service.start': { job: false, action: 'start service' },
 	'service.stop': { job: false, action: 'stop service' },
 	'service.restart': { job: false, action: 'restart service' },
-	'service.update': { job: false, action: 'change whether a service starts at boot' }
+	'service.update': { job: false, action: 'change whether a service starts at boot' },
+	// Installing a TrueNAS update (user's OK 2026-12-10: install, restart stays in TrueNAS; role SYSTEM_UPDATE_WRITE, which also allows update.update,
+	// update.download, update.manual and update.file: none listed). Only ever [{train, version, reboot: false}] for the version TrueNAS offers right now
+	// (update-writes.ts); never reboot: true, resume or dataset_name. system.reboot and system.shutdown need a full admin and stay out. A long job.
+	'update.run': { job: true, action: 'install TrueNAS update' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

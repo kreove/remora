@@ -182,6 +182,11 @@ export function unusedDisksQuery(): Params<'disk.details'> {
 	return [{ type: 'UNUSED' }];
 }
 
+/** What update is on offer and under which train, read fresh before one is installed. */
+export function updateVersionsQuery(): Params<'update.available_versions'> {
+	return [];
+}
+
 /** One pool as the ZFS page reads it (id, state, scan, autotrim and the vdev tree with guids), read fresh before the pool is changed. */
 export function poolEditQuery(name: string): Params<'pool.query'> {
 	return [[['name', '=', name]], { select: [...ZFS_POOL_FIELDS] }];

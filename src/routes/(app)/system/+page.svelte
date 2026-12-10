@@ -54,6 +54,24 @@
 		await refresh();
 	}
 
+	// --- installing the TrueNAS update on offer: a confirmation with the version typed, then a job. It never restarts the server. ---
+	let updateAsk = $state(false);
+	let updateTyped = $state('');
+	let updateNote = $state<{ ok: boolean; text: string } | null>(null);
+
+	async function installUpdate(version: string): Promise<void> {
+		busy = true;
+		updateNote = null;
+		const r = await postJson('/api/system/update', { version, confirm: updateTyped.trim() });
+		busy = false;
+		if (r.ok) {
+			updateAsk = false;
+			updateTyped = '';
+			updateNote = { ok: true, text: `Installing ${version}. It runs in the background (watch the job tray) and can take a while. The server is not restarted: restart it in TrueNAS when it suits.` };
+			setTimeout(() => void refresh(), 5000);
+		} else updateNote = { ok: false, text: r.message };
+	}
+
 	async function refresh(): Promise<void> {
 		loading = true;
 		try {
@@ -76,7 +94,7 @@
 <header class="page-head">
 	<div>
 		<h1>System</h1>
-		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB and NFS can be started, stopped and restarted, and set to start at boot or not; everything else is read-only.</p>
+		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB and NFS can be started, stopped and restarted, and set to start at boot or not, and the TrueNAS update on offer can be installed (no restart); everything else is read-only.</p>
 	</div>
 	<div class="actions">
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
@@ -226,7 +244,29 @@
 				<dt>Checks by itself</dt>
 				<dd>{system.update.checksAutomatically === null ? '–' : system.update.checksAutomatically ? 'Yes' : 'No'}</dd>
 			</dl>
-			<p class="muted small">Remora only reads the update status. Installing an update is done in TrueNAS.</p>
+			{#if canWrite && system.update.newVersion && system.update.code === 'NORMAL'}
+				{#if !updateAsk}
+					<div class="row"><button type="button" onclick={() => ((updateAsk = true), (updateTyped = ''), (updateNote = null))} disabled={busy}>Install {system.update.newVersion}…</button></div>
+				{:else}
+					<div class="confirm" role="alertdialog" aria-label="Confirm installing the update">
+						<p>
+							Install <strong>{system.update.newVersion}</strong> on this server? TrueNAS downloads it and installs it into a new boot environment, which can take many minutes. The server <strong>keeps running the current version and is not restarted</strong>: the update takes effect at the next restart, which you do in TrueNAS. A restart stops NFS and SMB for a few minutes, including the cluster's storage.
+						</p>
+						<label class="field">
+							<span class="small">Type the version to confirm.</span>
+							<input bind:value={updateTyped} autocomplete="off" spellcheck="false" placeholder={system.update.newVersion} aria-label="Type the version to confirm" />
+						</label>
+						<div class="row">
+							<button type="button" onclick={() => installUpdate(system.update!.newVersion!)} disabled={busy || updateTyped.trim() !== system.update.newVersion}>{busy ? 'Starting…' : 'Install the update'}</button>
+							<button type="button" onclick={() => (updateAsk = false)} disabled={busy}>Cancel</button>
+						</div>
+					</div>
+				{/if}
+			{:else if system.update.code === 'REBOOT_REQUIRED'}
+				<p class="small">An update is installed and waits for a restart. Restart in TrueNAS when it suits: NFS and SMB stop for a few minutes.</p>
+			{/if}
+			{#if updateNote}<p class="small {updateNote.ok ? 'muted' : 'err'}" role="status">{updateNote.text}</p>{/if}
+			<p class="muted small">{canWrite ? 'Remora installs the update TrueNAS offers; it never restarts the server and never changes the update train.' : 'Remora only reads the update status here.'}</p>
 		{:else}
 			<p class="muted">TrueNAS did not report its update status.</p>
 		{/if}
