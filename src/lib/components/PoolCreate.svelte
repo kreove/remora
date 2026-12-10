@@ -146,9 +146,9 @@
 			</div>
 		{/if}
 
-		{#each problems as p (p)}<p class="err small" role="alert">{p}</p>{/each}
+		{#each problems as p, i (i)}<p class="err small" role="alert">{p}</p>{/each}
 		{#if check.problems.length === 0 && !splitError}
-			{#each check.warnings as w (w)}<p class="warn-text small" role="status">⚠ {w}</p>{/each}
+			{#each check.warnings as w, i (i)}<p class="warn-text small" role="status">⚠ {w}</p>{/each}
 		{/if}
 
 		{#if type === 'STRIPE'}

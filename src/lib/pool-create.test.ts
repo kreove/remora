@@ -57,6 +57,14 @@ describe('checkDraft', () => {
 		expect(checkDraft(draft({ type: 'MIRROR', groups: [['sda']] }), free).problems.join(' ')).toMatch(/Mirror needs at least 2/);
 		expect(checkDraft(draft({ type: 'RAIDZ3', groups: [['sda', 'sdb', 'sdc', 'sdd']] }), free).problems.join(' ')).toMatch(/needs at least 5/);
 	});
+	it('lists each problem once, however many groups have it (one disk per mirror group gave the same line for every group)', () => {
+		const c = checkDraft(draft({ type: 'MIRROR', groups: [['sda'], ['sdb'], ['sdc']] }), free);
+		expect(c.problems).toHaveLength(new Set(c.problems).size);
+		expect(c.problems.filter((p) => /needs at least 2/.test(p))).toHaveLength(1);
+		const twice = checkDraft(draft({ type: 'MIRROR', groups: [['sda', 'sdb'], ['sda', 'sdb']] }), free);
+		expect(twice.problems).toHaveLength(new Set(twice.problems).size);
+	});
+
 	it('refuses no disks, unequal groups, a disk twice and a disk TrueNAS did not offer', () => {
 		expect(checkDraft(draft({ groups: [] }), free).problems.join(' ')).toMatch(/at least one disk/);
 		expect(checkDraft(draft({ type: 'MIRROR', groups: [['sda', 'sdb'], ['sdc', 'sdd', 'sde']] }), free).problems.join(' ')).toMatch(/same number of disks/);

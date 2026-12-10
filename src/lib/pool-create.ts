@@ -119,7 +119,7 @@ export function checkDraft(draft: PoolDraft, free: readonly FreeDisk[], takenNam
 	if (layout) {
 		if (draft.type === 'STRIPE' && draft.groups.length > 1) problems.push('A stripe is one group of disks.');
 		for (const group of draft.groups) {
-			if (group.length < layout.min) problems.push(`${layout.label} needs at least ${layout.min} disk${layout.min === 1 ? '' : 's'} in each group (this one has ${group.length}).`);
+			if (group.length < layout.min) problems.push(`${layout.label} needs at least ${layout.min} disk${layout.min === 1 ? '' : 's'} in each group (a group has ${group.length}).`);
 		}
 		const widths = new Set(draft.groups.map((g) => g.length));
 		if (widths.size > 1) problems.push('Every group must have the same number of disks.');
@@ -146,7 +146,8 @@ export function checkDraft(draft: PoolDraft, free: readonly FreeDisk[], takenNam
 	}
 
 	const usableBytes = problems.length || !layout ? null : draft.groups.reduce((sum, g) => sum + groupUsable(draft.type, g.map((n) => byName.get(n)!.size)), 0);
-	return { problems, warnings: [...new Set(warnings)], rawBytes, usableBytes };
+	// each line once: the same problem in several groups is one problem (the form lists them, and a repeated line is a repeated list key)
+	return { problems: [...new Set(problems)], warnings: [...new Set(warnings)], rawBytes, usableBytes };
 }
 
 /** Splits picked disks into groups of `width`, smallest first so each group's disks are as alike as possible. Null when they don't divide evenly. */
