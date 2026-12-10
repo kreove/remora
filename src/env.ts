@@ -65,7 +65,7 @@ export const variables = defineEnvVars({
 	REMORA_FILES_ROOT: {
 		schema: optional,
 		description:
-			'Folder the Files page browses and changes (in the cluster, NFS mounts of the datasets, mirroring /mnt). Unset: no Files page. Admins only.'
+			'Folder the Files page browses and changes (in the cluster, NFS mounts of the datasets, mirroring /mnt). For a server added on the Servers page the folder is the same path with -<id> added (/files-nas2), with one folder per pool inside. Unset: no Files page. Admins only.'
 	},
 	REMORA_FILES_MOUNTS_ONLY: {
 		schema: optional,

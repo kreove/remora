@@ -42,6 +42,22 @@ describe('file changes are audited', () => {
 		]);
 	});
 
+	it('puts the server on every entry of a server other than the primary: changes, previews and downloads', async () => {
+		const other = new FileOps(await FileStore.open(dir), 'file02');
+		await writeFile(path.join(dir, 'pool/media/a.txt'), 'x');
+		await other.remove(actor, ['/pool/media/a.txt']);
+		other.notePreview(actor, '/pool/media/b.txt');
+		other.noteDownload(actor, '/pool/media/b.txt');
+		expect(audit.map((e) => [e.method, (e as { server?: string }).server])).toEqual([['files.delete', 'file02'], ['files.delete', 'file02'], ['files.preview', 'file02'], ['files.download', 'file02']]);
+	});
+
+	it('leaves the server off the entries of the primary', async () => {
+		await writeFile(path.join(dir, 'pool/media/a.txt'), 'x');
+		await ops.remove(actor, ['/pool/media/a.txt']);
+		ops.noteDownload(actor, '/pool/media/a.txt');
+		expect(audit.every((e) => !('server' in e))).toBe(true);
+	});
+
 	it('records a failed change with its reason', async () => {
 		await expect(ops.remove(actor, ['/pool/media/missing.txt'])).rejects.toThrow(/does not exist/);
 		expect(audit.map((e) => e.outcome)).toEqual(['requested', 'failed']);

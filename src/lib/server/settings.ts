@@ -43,13 +43,16 @@ export class SettingsStore {
 	#writable: WritableRule[] = [];
 	#problem: string | null = null;
 	#chain: Promise<unknown> = Promise.resolve();
+	/** The server whose writable list this is (put on the audit entries); none for the primary server. */
+	readonly #server: string | undefined;
 
-	private constructor(file: string) {
+	private constructor(file: string, server?: string) {
 		this.file = file;
+		this.#server = server;
 	}
 
-	static async open(file: string, seed: string | undefined, log: (message: string) => void = () => {}): Promise<SettingsStore> {
-		const store = new SettingsStore(path.resolve(file));
+	static async open(file: string, seed: string | undefined, log: (message: string) => void = () => {}, server?: string): Promise<SettingsStore> {
+		const store = new SettingsStore(path.resolve(file), server);
 		let text: string | null = null;
 		try {
 			text = await readFile(store.file, 'utf8');
@@ -110,7 +113,7 @@ export class SettingsStore {
 		const run = this.#chain.then(async () => {
 			if (this.#problem) throw new SettingsError(`Not changed: ${this.#problem}`);
 			const target = describeWritableChange(this.#writable, next);
-			const base = { user: actor, method: 'remora.settings', action: 'change writable datasets', target };
+			const base = { user: actor, method: 'remora.settings', action: 'change writable datasets', target, ...(this.#server ? { server: this.#server } : {}) };
 			try {
 				audit({ ...base, outcome: 'requested' });
 			} catch (err) {

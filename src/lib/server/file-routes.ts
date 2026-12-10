@@ -3,14 +3,16 @@ import { error, json, type RequestEvent } from '@sveltejs/kit';
 import { MAX_ITEMS, normalizePath, PathError } from '../files.ts';
 import type { Conflict } from './files.ts';
 import { FileError } from './files.ts';
-import { getFiles, primaryOnly } from './instance.ts';
+import { currentServerId } from './context.ts';
+import { filesRootFor, getFiles } from './instance.ts';
 import type { FileOps } from './file-ops.ts';
 
 export async function filesOr503(): Promise<FileOps> {
-	const other = primaryOnly();
-	if (other) error(404, other);
 	const ops = await getFiles();
-	if (!ops) error(503, 'The Files page is not set up: REMORA_FILES_ROOT is not set, or the folder can not be opened.');
+	if (!ops) {
+		const root = filesRootFor(currentServerId());
+		error(503, root && currentServerId() !== 'primary' ? 'The file browser is not set up for this server: its datasets are not mounted in the Remora pod (the folder ' + root + ' is missing). The Files page shows what to add to the deployment.' : 'The Files page is not set up: REMORA_FILES_ROOT is not set, or the folder can not be opened.');
+	}
 	return ops;
 }
 

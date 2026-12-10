@@ -8,7 +8,7 @@
 import { error, json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getServices, getSettings, primaryOnly } from '#lib/server/instance.ts';
+import { getServices, getSettings } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
 import { SettingsError } from '#lib/server/settings.ts';
 import { datasetKey, withRule } from '#lib/writable.ts';
@@ -16,16 +16,12 @@ import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
 	requireAdmin(event);
-	const other = primaryOnly();
-	if (other) error(404, other);
 	const settings = await getSettings();
 	return json({ configured: settings !== null, problem: settings?.problem ?? null, rules: settings?.writable ?? [] }, { headers: { 'cache-control': 'no-store' } });
 };
 
 export const POST: RequestHandler = async (event) => {
 	const actor = requireWriteAccess(event);
-	const other = primaryOnly();
-	if (other) error(404, other);
 	const settings = await getSettings();
 	if (!settings) error(409, 'The writable list is not set up on this Remora (REMORA_SETTINGS_FILE).');
 	let body: Record<string, unknown>;

@@ -31,9 +31,12 @@ export function describeItems(paths: string[]): string {
 
 export class FileOps {
 	readonly #store: FileStore;
+	/** The server whose datasets these files are (put on every audit entry); none for the primary server. */
+	readonly #server: Pick<AuditEntry, 'server'>;
 
-	constructor(store: FileStore) {
+	constructor(store: FileStore, server?: string) {
 		this.#store = store;
+		this.#server = server ? { server } : {};
 	}
 
 	get store(): FileStore {
@@ -41,7 +44,7 @@ export class FileOps {
 	}
 
 	async #run<T>(actor: Actor, method: string, action: string, target: string, fn: () => Promise<T>): Promise<T> {
-		const base = { user: actor, method, action, target };
+		const base = { user: actor, method, action, target, ...this.#server };
 		const log = auditStatus();
 		if (log.error) {
 			record({ ...base, outcome: 'refused', error: `audit log can't be written (${log.error})` });
@@ -100,11 +103,11 @@ export class FileOps {
 		if (now - (this.#previewed.get(key) ?? 0) < 10 * 60_000) return;
 		this.#previewed.set(key, now);
 		if (this.#previewed.size > 5000) for (const [k, at] of this.#previewed) if (now - at > 10 * 60_000) this.#previewed.delete(k);
-		record({ user: actor, method: 'files.preview', action: 'preview', target: path, outcome: 'ok' });
+		record({ user: actor, method: 'files.preview', action: 'preview', target: path, outcome: 'ok', ...this.#server });
 	}
 
 	/** A download is a read, so it never blocks on the audit log; it is recorded when it can be. */
 	noteDownload(actor: Actor, path: string): void {
-		record({ user: actor, method: 'files.download', action: 'download', target: path, outcome: 'ok' });
+		record({ user: actor, method: 'files.download', action: 'download', target: path, outcome: 'ok', ...this.#server });
 	}
 }

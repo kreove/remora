@@ -74,6 +74,16 @@ describe('settings store', () => {
 		expect(s.writable).toHaveLength(2);
 	});
 
+	it('puts the server on the audit entries of a server other than the primary, and leaves it off for the primary', async () => {
+		const other = await SettingsStore.open(path.join(dir, 'other.json'), undefined, undefined, 'file02');
+		await other.setWritable(actor, [{ dataset: 'tank/media', children: false }]);
+		expect(audit.map((l) => JSON.parse(l.slice(8)).server)).toEqual(['file02', 'file02']);
+		audit.length = 0;
+		const first = await SettingsStore.open(file, undefined);
+		await first.setWritable(actor, [{ dataset: 'vault/media', children: false }]);
+		expect(audit.join(' | ')).not.toContain('"server"');
+	});
+
 	it('does not change anything when the audit entry cannot be written', async () => {
 		const s = await SettingsStore.open(file, 'minivault/downloads');
 		setAuditSink(() => {

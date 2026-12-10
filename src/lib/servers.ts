@@ -97,12 +97,11 @@ export interface ServersView {
 
 /**
  * Where to land when switching to another server from the page at `path` (without the server prefix): the same section, since a
- * deeper address (an app's install form, a snapshot's dataset) may not exist there, and not the Files page, which only exists for
- * the primary server.
+ * deeper address (an app's install form, a snapshot's dataset) may not exist there.
  */
 export function pathAfterSwitch(path: string): string {
 	const top = `/${path.split('?')[0]!.split('#')[0]!.split('/')[1] ?? ''}`;
-	return top === '/files' ? '/' : top;
+	return top;
 }
 
 export interface KeyReport {

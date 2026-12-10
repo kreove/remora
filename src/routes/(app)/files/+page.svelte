@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mountSnippet } from '#lib/files-mounts.ts';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
@@ -248,8 +249,10 @@
 {#if !data.configured}
 	<h1>Files</h1>
 	<div class="panel notice">
-		{#if data.otherServer}
-			<p>The file browser works on the datasets of the primary server, which Remora has mounted over NFS. It does not exist for this server. Switch to the primary server to use it.</p>
+		{#if data.help}
+			<p>The file browser works on NFS mounts in Remora's pod, and the datasets of this server are not mounted there yet (the pod can't mount NFS itself, so they go in the deployment, as the first server's do). Add its pools to the Deployment, with <code>{data.help.root}</code> as their folder, and deploy:</p>
+			<pre class="snippet">{mountSnippet(data.help)}</pre>
+			<p class="muted small">Then each dataset needs an NFS export for the cluster nodes: the dataset editor has a "Create read-only export" button for that. Use the server's address as the cluster nodes reach it. A pool you never want to change from here can be mounted with <code>readOnly: true</code>; which datasets may change is the writable list in the dataset editor, as for the first server.</p>
 		{:else}
 			<p>The file browser is not set up. Set <code>REMORA_FILES_ROOT</code> to the folder that holds the mounted datasets (see the README), then restart Remora.</p>
 		{/if}
@@ -444,6 +447,15 @@
 {/if}
 
 <style>
+	.snippet {
+		background: var(--panel-2);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 0.7rem 0.9rem;
+		overflow-x: auto;
+		font-size: 0.82rem;
+		user-select: all;
+	}
 	.explorer {
 		display: flex;
 		flex-direction: column;

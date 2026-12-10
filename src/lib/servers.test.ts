@@ -81,7 +81,8 @@ describe('pathAfterSwitch', () => {
 		expect(pathAfterSwitch('/')).toBe('/');
 		expect(pathAfterSwitch('/fleet')).toBe('/fleet');
 	});
-	it('does not follow to the Files page, which only the primary server has', () => {
-		expect(pathAfterSwitch('/files')).toBe('/');
+	it('keeps the Files page, which every server has', () => {
+		expect(pathAfterSwitch('/files')).toBe('/files');
+		expect(pathAfterSwitch('/files?path=/tank/media')).toBe('/files');
 	});
 });

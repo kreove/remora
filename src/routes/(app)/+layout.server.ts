@@ -1,7 +1,7 @@
 import { NAV_COOKIE, parseCollapsed } from '#lib/nav.ts';
 import { currentServerId } from '#lib/server/context.ts';
 import { buildFleet } from '#lib/server/fleet.ts';
-import { getAuth, getFiles, getHub, listServers, secretExpiresAt } from '#lib/server/instance.ts';
+import { filesConfigured, getAuth, getHub, listServers, secretExpiresAt } from '#lib/server/instance.ts';
 import type { LayoutServerLoad } from './$types';
 
 /** The first paint already has live data; the event stream takes over in the browser. */
@@ -9,7 +9,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 	const auth = getAuth();
 	const hub = await getHub();
 	const user = locals.user;
-	const filesEnabled = Boolean(user?.isAdmin) && (await getFiles()) !== null;
+	// The Files entry is there for every server once the file browser is set up at all; a server whose datasets are not mounted yet gets a page that says what to add.
+	const filesEnabled = Boolean(user?.isAdmin) && filesConfigured();
 	return {
 		filesEnabled,
 		// Which TrueNAS server this page is for, all the servers, and how each is doing (the first paint; the layout keeps it fresh).

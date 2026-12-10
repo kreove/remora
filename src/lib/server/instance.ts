@@ -27,6 +27,7 @@ import {
 	TRUENAS_WRITE_API_KEY
 } from '$app/env/private';
 import { dev } from '$app/env';
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
 import { PRIMARY_ID, type ServerInfo } from '../servers.ts';
@@ -200,7 +201,7 @@ const AUTH_KEY = Symbol.for('remora.auth');
 const FILES_KEY = Symbol.for('remora.files');
 const SETTINGS_KEY = Symbol.for('remora.settings');
 const NOTIFY_KEY = Symbol.for('remora.notify');
-type Global = typeof globalThis & { [KEY]?: Promise<Registry>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Promise<FileOps | null>; [SETTINGS_KEY]?: Promise<SettingsStore | null>; [NOTIFY_KEY]?: Promise<NotifyHandle | null> };
+type Global = typeof globalThis & { [KEY]?: Promise<Registry>; [AUTH_KEY]?: AuthService; [FILES_KEY]?: Map<string, Promise<FileOps | null>>; [SETTINGS_KEY]?: Map<string, Promise<SettingsStore | null>>; [NOTIFY_KEY]?: Promise<NotifyHandle | null> };
 
 async function stopServices(services: Promise<Services>): Promise<void> {
 	const s = await services;
@@ -266,14 +267,6 @@ export async function getServicesFor(id: string): Promise<Services> {
 	const entry = (await getRegistry()).entries.get(id);
 	if (!entry) throw new UnknownServer(`There is no server "${id}".`);
 	return entry.services;
-}
-
-/**
- * The Files page, its writable list and the read-only NFS exports exist only for the primary server (they work through NFS mounts of
- * that server's datasets). Answers with a reason when the current request is for another server, else null.
- */
-export function primaryOnly(): string | null {
-	return currentServerId() === PRIMARY_ID ? null : 'This exists only for the primary server: the Files page works through NFS mounts of its datasets.';
 }
 
 /** Whether a server with this id exists right now. */
@@ -409,53 +402,90 @@ export function getAuth(): AuthService {
 	return g[AUTH_KEY];
 }
 
-/**
- * Remora's settings (the writable-datasets list), or null when REMORA_SETTINGS_FILE is not set: then the mounts alone
- * decide what the Files page may change.
- */
-export function getSettings(): Promise<SettingsStore | null> {
-	const g = globalThis as Global;
-	g[SETTINGS_KEY] ??= (async () => {
-		if (!REMORA_SETTINGS_FILE) return null;
-		try {
-			return await SettingsStore.open(REMORA_SETTINGS_FILE, REMORA_FILES_WRITABLE_SEED, log);
-		} catch (err) {
-			consoleLogger.error(`settings file ${REMORA_SETTINGS_FILE}: ${(err as Error).message}. Nothing will be writable on the Files page.`);
-			return null;
-		}
-	})();
-	return g[SETTINGS_KEY];
+/** Where a server's writable list is kept: the primary's in REMORA_SETTINGS_FILE, the others' beside it (`settings-<id>.json`). */
+function settingsFileFor(id: string): string | null {
+	if (!REMORA_SETTINGS_FILE) return null;
+	return id === PRIMARY_ID ? REMORA_SETTINGS_FILE : join(dirname(REMORA_SETTINGS_FILE), `settings-${id}.json`);
 }
 
 /**
- * The file operations, or null when REMORA_FILES_ROOT is not set (or can't be opened; the reason is in `filesProblem`). The Files page
- * works on NFS mounts of the primary server's datasets, so for any other server there are no file operations.
+ * The writable-datasets list of the server the current request is for, or null when REMORA_SETTINGS_FILE is not set: then the mounts
+ * alone decide what the Files page may change. Each server has its own list (a dataset name means something different on each).
+ */
+export function getSettings(): Promise<SettingsStore | null> {
+	const id = currentServerId();
+	const g = globalThis as Global;
+	const all = (g[SETTINGS_KEY] ??= new Map<string, Promise<SettingsStore | null>>());
+	let one = all.get(id);
+	if (!one) {
+		one = (async () => {
+			const file = settingsFileFor(id);
+			if (!file) return null;
+			try {
+				// the first-start seed is for the primary server only: it names file03's datasets
+				return await SettingsStore.open(file, id === PRIMARY_ID ? REMORA_FILES_WRITABLE_SEED : undefined, log, id === PRIMARY_ID ? undefined : id);
+			} catch (err) {
+				consoleLogger.error(`settings file ${file}: ${(err as Error).message}. Nothing will be writable on the Files page${id === PRIMARY_ID ? '' : ` of ${id}`}.`);
+				return null;
+			}
+		})();
+		all.set(id, one);
+	}
+	return one;
+}
+
+/**
+ * The folder of NFS mounts the Files page works on for a server. The primary's is REMORA_FILES_ROOT; another server's is the same path
+ * with `-<id>` added (`/files` and `/files-file02`): the pod can't mount NFS itself, so each server's pools are mounted there as volumes
+ * of the deployment, exactly as the primary's are. Null when REMORA_FILES_ROOT is not set at all.
+ */
+export function filesRootFor(id: string): string | null {
+	if (!REMORA_FILES_ROOT) return null;
+	return id === PRIMARY_ID ? REMORA_FILES_ROOT : `${REMORA_FILES_ROOT.replace(/[\\/]+$/, '')}-${id}`;
+}
+
+/** Whether the file browser is set up at all (REMORA_FILES_ROOT): it then exists for every server, whether or not that server's datasets are mounted yet. */
+export function filesConfigured(): boolean {
+	return !!REMORA_FILES_ROOT;
+}
+
+/**
+ * The file operations for the server the current request is for, or null when REMORA_FILES_ROOT is not set or the folder for this server is
+ * not there (a server's datasets have to be mounted in the pod first). Each server has its own store, writable list and audit stamp.
  */
 export function getFiles(): Promise<FileOps | null> {
-	if (currentServerId() !== PRIMARY_ID) return Promise.resolve(null);
+	const id = currentServerId();
 	const g = globalThis as Global;
-	g[FILES_KEY] ??= (async () => {
-		if (!REMORA_FILES_ROOT) return null;
-		try {
-			const mountsOnly = ['1', 'true', 'yes'].includes((REMORA_FILES_MOUNTS_ONLY ?? '').toLowerCase());
-			const settings = await getSettings();
-			// With a settings file the list decides; a settings file that is set but unusable means nothing is writable.
-			const settingsWanted = !!REMORA_SETTINGS_FILE;
-			let store: FileStore | undefined;
-			store = await FileStore.open(REMORA_FILES_ROOT, {
-				mountsOnly,
-				...(settingsWanted
-					? { writePolicy: async (rel: string) => (settings ? checkWritable(settings.writable, rel, (r) => store!.isMountPoint(r)) : 'Nothing is writable: the settings file could not be opened.') }
-					: {})
-			});
-			log(`files root: ${store.root}${mountsOnly ? ' (writes only inside mounted datasets)' : ''}${settingsWanted ? ' (writes only to datasets on the writable list)' : ''}`);
-			return new FileOps(store);
-		} catch (err) {
-			consoleLogger.error(`files root ${REMORA_FILES_ROOT}: ${(err as Error).message}. The Files page is off.`);
-			return null;
-		}
-	})();
-	return g[FILES_KEY];
+	const all = (g[FILES_KEY] ??= new Map<string, Promise<FileOps | null>>());
+	let one = all.get(id);
+	if (!one) {
+		one = (async () => {
+			const root = filesRootFor(id);
+			if (!root) return null;
+			// a server whose pools are not mounted yet has no folder: that is not an error, the Files page says what to add
+			if (id !== PRIMARY_ID && !existsSync(root)) return null;
+			try {
+				const mountsOnly = ['1', 'true', 'yes'].includes((REMORA_FILES_MOUNTS_ONLY ?? '').toLowerCase());
+				const settings = await getSettings();
+				// With a settings file the list decides; a settings file that is set but unusable means nothing is writable.
+				const settingsWanted = !!REMORA_SETTINGS_FILE;
+				let store: FileStore | undefined;
+				store = await FileStore.open(root, {
+					mountsOnly,
+					...(settingsWanted
+						? { writePolicy: async (rel: string) => (settings ? checkWritable(settings.writable, rel, (r) => store!.isMountPoint(r)) : 'Nothing is writable: the settings file could not be opened.') }
+						: {})
+				});
+				log(`${id === PRIMARY_ID ? '' : `[${id}] `}files root: ${store.root}${mountsOnly ? ' (writes only inside mounted datasets)' : ''}${settingsWanted ? ' (writes only to datasets on the writable list)' : ''}`);
+				return new FileOps(store, id === PRIMARY_ID ? undefined : id);
+			} catch (err) {
+				consoleLogger.error(`files root ${root}: ${(err as Error).message}. The Files page is off${id === PRIMARY_ID ? '' : ` for ${id}`}.`);
+				return null;
+			}
+		})();
+		all.set(id, one);
+	}
+	return one;
 }
 
 /** What a read-only export made from the dataset editor allows. */

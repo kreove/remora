@@ -4,6 +4,7 @@
  * Every change goes to the server, which checks sign-in, rights and paths again.
  */
 import { type FileEntry, type FileListing, isInside, joinPath, normalizePath, numberedName, parentPath, sortEntries, type SortKey } from './files.ts';
+import { href } from './href.ts';
 import { postJson } from './write.ts';
 
 export interface UploadItem {
@@ -331,17 +332,18 @@ export class FilesModel {
 	}
 
 	downloadUrl(name: string, inline = false): string {
-		return `/api/files/download?path=${encodeURIComponent(this.pathOf(name))}${inline ? '&inline=1' : ''}`;
+		// links, images and players are not `fetch` calls, so the server of the page is put in the address here
+		return href(`/api/files/download?path=${encodeURIComponent(this.pathOf(name))}${inline ? '&inline=1' : ''}`);
 	}
 
 	/** A file for the preview pane: shown inside the page (images, audio, video) or read as text. Never saved from here. */
 	previewUrl(name: string): string {
-		return `/api/files/download?path=${encodeURIComponent(this.pathOf(name))}&preview=1`;
+		return href(`/api/files/download?path=${encodeURIComponent(this.pathOf(name))}&preview=1`);
 	}
 
 	/** One zip of items in a folder (the current one by default), downloaded by the browser as it is built. */
 	zipUrl(names: string[], dir = this.path): string {
-		return `/api/files/zip?dir=${encodeURIComponent(dir)}${names.map((n) => `&name=${encodeURIComponent(n)}`).join('')}`;
+		return href(`/api/files/zip?dir=${encodeURIComponent(dir)}${names.map((n) => `&name=${encodeURIComponent(n)}`).join('')}`);
 	}
 
 	// ----- uploads -----
@@ -422,7 +424,8 @@ export class FilesModel {
 				item.state = 'cancelled';
 				resolve();
 			};
-			xhr.open('POST', `/api/files/upload?dir=${encodeURIComponent(item.dir)}&name=${encodeURIComponent(file.name)}&conflict=${conflict}`);
+			// XMLHttpRequest is not covered by the browser-wide prefixing of `fetch`
+			xhr.open('POST', href(`/api/files/upload?dir=${encodeURIComponent(item.dir)}&name=${encodeURIComponent(file.name)}&conflict=${conflict}`));
 			xhr.send(file);
 		});
 	}
