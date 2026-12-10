@@ -1,17 +1,37 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
+	import { auditFilterQuery, matchesAudit, NO_SERVER, OUTCOMES, type AuditFilter } from '#lib/audit-filter.ts';
 	import { formatRelative } from '#lib/format.ts';
 	import type { Tone } from '#lib/status.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	let filter = $state('');
+	let q = $state('');
+	let user = $state('');
+	let server = $state('');
+	let outcome = $state('');
+	let fromDate = $state('');
+	let toDate = $state('');
 
-	const entries = $derived.by(() => {
-		const q = filter.trim().toLowerCase();
-		if (!q) return data.entries;
-		return data.entries.filter((e) => `${e.user.name} ${e.action} ${e.target} ${e.outcome} ${e.method} ${e.server ?? ''}`.toLowerCase().includes(q));
+	// The days are the person's own: from the start of the first one to the end of the last.
+	const filter = $derived<AuditFilter>({
+		...(q.trim() ? { q: q.trim() } : {}),
+		...(user ? { user } : {}),
+		...(server ? { server } : {}),
+		...(outcome ? { outcome } : {}),
+		...(fromDate ? { from: new Date(`${fromDate}T00:00:00`).getTime() } : {}),
+		...(toDate ? { to: new Date(`${toDate}T23:59:59.999`).getTime() } : {})
 	});
+	const active = $derived(Object.keys(filter).length > 0);
+	const entries = $derived(data.entries.filter((e) => matchesAudit(e, filter)));
+	const users = $derived([...new Map(data.entries.map((e) => [e.user.id, e.user.name] as const)).entries()].sort((a, b) => a[1].localeCompare(b[1])));
+	const primaryName = $derived(data.servers.find((x) => x.primary)?.name ?? 'The first server');
+	const others = $derived(data.servers.filter((x) => !x.primary));
+	// The download covers the whole log, not only the newest entries shown here.
+	const exportHref = $derived(`/api/audit/export${active ? `?${auditFilterQuery(filter)}` : ''}`);
+	function clear(): void {
+		q = user = server = outcome = fromDate = toDate = '';
+	}
 
 	function tone(outcome: string): Tone {
 		switch (outcome) {
@@ -32,8 +52,35 @@
 
 <div class="top">
 	<h1>Audit</h1>
-	<input type="search" bind:value={filter} placeholder="Filter by user, action, object…" aria-label="Filter audit entries" />
+	<input type="search" bind:value={q} placeholder="Filter by user, action, object…" aria-label="Filter audit entries" />
 	<button type="button" onclick={() => invalidate('remora:audit')}>Refresh</button>
+	<a class="button" href={exportHref} download title="Every entry that matches the filters, from the whole log (not only the newest ones shown), as a CSV file. The download is recorded in the log.">Download CSV</a>
+</div>
+
+<div class="filters" role="group" aria-label="Filters">
+	<label>Who
+		<select bind:value={user}>
+			<option value="">Anyone</option>
+			{#each users as [id, name] (id)}<option value={id}>{name}</option>{/each}
+		</select>
+	</label>
+	<label>Server
+		<select bind:value={server}>
+			<option value="">All</option>
+			<option value={NO_SERVER}>{primaryName} and Remora's own settings</option>
+			{#each others as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+		</select>
+	</label>
+	<label>Outcome
+		<select bind:value={outcome}>
+			<option value="">Any</option>
+			{#each OUTCOMES as o (o)}<option value={o}>{o}</option>{/each}
+		</select>
+	</label>
+	<label>From <input type="date" bind:value={fromDate} max={toDate || undefined} /></label>
+	<label>To <input type="date" bind:value={toDate} min={fromDate || undefined} /></label>
+	{#if active}<button type="button" class="clear" onclick={clear}>Clear filters</button>{/if}
+	{#if active}<span class="muted small">{entries.length} of the newest {data.entries.length} shown match; the download searches the whole log.</span>{/if}
 </div>
 
 {#if data.status.error}
@@ -58,7 +105,7 @@
 			</span>
 		</div>
 	{:else}
-		<div class="empty">{filter ? 'No entries match.' : 'No changes recorded yet.'}</div>
+		<div class="empty">{active ? 'No entries match.' : 'No changes recorded yet.'}</div>
 	{/each}
 </div>
 
@@ -76,7 +123,31 @@
 	.top input {
 		width: min(320px, 100%);
 	}
-	.top button {
+	.top button,
+	.top .button {
+		font: inherit;
+		padding: 0.3rem 0.8rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel);
+		color: inherit;
+		cursor: pointer;
+		text-decoration: none;
+	}
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 0.7rem 1rem;
+		margin-bottom: 0.9rem;
+	}
+	.filters label {
+		display: grid;
+		gap: 0.2rem;
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+	.clear {
 		font: inherit;
 		padding: 0.3rem 0.8rem;
 		border-radius: 6px;

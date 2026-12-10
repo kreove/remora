@@ -201,23 +201,38 @@ function rotate(f: AuditFile): void {
 	f.size = 0;
 }
 
-/** Fills memory with the newest entries; skips lines that don't parse (e.g. one cut short by a crash). */
+/** The entries of one audit file, oldest first; skips lines that don't parse (e.g. one cut short by a crash). */
+function parseFile(p: string): AuditEntry[] {
+	if (!existsSync(p)) return [];
+	return readFileSync(p, 'utf8')
+		.split('\n')
+		.flatMap((l) => {
+			if (!l.trim()) return [];
+			try {
+				const e = JSON.parse(l) as AuditEntry;
+				return e && typeof e.at === 'string' && typeof e.method === 'string' && e.user && typeof e.user === 'object' ? [e] : [];
+			} catch {
+				return [];
+			}
+		});
+}
+
+/** Fills memory with the newest entries. */
 function loadEntries(path: string): void {
-	const parse = (p: string): AuditEntry[] => {
-		if (!existsSync(p)) return [];
-		return readFileSync(p, 'utf8')
-			.split('\n')
-			.flatMap((l) => {
-				if (!l.trim()) return [];
-				try {
-					const e = JSON.parse(l) as AuditEntry;
-					return e && typeof e.at === 'string' && typeof e.method === 'string' ? [e] : [];
-				} catch {
-					return [];
-				}
-			});
-	};
-	let loaded = parse(path);
-	if (loaded.length < MAX_ENTRIES) loaded = [...parse(`${path}.1`), ...loaded];
+	let loaded = parseFile(path);
+	if (loaded.length < MAX_ENTRIES) loaded = [...parseFile(`${path}.1`), ...loaded];
 	entries.push(...loaded.slice(-MAX_ENTRIES));
+}
+
+/**
+ * Every entry Remora still has, oldest first: the rotated files (audit.jsonl.10 … .1) and then the current one, one file at a time so a
+ * long log is never held in memory whole. Without a file (memory only) it is what memory holds.
+ */
+export function* auditHistory(): Generator<AuditEntry> {
+	if (!file) {
+		yield* entries;
+		return;
+	}
+	for (let i = file.keep; i >= 1; i--) yield* parseFile(`${file.path}.${i}`);
+	yield* parseFile(file.path);
 }
