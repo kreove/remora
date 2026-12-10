@@ -107,6 +107,8 @@ import type { ZfsResponse } from '../zfs.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
+import type { Glance } from '../glance.ts';
+import { toGlance } from './glance.ts';
 import { checkPin } from './truenas/version.ts';
 
 export type Listener = (message: LiveMessage) => void;
@@ -186,6 +188,7 @@ export class Hub {
 	#datasetsVersion = 0;
 	#networkCache: { at: number; value: NetworkResponse } | null = null;
 	#diskCache: { at: number; value: DiskFact[] | null } | null = null;
+	#glanceCache: { at: number; value: Glance } | null = null;
 	#quotaCache: { at: number; value: QuotaRow[] } | null = null;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
 	#snapshotTasks: SnapshotTask[] = [];
@@ -517,6 +520,37 @@ export class Hub {
 			nfsClients: system?.nfsClients ?? null,
 			problems
 		};
+	}
+
+	/**
+	 * The Overview page's digest of the newer pages (services, updates, disks, quotas, certificates, pool growth). Cached 30 seconds, so
+	 * several open tabs don't each make TrueNAS answer the System page's six calls; every part is optional and a failure is named in `problems`.
+	 */
+	async glance(now = Date.now()): Promise<Glance> {
+		if (this.#glanceCache && now - this.#glanceCache.at < 30_000) return this.#glanceCache.value;
+		const problems: string[] = [];
+		const [system, network, disks, quotas] = await Promise.all([
+			this.system().catch((err: Error) => (problems.push(`System: ${err.message}`), null)),
+			this.networkCached().catch((err: Error) => (problems.push(`Network: ${err.message}`), null)),
+			this.diskFacts().catch(() => null),
+			this.quotaRows().catch(() => null)
+		]);
+		for (const p of [...(system?.problems ?? []), ...(network?.problems ?? [])]) problems.push(p);
+		if (disks === null) problems.push('Disks: could not be read');
+		if (quotas === null) problems.push('Dataset quotas: could not be read');
+		const samples = this.#space.samples();
+		const last = samples[samples.length - 1];
+		const pools = this.#pools
+			.filter((p) => typeof p.name === 'string')
+			.map((p) => {
+				const name = p.name as string;
+				const rec = last?.pools[name];
+				const points = samples.filter((s) => s.pools[name]).map((s) => ({ t: s.t, value: s.pools[name]![0] }));
+				return { name, change7: rec ? changeOver(samples, (s) => s.pools[name]?.[0], rec[0], 7, now) : null, forecast: rec ? forecast(points, rec[1], now) : null };
+			});
+		const value = toGlance({ system, network, disks, quotas, pools, problems, now }, typeof this.#system?.version === 'string' ? this.#system.version : null);
+		this.#glanceCache = { at: now, value };
+		return value;
 	}
 
 	/**
