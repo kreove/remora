@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink, AuditUnavailable } from './audit.ts';
-import { auditSetupFailure, previewSetup, runSetup, SetupError, type OpenSession, type SetupRequest } from './server-setup.ts';
+import { auditSetupFailure, isRemoraKeyName, previewSetup, runSetup, SetupError, type OpenSession, type SetupRequest } from './server-setup.ts';
 import { isBootstrapMethod, isReadMethod, isWriteMethod, MethodNotAllowed } from './truenas/allowlist.ts';
 import { BootstrapError, BootstrapSession } from './truenas/bootstrap-session.ts';
 import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
@@ -378,6 +378,84 @@ describe('against a fake TrueNAS', () => {
 				await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect, quick).catch(() => {});
 				expect(calls('api_key.create')).toHaveLength(1);
 			});
+		});
+	});
+
+	describe('replacing the keys of a server that is already set up', () => {
+		// the state of a server set up earlier by Remora, plus a key somebody made by hand and one of another user
+		const setUpEarlier = () => {
+			existing = {
+				groups: [{ id: 50, gid: 3050, name: 'remora-readers', builtin: false }],
+				users: [{ id: 60, username: 'remora-reader', local: true, builtin: false, group: { id: 61 }, groups: [50] }],
+				privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], local_groups: [{ id: 50 }] }]
+			};
+			server.handlers.set('api_key.query', () => [
+				{ id: 11, name: 'remora-reader-20261209120000', username: 'remora-reader' },
+				{ id: 12, name: 'laptop', username: 'remora-reader' },
+				{ id: 13, name: 'remora-reader-20261209120000', username: 'truenas_admin' },
+				{ id: 14, name: 'remora-writer-20261209120000', username: 'remora-writer' },
+				{ id: 15, name: 'remora-reader-notatimestamp', username: 'remora-reader' }
+			]);
+		};
+
+		it('knows which keys are Remora-made by name, and only for its two users', () => {
+			expect(isRemoraKeyName('remora-reader-20261209120000', 'remora-reader')).toBe(true);
+			expect(isRemoraKeyName('remora-writer-20261209120000', 'remora-writer')).toBe(true);
+			expect(isRemoraKeyName('remora-writer-20261209120000', 'remora-reader')).toBe(false);
+			expect(isRemoraKeyName('remora-reader-2026120912', 'remora-reader')).toBe(false);
+			expect(isRemoraKeyName('laptop', 'remora-reader')).toBe(false);
+			expect(isRemoraKeyName('remora-reader-20261209120000', 'truenas_admin')).toBe(false);
+		});
+
+		it('lists only the keys Remora made earlier in the preview', async () => {
+			setUpEarlier();
+			const p = await previewSetup(request(), connect);
+			expect(p.oldKeys).toEqual([{ user: 'remora-reader', name: 'remora-reader-20261209120000' }, { user: 'remora-writer', name: 'remora-writer-20261209120000' }]);
+			expect(calls('api_key.delete')).toHaveLength(0);
+		});
+
+		it('makes only new keys on a server that is set up, then deletes the earlier Remora keys and nothing else', async () => {
+			setUpEarlier();
+			let saved: string | null = null;
+			const r = await runSetup({ ...request(), revokeOld: true }, actor, 'nas2', async (made) => void (saved = made.readKey), new Date('2026-12-10T10:00:00Z'), connect);
+			expect(created()).toEqual(['api_key.create']);
+			expect(saved).toBe(r.readKey);
+			// the two of Remora's own are deleted; the hand-made one, the other user's and the odd name stay
+			expect(calls('api_key.delete').map((c) => c.params[0])).toEqual([11, 14]);
+			expect(r.revoked).toEqual(['API key remora-reader-20261209120000 of remora-reader', 'API key remora-writer-20261209120000 of remora-writer']);
+			expect(r.notRevoked).toEqual([]);
+			const e = auditEntries().filter((x) => x.method === 'api_key.delete');
+			expect(e.map((x) => x.outcome)).toEqual(['requested', 'ok', 'requested', 'ok']);
+			expect(e[0]!.target).toBe('API key remora-reader-20261209120000 of remora-reader (replaced by a new one) on nas2.lan (as administrator truenas_admin)');
+		});
+
+		it('deletes nothing of the earlier keys unless asked to', async () => {
+			setUpEarlier();
+			await runSetup(request(), actor, 'nas2', async () => {}, new Date(), connect);
+			expect(calls('api_key.delete')).toHaveLength(0);
+		});
+
+		it('keeps the earlier keys when the new ones could not be saved (and removes the new ones instead)', async () => {
+			setUpEarlier();
+			const err = (await runSetup({ ...request(), revokeOld: true }, actor, 'nas2', async () => {
+				throw new Error('could not save the servers file');
+			}, new Date(), connect).catch((e) => e as SetupError)) as SetupError;
+			expect(err.message).toContain('could not save the servers file');
+			const deleted = calls('api_key.delete').map((c) => c.params[0]);
+			expect(deleted).not.toContain(11);
+			expect(deleted).not.toContain(14);
+			expect(deleted).toHaveLength(1);
+		});
+
+		it('reports an earlier key it could not delete, without undoing the replacement', async () => {
+			setUpEarlier();
+			server.handlers.set('api_key.delete', () => {
+				throw new Error('nope');
+			});
+			const r = await runSetup({ ...request(), revokeOld: true }, actor, 'nas2', async () => {}, new Date(), connect);
+			expect(r.readKey).toMatch(/key-text/);
+			expect(r.revoked).toEqual([]);
+			expect(r.notRevoked).toHaveLength(2);
 		});
 	});
 

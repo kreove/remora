@@ -54,15 +54,18 @@
 	let adminPassword = $state('');
 	let adminOtp = $state('');
 	let sets = $state<string[]>(WRITE_SETS.filter((s) => s.default).map((s) => s.id));
+	// replacing the keys of a server that is already added: also delete the keys Remora made earlier
+	let revokeOld = $state(true);
 	interface Preview {
 		plan: SetupPlan;
+		oldKeys: Array<{ user: string; name: string }>;
 		adminUser: string;
 		hostname: string | null;
 		version: string | null;
 	}
 	let preview = $state<(Preview & { key: string }) | null>(null);
 	// a preview only counts for the host, certificate, login and features it was made for
-	const previewKey = $derived(JSON.stringify([form?.host.trim(), form?.fingerprint.trim(), adminUser.trim(), sets]));
+	const previewKey = $derived(JSON.stringify([form?.id, form?.host.trim(), form?.fingerprint.trim(), adminUser.trim(), sets]));
 	const freshPreview = $derived(preview && preview.key === previewKey ? preview : null);
 	function toggleSet(id: string): void {
 		sets = sets.includes(id) ? sets.filter((x) => x !== id) : [...sets, id];
@@ -72,7 +75,9 @@
 		adminOtp = '';
 	}
 	function setupBody(f: Form) {
-		return { host: f.host, fingerprint: f.fingerprint, setup: { admin: { username: adminUser.trim(), password: adminPassword, ...(adminOtp.trim() ? { otp: adminOtp.trim() } : {}) }, writeSets: sets } };
+		const admin = { username: adminUser.trim(), password: adminPassword, ...(adminOtp.trim() ? { otp: adminOtp.trim() } : {}) };
+		// an existing server is reached with its saved host and certificate, whatever the form says
+		return f.id ? { id: f.id, setup: { admin, writeSets: sets, revokeOld } } : { host: f.host, fingerprint: f.fingerprint, setup: { admin, writeSets: sets } };
 	}
 	async function runPreview(): Promise<void> {
 		if (!form) return;
@@ -99,6 +104,13 @@
 	}
 	function openEdit(s: ServerRow): void {
 		form = { id: s.id, name: s.name, host: s.host, fingerprint: s.fingerprint, readKey: '', writeKey: '', removeWriteKey: false, hadWriteKey: s.hasWriteKey };
+		mode = 'keys';
+		adminUser = '';
+		forgetLogin();
+		preview = null;
+		revokeOld = true;
+		// a server that can change things keeps the usual features ticked; a read-only one stays read-only unless some are picked
+		sets = s.hasWriteKey ? WRITE_SETS.filter((x) => x.default).map((x) => x.id) : [];
 		reset();
 	}
 	function reset(): void {
@@ -150,6 +162,22 @@
 		busy = true;
 		error = null;
 		const f = form;
+		if (f.id && mode === 'setup') {
+			// new keys for a server that is already added, from an administrator's login; the keys never come to the browser
+			const r = await postJson<ServersView & { setup?: { created: string[]; revoked: string[]; notRevoked: string[]; warnings: string[] } }>('/api/servers', { action: 'rekey', ...setupBody(f) });
+			busy = false;
+			forgetLogin();
+			if (!r.ok) {
+				error = r.message;
+				return;
+			}
+			view = r.data;
+			const made = r.data.setup;
+			note = { ok: !made?.notRevoked.length, text: `New keys made for ${f.name}, saved, and Remora is reconnecting with them. ${made?.revoked.length ? `Deleted the earlier keys: ${made.revoked.join(', ')}. ` : ''}${made?.notRevoked.length ? `Could not delete ${made.notRevoked.join(', ')}: delete ${made.notRevoked.length === 1 ? 'it' : 'them'} in TrueNAS (Credentials, Users, API keys). ` : ''}${made?.warnings.length ? `${made.warnings.join(' ')} ` : ''}The administrator login was not kept.` };
+			form = null;
+			preview = null;
+			return;
+		}
 		if (!f.id && mode === 'setup') {
 			// add the server and let Remora create its own users and keys on it; the keys never come to the browser
 			const r = await postJson<ServersView & { setup?: { created: string[]; warnings: string[]; readUser: string | null; writeUser: string | null } }>('/api/servers', { action: 'add', name: f.name, ...setupBody(f) });
@@ -290,18 +318,21 @@
 			{/if}
 		</fieldset>
 
-		{#if !form.id}
-			<fieldset class="choice">
-				<legend class="small muted">How should Remora get its access?</legend>
+		<fieldset class="choice">
+			<legend class="small muted">{form.id ? 'API keys' : 'How should Remora get its access?'}</legend>
+			{#if form.id}
+				<label class="check"><input type="radio" bind:group={mode} value="keys" /> <span><strong>Keep the keys</strong> <span class="muted small">or paste new ones</span></span></label>
+				<label class="check"><input type="radio" bind:group={mode} value="setup" /> <span><strong>Make new keys</strong> <span class="muted small">with an administrator's login (for a lost or leaked key)</span></span></label>
+			{:else}
 				<label class="check"><input type="radio" bind:group={mode} value="setup" /> <span><strong>Set it up for me</strong> <span class="muted small">with an administrator's login on that server (recommended)</span></span></label>
 				<label class="check"><input type="radio" bind:group={mode} value="keys" /> <span><strong>I already have API keys</strong></span></label>
-			</fieldset>
-		{/if}
+			{/if}
+		</fieldset>
 
-		{#if !form.id && mode === 'setup'}
+		{#if mode === 'setup'}
 			<fieldset>
 				<legend class="small muted">Administrator login</legend>
-				<p class="muted small">Remora logs in once with this, creates its own users on the server (<code>remora-reader</code>, and <code>remora-writer</code> if you pick features below) with their groups, privileges and API keys, and logs out again. <strong>The login is used for this one request and is never stored, logged or shown again.</strong> Nothing that already exists on the server is changed or deleted.</p>
+				{#if form.id}<p class="muted small">Remora logs in once with this to make new API keys for its two users on <strong>{form.host}</strong> (the saved host and certificate are used). What already exists there is not changed. <strong>The login is used for this one request and is never stored, logged or shown again.</strong></p>{:else}<p class="muted small">Remora logs in once with this, creates its own users on the server (<code>remora-reader</code>, and <code>remora-writer</code> if you pick features below) with their groups, privileges and API keys, and logs out again. <strong>The login is used for this one request and is never stored, logged or shown again.</strong> Nothing that already exists on the server is changed or deleted.</p>{/if}
 				<div class="grid">
 					<label>User name <input bind:value={adminUser} placeholder="truenas_admin" autocomplete="off" spellcheck="false" /></label>
 					<label>Password <input type="password" bind:value={adminPassword} autocomplete="off" spellcheck="false" /></label>
@@ -311,10 +342,11 @@
 
 			<fieldset>
 				<legend class="small muted">What may Remora change on that server?</legend>
-				<p class="muted small">The read-only user is always made. Tick the features that should also work; with none ticked Remora stays read-only there. You can see exactly what will be created before anything is.</p>
+				<p class="muted small">{form.id ? 'The read-only user keeps working. Tick the features the write user is for; with none ticked Remora becomes read-only on that server.' : 'The read-only user is always made. Tick the features that should also work; with none ticked Remora stays read-only there.'} You can see exactly what will be done before anything is.</p>
 				{#each WRITE_SETS as s (s.id)}
 					<label class="check top"><input type="checkbox" checked={sets.includes(s.id)} onchange={() => toggleSet(s.id)} /> <span>{s.label}{#if s.caution}<span class="warn-text small"> ⚠ {s.caution}</span>{/if}</span></label>
 				{/each}
+				{#if form.id}<label class="check top"><input type="checkbox" bind:checked={revokeOld} /> <span>Afterwards delete the API keys Remora made earlier for these two users on that server <span class="muted small">(only keys named like <code>remora-reader-…</code> or <code>remora-writer-…</code>; a key you made by hand is never touched)</span></span></label>{/if}
 			</fieldset>
 
 			{#if freshPreview}
@@ -326,6 +358,13 @@
 						{/each}
 					</ul>
 					{#each freshPreview.plan.warnings as w (w)}<p class="warn-text small">⚠ {w}</p>{/each}
+					{#if form.id}
+						{#if freshPreview.oldKeys.length}
+							<p class="small">{revokeOld ? 'These earlier Remora keys on that server are deleted once the new ones are saved:' : 'These earlier Remora keys on that server stay valid (delete them in TrueNAS if you no longer need them):'} <span class="mono">{freshPreview.oldKeys.map((k) => k.name).join(', ')}</span></p>
+						{:else}
+							<p class="muted small">No earlier keys made by Remora were found on that server.</p>
+						{/if}
+					{/if}
 				</div>
 			{/if}
 		{:else}
@@ -355,9 +394,9 @@
 
 		<div class="buttons">
 			<button type="button" onclick={close} disabled={busy}>Cancel</button>
-			{#if !form.id && mode === 'setup'}
-				<button type="button" onclick={runPreview} disabled={busy || !form.host.trim() || !adminUser.trim() || !adminPassword}>{busy ? 'Working…' : 'Show what would be created'}</button>
-				<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || !freshPreview?.plan.ok || !adminPassword}>{busy ? 'Setting up…' : 'Create the users and add the server'}</button>
+			{#if mode === 'setup'}
+				<button type="button" onclick={runPreview} disabled={busy || !form.host.trim() || !adminUser.trim() || !adminPassword}>{busy ? 'Working…' : form.id ? 'Show what would be done' : 'Show what would be created'}</button>
+				<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || !freshPreview?.plan.ok || !adminPassword}>{busy ? 'Working…' : form.id ? 'Make new keys' : 'Create the users and add the server'}</button>
 			{:else}
 				<button type="button" onclick={runCheck} disabled={busy || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Working…' : 'Check connection'}</button>
 				<button type="submit" disabled={busy || !form.name.trim() || !form.host.trim() || (!form.id && !form.readKey)}>{busy ? 'Saving…' : form.id ? 'Save' : 'Add server'}</button>

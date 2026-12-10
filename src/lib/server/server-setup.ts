@@ -26,6 +26,16 @@ export interface SetupRequest {
 	admin: AdminLogin;
 	/** The ids of the features the write user is for (see WRITE_SETS); empty: no write user. */
 	writeSets: readonly string[];
+	/**
+	 * Replacing keys: once the new keys are saved, delete Remora's earlier API keys of its two users (see `isRemoraKeyName`). Never touches a
+	 * key that is not named the way Remora names its own.
+	 */
+	revokeOld?: boolean;
+}
+
+/** An API key of Remora's own making: `remora-reader-20261209120000` or `remora-writer-…`. A key somebody made by hand never matches. */
+export function isRemoraKeyName(name: string, user: string): boolean {
+	return (user === 'remora-reader' || user === 'remora-writer') && new RegExp(`^${user}-\\d{14}$`).test(name);
 }
 
 /** Why a setup could not be done or finished, in words for the person. `done` lists what was created before it stopped. */
@@ -38,8 +48,17 @@ export class SetupError extends Error {
 	}
 }
 
+/** An earlier API key of Remora's own making that exists on the server. */
+export interface OldKey {
+	id: number;
+	user: string;
+	name: string;
+}
+
 export interface SetupPreview {
 	plan: SetupPlan;
+	/** Remora's earlier keys of its two users: what replacing the keys can delete afterwards. */
+	oldKeys: Array<{ user: string; name: string }>;
 	/** The administrator's TrueNAS user, as the server reports it. */
 	adminUser: string;
 	hostname: string | null;
@@ -52,6 +71,9 @@ export interface SetupResult {
 	/** What was made, in order, for the audit trail and the page. */
 	created: string[];
 	plan: SetupPlan;
+	/** Earlier keys deleted after the new ones were saved, and ones that could not be (to delete in TrueNAS). */
+	revoked: string[];
+	notRevoked: string[];
 }
 
 /** Opens the administrator's session. Replaceable in tests (against a fake server on plain ws://). */
@@ -73,6 +95,16 @@ const open: OpenSession = async (req) => {
 
 const rows = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
 const idOf = (v: unknown): number | null => (typeof v === 'number' ? v : v && typeof v === 'object' && typeof (v as { id?: unknown }).id === 'number' ? (v as { id: number }).id : null);
+
+/** Remora's own earlier keys of its two users (by name: never a key somebody made by hand). Reads only; a server without any answers an empty list. */
+async function readOldKeys(s: BootstrapSession): Promise<OldKey[]> {
+	try {
+		const found = rows(await s.call('api_key.query', [[['username', 'in', [SETUP_NAMES.reader.user, SETUP_NAMES.writer.user]]], { select: ['id', 'name', 'username'] }]));
+		return found.flatMap((k) => (typeof k.id === 'number' && typeof k.name === 'string' && typeof k.username === 'string' && isRemoraKeyName(k.name, k.username) ? [{ id: k.id, user: k.username, name: k.name }] : []));
+	} catch {
+		return [];
+	}
+}
 
 /** Reads who the administrator is and which of Remora's objects already exist. Changes nothing. */
 async function readState(s: BootstrapSession): Promise<{ state: ServerState; adminUser: string; hostname: string | null; version: string | null }> {
@@ -104,7 +136,8 @@ export async function previewSetup(req: SetupRequest, connect: OpenSession = ope
 	const s = await connect(req);
 	try {
 		const r = await readState(s);
-		return { plan: planSetup(r.state, { writeSets: req.writeSets }), adminUser: r.adminUser, hostname: r.hostname, version: r.version };
+		const old = await readOldKeys(s);
+		return { plan: planSetup(r.state, { writeSets: req.writeSets }), oldKeys: old.map((k) => ({ user: k.user, name: k.name })), adminUser: r.adminUser, hostname: r.hostname, version: r.version };
 	} catch (err) {
 		throw err instanceof SetupError ? err : new SetupError(err instanceof BootstrapError ? err.message : 'Could not read the server.');
 	} finally {
@@ -112,7 +145,6 @@ export async function previewSetup(req: SetupRequest, connect: OpenSession = ope
 	}
 }
 
-/** Unique per run (to the second), so a retry does not collide with the key of an earlier try. */
 /** What TrueNAS answers when a user has just been given a privilege and it does not see it yet (or really does not have it). */
 const MEMBERSHIP_NOT_YET = /privilege role membership/i;
 
@@ -267,6 +299,8 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 				created.push(`privilege ${n.privilege}`);
 			}
 		}
+		// Remora's keys from before, to delete once the new ones are saved (read before the new ones exist, so they can't be mistaken for them)
+		const oldKeys = req.revokeOld ? await readOldKeys(s) : [];
 		// then the keys, last
 		const keys: Partial<Record<SetupWho, string>> = {};
 		for (const w of who) {
@@ -277,8 +311,26 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 			keys[w] = made.key;
 			created.push(`API key for ${n.user}`);
 		}
-		const result: SetupResult = { readKey: keys.reader!, writeKey: keys.writer ?? null, created, plan };
+		const result: SetupResult = { readKey: keys.reader!, writeKey: keys.writer ?? null, created, plan, revoked: [], notRevoked: [] };
 		await commit(result);
+		// The new keys are saved and working: the earlier ones can go. A failure here is reported, never undoes the replacement.
+		for (const k of oldKeys) {
+			const label = `API key ${k.name} of ${k.user}`;
+			const base = { user: actor, method: 'api_key.delete', action: 'delete replaced API key', target: `${label} (replaced by a new one) on ${where}`, server: serverId };
+			try {
+				audit({ ...base, outcome: 'requested' });
+				await s.call('api_key.delete', [k.id]);
+				audit({ ...base, outcome: 'ok' });
+				result.revoked.push(label);
+			} catch (err) {
+				try {
+					audit({ ...base, outcome: 'failed', error: err instanceof BootstrapError ? err.message : 'The call failed.' });
+				} catch {
+					// still on stdout
+				}
+				result.notRevoked.push(label);
+			}
+		}
 		return result;
 	} catch (err) {
 		// a key that was made but is not going to be kept must not stay valid on the server

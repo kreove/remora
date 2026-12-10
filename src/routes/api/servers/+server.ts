@@ -51,11 +51,12 @@ const fail = (message: string, status = 400) => json({ message }, { status });
  * The administrator login for setting a new server up: used for this one request and then forgotten. It is only ever read from the
  * body of a POST, never from the address, never logged, and not echoed back in any answer.
  */
-function readSetup(raw: unknown): { admin: { username: string; password: string; otp?: string }; writeSets: string[] } {
+function readSetup(raw: unknown): { admin: { username: string; password: string; otp?: string }; writeSets: string[]; revokeOld: boolean } {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ServersError("Give the administrator's user name and password.");
 	const b = raw as Record<string, unknown>;
-	const extra = Object.keys(b).filter((k) => !['admin', 'writeSets'].includes(k));
+	const extra = Object.keys(b).filter((k) => !['admin', 'writeSets', 'revokeOld'].includes(k));
 	if (extra.length) throw new ServersError(`Not accepted here: ${extra.join(', ')}.`);
+	if (b.revokeOld !== undefined && typeof b.revokeOld !== 'boolean') throw new ServersError('revokeOld must be true or false.');
 	const a = b.admin && typeof b.admin === 'object' && !Array.isArray(b.admin) ? (b.admin as Record<string, unknown>) : {};
 	const username = typeof a.username === 'string' ? a.username.trim() : '';
 	const password = typeof a.password === 'string' ? a.password : '';
@@ -65,7 +66,7 @@ function readSetup(raw: unknown): { admin: { username: string; password: string;
 	if (otp && !/^[0-9]{6,8}$/.test(otp)) throw new ServersError('The one-time code is 6 to 8 digits.');
 	const sets = Array.isArray(b.writeSets) ? b.writeSets : [];
 	if (sets.length > 20 || sets.some((x) => typeof x !== 'string' || x.length > 40)) throw new ServersError('Pick the features from the list.');
-	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[] };
+	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[], revokeOld: b.revokeOld === true };
 }
 
 /** At most this many administrator logins per Remora user in a window, so a typo loop cannot lock the TrueNAS administrator out. */
@@ -120,8 +121,11 @@ export const POST: RequestHandler = async (event) => {
 		const reserved = primaryHost() ? [primaryHost()!] : [];
 		if (action === 'setup-preview') {
 			// reads only: shows what setting up would create on that server
-			const { setup, host, fingerprint } = fields as { setup?: unknown; host?: unknown; fingerprint?: unknown };
-			const s = parseServerFields({ name: 'preview', host, fingerprint });
+			const { setup, host, fingerprint, id } = fields as { setup?: unknown; host?: unknown; fingerprint?: unknown; id?: unknown };
+			// for a server that is already added (replacing its keys) the host and certificate are the saved ones, not what the form says
+			const saved = typeof id === 'string' ? store.list().find((x) => x.id === id) : undefined;
+			if (typeof id === 'string' && !saved) return fail('That server is no longer in the list.', 409);
+			const s = parseServerFields({ name: 'preview', host: saved?.host ?? host, fingerprint: saved?.fingerprint ?? fingerprint });
 			const login = readSetup(setup);
 			if (!allowLogin(actor.id)) return fail('Too many administrator logins in a short time. Wait a few minutes: repeated wrong passwords can lock that account.', 429);
 			const request: SetupRequest = { host: s.host, fingerprint: s.fingerprint, ...login };
@@ -131,6 +135,28 @@ export const POST: RequestHandler = async (event) => {
 				if (err instanceof SetupError) auditSetupFailure(actor, null, s.host, login.admin.username, 'preview', err.message);
 				throw err;
 			}
+		}
+		if (action === 'rekey') {
+			// replace the keys of a server that is already added: new keys from an administrator's login, saved after they are tried
+			const id = typeof fields.id === 'string' ? fields.id : '';
+			const saved = store.list().find((x) => x.id === id);
+			if (!saved) return fail('That server is no longer in the list.', 409);
+			const login = readSetup(fields.setup);
+			if (!allowLogin(actor.id)) return fail('Too many administrator logins in a short time. Wait a few minutes: repeated wrong passwords can lock that account.', 429);
+			const seen: { check: ServerCheck | null } = { check: null };
+			const result = await runSetup({ host: saved.host, fingerprint: saved.fingerprint, ...login }, actor, saved.id, async (made) => {
+				// the new keys must work before they replace the old ones; if they do not, runSetup deletes them again
+				const check = await checkServer({ host: saved.host, fingerprint: saved.fingerprint, readKey: made.readKey, writeKey: made.writeKey });
+				seen.check = check;
+				if (!check.ok) throw new ServersError(`The new keys did not work: ${check.problem ?? 'the check failed.'}`);
+				// no feature picked and a write key before: the server becomes read-only
+				await store.update(actor, saved.id, { readKey: made.readKey, ...(made.writeKey ? { writeKey: made.writeKey } : saved.writeKey ? { writeKey: null } : {}) }, reserved);
+			}).catch((err: unknown) => {
+				if (err instanceof SetupError) auditSetupFailure(actor, saved.id, saved.host, login.admin.username, 'setup', err.message);
+				throw err;
+			});
+			const verdict = seen.check;
+			return json({ id: saved.id, ...(await view()), setup: { created: result.created, revoked: result.revoked, notRevoked: result.notRevoked, warnings: [...result.plan.warnings, ...(verdict?.warnings ?? [])], readUser: verdict?.read?.user ?? null, writeUser: verdict?.write?.user ?? null } }, { headers: NO_STORE });
 		}
 		if (action === 'add' && fields.setup !== undefined) {
 			// add a server and set Remora up on it with an administrator's login (never kept)
