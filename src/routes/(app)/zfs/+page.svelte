@@ -4,6 +4,7 @@
 	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
 	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
 	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import PoolCreate from '#lib/components/PoolCreate.svelte';
 	import ScrubScheduleEditor from '#lib/components/ScrubScheduleEditor.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -37,6 +38,19 @@
 
 	// --- the scrub schedule: when TrueNAS scrubs the pool by itself ---
 	let scheduleOpen = $state<string | null>(null);
+
+	// --- a new pool: the form reads the free disks and the server checks everything again ---
+	let creating = $state(false);
+	let createNote = $state<string | null>(null);
+	async function afterCreate(message: string): Promise<void> {
+		creating = false;
+		createNote = message;
+		// the job takes a little while: look again a few times so the new pool shows up
+		for (let i = 0; i < 8; i++) {
+			await new Promise((r) => setTimeout(r, 5000));
+			await refresh();
+		}
+	}
 
 	const scanning = $derived(!!data.zfs?.pools.some((p) => p.scan?.state === 'SCANNING'));
 	// While a scrub or resilver runs, keep its progress current.
@@ -95,13 +109,19 @@
 <header class="page-head">
 	<div>
 		<h1>ZFS</h1>
-		<p class="muted small">Pool status and settings, read from the server. Nothing here changes anything.</p>
+		<p class="muted small">Pool status and settings, read from the server.</p>
 	</div>
 	<div class="actions">
 		{#if zfs}<span class="muted small" title={formatDateTime(zfs.readAt)}>Read {formatRelative(zfs.readAt)}</span>{/if}
+		{#if canWrite && !creating}<button type="button" onclick={() => ((creating = true), (createNote = null))}>Create pool…</button>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
+
+{#if creating}
+	<PoolCreate onclose={() => (creating = false)} ondone={(m) => void afterCreate(m)} />
+{/if}
+{#if createNote}<p class="small muted" role="status">{createNote}</p>{/if}
 
 {#if data.problem}
 	<p class="panel error" role="alert">Could not read the pools: {data.problem}</p>

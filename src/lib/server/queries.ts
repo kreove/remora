@@ -177,6 +177,16 @@ export function zfsPoolsQuery(): Params<'pool.query'> {
 	return [[], { select: [...ZFS_POOL_FIELDS], order_by: ['name'] }];
 }
 
+/** Disks TrueNAS says nothing uses (the create-pool form). The answer carries serial numbers; `toFreeDisks` keeps only name, size, type and model. */
+export function unusedDisksQuery(): Params<'disk.details'> {
+	return [{ type: 'UNUSED' }];
+}
+
+/** Every pool's name and where its disks are, to check that a disk offered as free is in no pool. */
+export function poolTopologyQuery(): Params<'pool.query'> {
+	return [[], { select: ['name', 'topology'] }];
+}
+
 /** When each pool is scrubbed. */
 export function scrubTasksQuery(): Params<'pool.scrub.query'> {
 	return [[], {}];

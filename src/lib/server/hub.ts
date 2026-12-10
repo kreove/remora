@@ -6,6 +6,7 @@
 import { APP_FIELDS, JOB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from '../api/fields.ts';
 import { normalizeAcl, type AclDoc } from '../acl.ts';
 import { toEpochMs } from '../format.ts';
+import { poolNames, toFreeDisks, type FreeDisks } from './pool-create.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
 	Alert,
@@ -44,6 +45,8 @@ import {
 	poolRootsAvailableQuery,
 	poolIdQuery,
 	poolScanQuery,
+	poolTopologyQuery,
+	unusedDisksQuery,
 	reportingDataQuery,
 	reportingGraphsQuery,
 	recentJobsQuery,
@@ -591,6 +594,14 @@ export class Hub {
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
 	async scrubTarget(name: string): Promise<ScrubTarget | null> {
 		return toScrubTarget(await rpc(this.#requireClient(), 'pool.query', poolScanQuery(name)), name);
+	}
+
+	/** What the create-pool form needs, read fresh: the free disks and the names a new pool can't take. Nothing is cached: a disk may be used a second ago. */
+	async poolCreateState(): Promise<{ free: FreeDisks; taken: string[] }> {
+		const client = this.#requireClient();
+		const [unused, pools] = await Promise.all([rpc(client, 'disk.details', unusedDisksQuery()), rpc(client, 'pool.query', poolTopologyQuery())]);
+		const free = toFreeDisks(unused, pools);
+		return { free, taken: [...new Set([...poolNames(pools), ...free.marked_pools])] };
 	}
 
 	/** A pool and its scrub schedules, read fresh (before a schedule is created or changed). Null when TrueNAS has no such pool. */

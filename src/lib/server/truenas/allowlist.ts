@@ -55,6 +55,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'pool.scrub.query',
 	'disk.query',
 	'disk.temperatures',
+	// the create-pool form: which disks are free to use (type UNUSED). disk.query's own `pool` field is null for every disk on file03, so it can't tell.
+	'disk.details',
+	'pool.validate_name',
 	// the Monitoring page (reporting): which graphs exist, and their history (CPU, memory, network, disk, ARC, temperatures)
 	'reporting.netdata_graphs',
 	'reporting.netdata_get_data',
@@ -152,6 +155,10 @@ const WRITES = {
 	// scrub-schedule-writes.ts). pool.scrub.delete stays unlisted: switching a schedule off does the same job without losing it.
 	'pool.scrub.create': { job: false, action: 'create scrub schedule' },
 	'pool.scrub.update': { job: false, action: 'change scrub schedule' },
+	// Creating a pool (user's OK 2026-12-10: data groups only, free disks only, no encryption; the same POOL_WRITE role). **It erases the disks it
+	// uses.** Sent only as [{name, topology: {data: [...]}, encryption: false}] for disks read fresh and found free (pool-create.ts). A job.
+	// pool.export, pool.update, pool.replace, pool.remove, pool.detach, pool.attach, pool.offline, pool.expand and boot.scrub stay unlisted.
+	'pool.create': { job: true, action: 'create pool' },
 	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
 	// restricts them to cifs and nfs). service.update (boot setting), reload and every other service stay out.
 	'service.start': { job: false, action: 'start service' },
