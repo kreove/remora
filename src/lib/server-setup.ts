@@ -39,7 +39,7 @@ export const WRITE_SETS: readonly WriteSet[] = [
 	{ id: 'datasets', label: 'Datasets: create, edit, delete empty ones', roles: ['DATASET_WRITE', 'DATASET_DELETE'], default: true },
 	{ id: 'files', label: 'File permissions and access control lists', roles: ['FILESYSTEM_ATTRS_WRITE'], default: true },
 	{ id: 'scrub-schedule', label: 'Scrub schedules', roles: ['POOL_SCRUB_WRITE'], default: true },
-	{ id: 'scrub-control', label: 'Starting and stopping a scrub, and creating pools', roles: ['POOL_WRITE'], default: false, caution: 'Remora uses this role to start and stop scrubs and to create pools (which erases the disks it uses). TrueNAS has no narrower role for either: it also allows exporting and destroying pools and replacing disks. Remora never asks for that, but the key could.' },
+	{ id: 'scrub-control', label: 'Starting and stopping a scrub, and creating and changing pools', roles: ['POOL_WRITE'], default: false, caution: 'Remora uses this role to start and stop scrubs, to create pools and to change them (add, replace, attach and remove disks; creating and adding erase the disks they use). TrueNAS has no narrower role for any of it: it also allows exporting and destroying pools. Remora never asks for that, but the key could.' },
 	{ id: 'accounts', label: 'Sharing users and groups', roles: ['ACCOUNT_WRITE'], default: false, caution: 'This role also allows changing any user\'s password, sudo rights and API keys. Remora only creates plain sharing accounts, but the key could do more.' }
 ];
 

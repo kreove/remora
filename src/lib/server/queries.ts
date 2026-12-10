@@ -182,6 +182,11 @@ export function unusedDisksQuery(): Params<'disk.details'> {
 	return [{ type: 'UNUSED' }];
 }
 
+/** One pool as the ZFS page reads it (id, state, scan, autotrim and the vdev tree with guids), read fresh before the pool is changed. */
+export function poolEditQuery(name: string): Params<'pool.query'> {
+	return [[['name', '=', name]], { select: [...ZFS_POOL_FIELDS] }];
+}
+
 /** Every pool's name and where its disks are, to check that a disk offered as free is in no pool. */
 export function poolTopologyQuery(): Params<'pool.query'> {
 	return [[], { select: ['name', 'topology'] }];

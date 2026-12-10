@@ -7,6 +7,7 @@ import { APP_FIELDS, JOB_FIELDS, SNAPSHOT_TASK_FIELDS, SYSTEM_FIELDS } from '../
 import { normalizeAcl, type AclDoc } from '../acl.ts';
 import { toEpochMs } from '../format.ts';
 import { poolNames, toFreeDisks, type FreeDisks } from './pool-create.ts';
+import type { EditablePool } from '../pool-edit.ts';
 import { API_TYPES_GENERATED, API_VERSION } from '../api/generated/index.ts';
 import type {
 	Alert,
@@ -43,6 +44,7 @@ import {
 	poolQuery,
 	poolRootQuery,
 	poolRootsAvailableQuery,
+	poolEditQuery,
 	poolIdQuery,
 	poolScanQuery,
 	poolTopologyQuery,
@@ -602,6 +604,23 @@ export class Hub {
 		const [unused, pools] = await Promise.all([rpc(client, 'disk.details', unusedDisksQuery()), rpc(client, 'pool.query', poolTopologyQuery())]);
 		const free = toFreeDisks(unused, pools);
 		return { free, taken: [...new Set([...poolNames(pools), ...free.marked_pools])] };
+	}
+
+	/**
+	 * One pool's layout (with each disk's guid) and the free disks, read fresh before the pool is changed. Null when TrueNAS has no such pool. Nothing is
+	 * cached: a disk may have been used a second ago. `id` is what the change calls refer to the pool by.
+	 */
+	async poolEditState(name: string): Promise<{ id: number; pool: EditablePool; free: FreeDisks } | null> {
+		const client = this.#requireClient();
+		const [pools, disks, unused, all] = await Promise.all([
+			rpc(client, 'pool.query', poolEditQuery(name)),
+			rpc(client, 'disk.query', disksQuery()),
+			rpc(client, 'disk.details', unusedDisksQuery()),
+			rpc(client, 'pool.query', poolTopologyQuery())
+		]);
+		const [pool] = toZfsPools({ pools, scrubs: null, disks: toDisks(disks, null), roots: new Map() });
+		if (!pool || pool.name !== name) return null;
+		return { id: pool.id, pool, free: toFreeDisks(unused, all) };
 	}
 
 	/** A pool and its scrub schedules, read fresh (before a schedule is created or changed). Null when TrueNAS has no such pool. */

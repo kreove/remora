@@ -110,12 +110,12 @@ describe('poolCreateParams', () => {
 });
 
 describe('the allowlist', () => {
-	it('allows pool.create for writes only and disk.details and pool.validate_name for reads only; no other pool-changing method', () => {
+	it('allows pool.create for writes only and disk.details and pool.validate_name for reads only; export, expand and import stay out', () => {
 		expect(isWriteMethod('pool.create')).toBe(true);
 		expect(isReadMethod('pool.create')).toBe(false);
 		expect(isReadMethod('disk.details')).toBe(true);
 		expect(isWriteMethod('disk.details')).toBe(false);
-		for (const m of ['pool.export', 'pool.update', 'pool.replace', 'pool.remove', 'pool.detach', 'pool.attach', 'pool.offline', 'pool.expand', 'pool.import_pool', 'boot.scrub', 'disk.wipe']) {
+		for (const m of ['pool.export', 'pool.expand', 'pool.import_pool', 'boot.scrub', 'disk.wipe']) {
 			expect(isWriteMethod(m), m).toBe(false);
 		}
 	});

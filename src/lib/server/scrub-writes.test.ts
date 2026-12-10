@@ -64,10 +64,10 @@ describe('scrubBlocked', () => {
 });
 
 describe('the allowlist', () => {
-	it('lists the scrub method for writes only, and no other pool method', () => {
+	it('lists the scrub method for writes only, and keeps export, expand and the boot pool scrub out', () => {
 		expect(isWriteMethod('pool.scrub.scrub')).toBe(true);
 		expect(isReadMethod('pool.scrub.scrub')).toBe(false);
-		for (const m of ['pool.scrub', 'pool.scrub.run', 'pool.scrub.delete', 'pool.export', 'pool.update', 'pool.replace', 'pool.remove', 'pool.detach', 'pool.attach', 'pool.offline', 'pool.expand', 'boot.scrub']) {
+		for (const m of ['pool.scrub', 'pool.scrub.run', 'pool.scrub.delete', 'pool.export', 'pool.expand', 'boot.scrub']) {
 			expect(isWriteMethod(m), m).toBe(false);
 		}
 	});

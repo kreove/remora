@@ -3,8 +3,10 @@
 	import { invalidateAll } from '$app/navigation';
 	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
 	import { poolTone, usageTone, type Tone } from '#lib/status.ts';
-	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import { ashiftText, describeVdev, leaves, scanText, scrubScheduleText, VDEV_ROLES, type VdevRole, type ZfsPool, type ZfsVdev } from '#lib/zfs.ts';
+	import { vdevActions, type EditAction } from '#lib/pool-edit.ts';
 	import PoolCreate from '#lib/components/PoolCreate.svelte';
+	import PoolEdit from '#lib/components/PoolEdit.svelte';
 	import ScrubScheduleEditor from '#lib/components/ScrubScheduleEditor.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -48,6 +50,23 @@
 		// the job takes a little while: look again a few times so the new pool shows up
 		for (let i = 0; i < 8; i++) {
 			await new Promise((r) => setTimeout(r, 5000));
+			await refresh();
+		}
+	}
+
+	// --- changing an existing pool: add disks, replace, offline/online, attach/detach, remove, automatic TRIM. The form reads the free disks; the server checks everything again. ---
+	let editing = $state<{ pool: string; action: EditAction; guid?: string } | null>(null);
+	let editNote = $state<{ pool: string; text: string } | null>(null);
+	const ACTION_LABEL: Record<string, string> = { replace: 'Replace…', offline: 'Take offline…', online: 'Bring online…', attach: 'Attach disk…', detach: 'Detach…', remove: 'Remove…' };
+	function canEdit(p: ZfsPool): boolean {
+		return canWrite && (p.status === 'ONLINE' || p.status === 'DEGRADED');
+	}
+	async function afterEdit(pool: string, message: string): Promise<void> {
+		editing = null;
+		editNote = { pool, text: message };
+		// the change may be a job: look again a few times so the layout catches up
+		for (let i = 0; i < 6; i++) {
+			await new Promise((r) => setTimeout(r, 4000));
 			await refresh();
 		}
 	}
@@ -242,6 +261,18 @@
 
 			<section aria-label="Layout of {pool.name}">
 				<h3>Layout</h3>
+				{#if canEdit(pool)}
+					<p class="edit-actions">
+						<button type="button" class="link-button" onclick={() => ((editing = { pool: pool.name, action: 'add-data' }), (editNote = null))}>Add disks…</button>
+						<button type="button" class="link-button" onclick={() => ((editing = { pool: pool.name, action: 'autotrim' }), (editNote = null))}>Turn automatic TRIM {pool.autotrim === 'on' ? 'off' : 'on'}…</button>
+					</p>
+				{/if}
+				{#if editing?.pool === pool.name}
+					{#key `${editing.action}:${editing.guid ?? ''}`}
+						<PoolEdit {pool} action={editing.action} guid={editing.guid} onclose={() => (editing = null)} ondone={(m) => void afterEdit(pool.name, m)} />
+					{/key}
+				{/if}
+				{#if editNote?.pool === pool.name}<p class="small muted" role="status">{editNote.text}</p>{/if}
 				{#each VDEV_ROLES as role (role.role)}
 					{@const group = pool.groups.find((g) => g.role === role.role)}
 					{#if group}
@@ -249,11 +280,11 @@
 						<div class="scroll">
 							<table class="vdevs">
 								<thead>
-									<tr><th>Device</th><th>Disk</th><th>Size</th><th>Temp</th><th>State</th><th class="num">Read</th><th class="num">Write</th><th class="num">Checksum</th><th class="num">Read / written</th></tr>
+									<tr><th>Device</th><th>Disk</th><th>Size</th><th>Temp</th><th>State</th><th class="num">Read</th><th class="num">Write</th><th class="num">Checksum</th><th class="num">Read / written</th>{#if canEdit(pool)}<th></th>{/if}</tr>
 								</thead>
 								<tbody>
 									{#each group.vdevs as v (v.guid || v.name)}
-										{@render row(v, 0, role.role === 'data')}
+										{@render row(v, 0, role.role === 'data', pool, role.role)}
 									{/each}
 								</tbody>
 							</table>
@@ -292,7 +323,7 @@
 	{/each}
 {/if}
 
-{#snippet row(v: ZfsVdev, depth: number, top: boolean)}
+{#snippet row(v: ZfsVdev, depth: number, top: boolean, pool: ZfsPool, role: VdevRole)}
 	<tr class:group={depth === 0 && v.children.length > 0}>
 		<td style:padding-left="{0.5 + depth * 1.3}rem">
 			<span class="mono">{v.disk?.name ?? v.name}</span>
@@ -308,9 +339,18 @@
 		<td class="num" class:bad-text={v.writeErrors > 0}>{v.writeErrors}</td>
 		<td class="num" class:bad-text={v.checksumErrors > 0}>{v.checksumErrors}</td>
 		<td class="num muted">{v.bytesRead !== null ? `${formatBytes(v.bytesRead)} / ${formatBytes(v.bytesWritten)}` : ''}</td>
+		{#if canEdit(pool)}
+			<td class="row-actions">
+				{#if role !== 'spare' || depth === 0}
+					{#each vdevActions(pool, v) as a (a)}
+						<button type="button" class="link-button" onclick={() => ((editing = { pool: pool.name, action: a as EditAction, guid: v.guid }), (editNote = null))}>{ACTION_LABEL[a]}</button>
+					{/each}
+				{/if}
+			</td>
+		{/if}
 	</tr>
 	{#each v.children as c (c.guid || c.name)}
-		{@render row(c, depth + 1, top)}
+		{@render row(c, depth + 1, top, pool, role)}
 	{/each}
 {/snippet}
 
@@ -320,6 +360,16 @@
 	}
 	.scrub {
 		margin-top: 0.6rem;
+	}
+	.edit-actions {
+		margin: 0 0 0.4rem;
+	}
+	.edit-actions .link-button:first-child {
+		margin-left: 0;
+	}
+	.row-actions {
+		white-space: nowrap;
+		text-align: right;
 	}
 	.link-button {
 		all: unset;

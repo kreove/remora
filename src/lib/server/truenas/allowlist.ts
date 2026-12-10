@@ -157,8 +157,19 @@ const WRITES = {
 	'pool.scrub.update': { job: false, action: 'change scrub schedule' },
 	// Creating a pool (user's OK 2026-12-10: data groups only, free disks only, no encryption; the same POOL_WRITE role). **It erases the disks it
 	// uses.** Sent only as [{name, topology: {data: [...]}, encryption: false}] for disks read fresh and found free (pool-create.ts). A job.
-	// pool.export, pool.update, pool.replace, pool.remove, pool.detach, pool.attach, pool.offline, pool.expand and boot.scrub stay unlisted.
 	'pool.create': { job: true, action: 'create pool' },
+	// Changing an existing pool (user's OK 2026-12-10: add a group, add or remove a log, cache or spare disk, replace a disk, offline/online, attach/detach on a
+	// mirror, automatic TRIM; same POOL_WRITE role). Each is sent for a pool read fresh and only in the shapes pool-edit.ts builds: pool.update only as
+	// [id, {topology: {data | log | cache | spares}}] or [id, {autotrim}], pool.replace [id, {label, disk}], pool.attach [id, {target_vdev, new_disk}],
+	// pool.detach / pool.offline / pool.online / pool.remove [id, {label}] (never wipe, force or allow_duplicate_serials; remove only a log, cache or spare device).
+	// pool.export, pool.expand, pool.import_pool, boot.scrub and disk.wipe stay unlisted.
+	'pool.update': { job: true, action: 'change pool' },
+	'pool.replace': { job: true, action: 'replace disk' },
+	'pool.attach': { job: true, action: 'attach disk to mirror' },
+	'pool.remove': { job: true, action: 'remove pool device' },
+	'pool.detach': { job: false, action: 'detach disk from mirror' },
+	'pool.offline': { job: false, action: 'take disk offline' },
+	'pool.online': { job: false, action: 'bring disk online' },
 	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
 	// restricts them to cifs and nfs). service.update is listed too (user's OK 2026-12-10: whether SMB and NFS start at boot), only ever [cifs | nfs, {enable}] (service-writes.ts); reload and every other service stay out.
 	'service.start': { job: false, action: 'start service' },

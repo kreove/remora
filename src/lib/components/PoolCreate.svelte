@@ -89,7 +89,7 @@
 		<p class="err small" role="alert">Could not read the free disks: {loadError}</p>
 		<div class="buttons"><button type="button" onclick={onclose}>Close</button><button type="button" onclick={load}>Try again</button></div>
 	{:else if disks.length === 0}
-		<p class="small" role="status">TrueNAS lists no free disks.{#if leftOut > 0} {leftOut} disk{leftOut === 1 ? '' : 's'} carr{leftOut === 1 ? 'ies' : 'y'} a pool and {leftOut === 1 ? 'is' : 'are'} left out; clear {leftOut === 1 ? 'it' : 'them'} in TrueNAS first if you mean to reuse {leftOut === 1 ? 'it' : 'them'}.{/if}</p>
+		<p class="small" role="status">TrueNAS lists no free disks.{#if leftOut > 0}{' '}{leftOut} disk{leftOut === 1 ? '' : 's'} carr{leftOut === 1 ? 'ies' : 'y'} a pool and {leftOut === 1 ? 'is' : 'are'} left out; clear {leftOut === 1 ? 'it' : 'them'} in TrueNAS first if you mean to reuse {leftOut === 1 ? 'it' : 'them'}.{/if}</p>
 		<div class="buttons"><button type="button" onclick={onclose}>Close</button><button type="button" onclick={load}>Read again</button></div>
 	{:else}
 		<div class="row">
@@ -138,7 +138,7 @@
 			<div class="summary" role="status">
 				<p class="small">
 					{#if groups}{groups.length === 1 ? 'One group' : `${groups.length} groups`} of {effectiveWidth} disk{effectiveWidth === 1 ? '' : 's'}, {pickedDisks.length} disks in all ({sizeText(check.rawBytes)} raw).
-					{#if check.usableBytes !== null}About <strong>{sizeText(check.usableBytes)}</strong> to store data, before ZFS's own overhead.{/if}{/if}
+					{#if check.usableBytes !== null}{' '}About <strong>{sizeText(check.usableBytes)}</strong> to store data, before ZFS's own overhead.{/if}{/if}
 				</p>
 				{#if groups && groups.length > 1}
 					<ul class="small muted">{#each groups as g, i (i)}<li>Group {i + 1}: {g.join(', ')}</li>{/each}</ul>
