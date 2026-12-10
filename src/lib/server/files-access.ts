@@ -45,6 +45,8 @@ export function findExport(shares: Pick<NfsShare, 'id' | 'path' | 'enabled' | 'r
 export function describeAccess(input: {
 	detail: Pick<DatasetDetail, 'name' | 'type' | 'locked' | 'mountpoint'>;
 	filesConfigured: boolean;
+	/** This server's folder exists in the pod. */
+	folder: boolean;
 	mounted: boolean;
 	shares: Parameters<typeof findExport>[0];
 	hosts: string[];
@@ -54,6 +56,7 @@ export function describeAccess(input: {
 	const existing = blocked ? null : findExport(input.shares, mountpoint);
 	return {
 		configured: input.filesConfigured,
+		folder: input.folder,
 		blocked,
 		mounted: input.mounted,
 		export: existing,

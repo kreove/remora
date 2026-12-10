@@ -53,7 +53,12 @@ describe('what is missing', () => {
 		expect(findExport([share('/mnt/minivault/new-data', { id: 1, enabled: false }), share('/mnt/minivault/new-data', { id: 2 })], '/mnt/minivault/new-data')?.id).toBe(2);
 	});
 
-	const base = { detail: dataset, filesConfigured: true, mounted: false, shares: [], hosts: nodes };
+	const base = { detail: dataset, filesConfigured: true, folder: true, mounted: false, shares: [], hosts: nodes };
+
+	it('on a server whose pools are not mounted in the pod yet the section is still offered, with folder false', () => {
+		expect(describeAccess({ ...base, folder: false })).toMatchObject({ configured: true, folder: false, blocked: null, mounted: false, export: null, hosts: nodes });
+		expect(describeAccess({ ...base, folder: false, shares: [share('/mnt/minivault/new-data')] }).export?.id).toBe(7);
+	});
 
 	it('not exported, not mounted: offers the export and the volume', () => {
 		const a = describeAccess(base);

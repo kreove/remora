@@ -380,10 +380,15 @@
 			{#if !creating && access?.configured && !access.blocked}
 				<section class="access" aria-label="Files page">
 					<strong>Files page</strong>
+					{#if !access.folder}
+						<p class="small muted">This server's pools are not mounted in the Remora pod yet, so nothing shows on its Files page. Make the exports here, then add the pools to the Deployment (the Files page of this server prints the lines).</p>
+					{/if}
 					{#if access.mounted}
 						<p class="small">
 							Visible on the Files page{#if access.export}: NFS share {access.export.id}, {access.export.ro ? 'read-only' : 'read-write'}{/if}.
 						</p>
+					{:else if access.export && !access.folder}
+						<p class="small ok-text">Exported as NFS share {access.export.id} ({access.export.ro ? 'read-only' : 'read-write'}{access.export.enabled ? '' : ', switched off'}).</p>
 					{:else if access.export}
 						<p class="small">
 							Exported as NFS share {access.export.id} ({access.export.ro ? 'read-only' : 'read-write'}{access.export.enabled ? '' : ', switched off'}), but the Remora pod doesn't see it as its own
@@ -392,7 +397,7 @@
 						</p>
 						<div class="buttons"><button type="button" onclick={recheck} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button></div>
 					{:else}
-						<p class="small">Not on the Files page: file03 has no NFS export of this dataset for the cluster nodes. A read-only export is all it needs; there is nothing to add to the Deployment.</p>
+						<p class="small">Not on the Files page: this server has no NFS export of this dataset for the cluster nodes. A read-only export is all it needs; there is nothing to add to the Deployment.</p>
 						{#if access.hosts.length}
 							<div class="buttons">
 								<button type="button" onclick={makeExport} disabled={exporting || busy}>{exporting ? 'Exporting…' : 'Create read-only export'}</button>

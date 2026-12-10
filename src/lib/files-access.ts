@@ -25,6 +25,8 @@ export interface WritableInfo {
 export interface FilesAccess {
 	/** The Files page is set up on this Remora (REMORA_FILES_ROOT). When false nothing else matters. */
 	configured: boolean;
+	/** This server's datasets are mounted in the Remora pod at all (its folder is there). False for a server added later whose pools are not in the Deployment yet: exports can still be made, the Files page waits for the mounts. */
+	folder: boolean;
 	/** Why this dataset can't be offered to the Files page at all (system dataset, locked, no /mnt mountpoint...). */
 	blocked: string | null;
 	/** The pod has this dataset mounted: it shows up on the Files page. */
