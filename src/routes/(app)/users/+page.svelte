@@ -330,7 +330,7 @@
 		<p class="muted small">For sharing files: it has no sudo and no administrator roles.</p>
 		<div class="grid">
 			<label>Group name<input bind:value={gName} required maxlength="32" spellcheck="false" autocomplete="off" aria-label="Group name" /></label>
-			<label>GID <span class="muted">(optional)</span><input bind:value={gGid} inputmode="numeric" placeholder="next free one" aria-label="GID" /></label>
+			<label><span>GID <span class="muted">(optional)</span></span><input bind:value={gGid} inputmode="numeric" placeholder="next free one" aria-label="GID" /></label>
 		</div>
 		<label class="check"><input type="checkbox" bind:checked={gSmb} /> Can be used in SMB share permissions</label>
 		<fieldset>
@@ -363,7 +363,7 @@
 					{#each fitGroups as g (g.id)}<option value={g.id}>{g.name} (gid {g.gid})</option>{/each}
 				</select>
 			</label>
-			<label>UID <span class="muted">(optional)</span><input bind:value={fUid} inputmode="numeric" placeholder="next free one" aria-label="UID" /></label>
+			<label><span>UID <span class="muted">(optional)</span></span><input bind:value={fUid} inputmode="numeric" placeholder="next free one" aria-label="UID" /></label>
 		</div>
 		<fieldset>
 			<legend class="small muted">Also in these groups</legend>

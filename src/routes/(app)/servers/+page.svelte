@@ -336,7 +336,7 @@
 				<div class="grid">
 					<label>User name <input bind:value={adminUser} placeholder="truenas_admin" autocomplete="off" spellcheck="false" /></label>
 					<label>Password <input type="password" bind:value={adminPassword} autocomplete="off" spellcheck="false" /></label>
-					<label>One-time code <span class="muted">(only with two-factor authentication)</span> <input bind:value={adminOtp} inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" /></label>
+					<label><span>One-time code <span class="muted">(only with two-factor authentication)</span></span> <input bind:value={adminOtp} inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" /></label>
 				</div>
 			</fieldset>
 
@@ -372,7 +372,7 @@
 			<legend class="small muted">API keys</legend>
 			<p class="muted small">Create a TrueNAS user that holds only the <em>Read-Only Administrator</em> role and an API key for it; Remora checks the key when you press "Check connection".</p>
 			<label>Read key <input type="password" bind:value={form.readKey} autocomplete="off" spellcheck="false" placeholder={form.id ? 'leave empty to keep the current key' : 'required'} /></label>
-			<label>Write key <span class="muted">(optional: only if Remora should make changes on this server)</span>
+			<label><span>Write key <span class="muted">(optional: only if Remora should make changes on this server)</span></span>
 				<input type="password" bind:value={form.writeKey} autocomplete="off" spellcheck="false" placeholder={form.hadWriteKey ? 'leave empty to keep the current key' : 'empty: Remora stays read-only here'} disabled={form.removeWriteKey} />
 			</label>
 			{#if form.id && form.hadWriteKey}<label class="check"><input type="checkbox" bind:checked={form.removeWriteKey} /> Remove the write key (Remora becomes read-only on this server)</label>{/if}
