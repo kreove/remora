@@ -42,7 +42,10 @@ describe('parseUpdateInstallInput', () => {
 describe('toUpdateTarget', () => {
 	it('reads the offered version, its train from the available list, and whether a download runs', () => {
 		expect(toUpdateTarget(status(), available, '25.10.8')).toEqual({ code: 'NORMAL', newVersion: '25.10.9', train: 'TrueNAS-SCALE-Goldeye', downloading: false, current: '25.10.8' });
-		expect(toUpdateTarget(status({ update_download_progress: { percent: 40 } }), available).downloading).toBe(true);
+		expect(toUpdateTarget(status({ update_download_progress: { percent: 40, description: 'Downloading', version: '25.10.9' } }), available).downloading).toBe(true);
+		// what file02 reports once the update is downloaded: the object stays, at 100
+		expect(toUpdateTarget(status({ update_download_progress: { percent: 100, description: 'Update downloaded.', version: '25.10.9' } }), available).downloading).toBe(false);
+		expect(toUpdateTarget(status({ update_download_progress: null }), available).downloading).toBe(false);
 	});
 	it('has no train when TrueNAS does not list the version, and no version when none is offered', () => {
 		expect(toUpdateTarget(status(), [available[0]]).train).toBeNull();

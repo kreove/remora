@@ -62,8 +62,10 @@ export function toUpdateTarget(status: unknown, available: unknown, current: str
 			break;
 		}
 	}
-	const progress = s.update_download_progress;
-	return { code: text(s.code) ?? 'UNKNOWN', newVersion, train, downloading: !!progress && typeof progress === 'object', current };
+	// TrueNAS keeps this object after a download has finished (percent 100, "Update downloaded."), so only a download that has not reached 100 is running (seen on file02, 2026-12-11)
+	const progress = obj(s.update_download_progress);
+	const percent = typeof progress.percent === 'number' ? progress.percent : null;
+	return { code: text(s.code) ?? 'UNKNOWN', newVersion, train, downloading: percent !== null && percent < 100, current };
 }
 
 /** Why the update can't be installed now; null when it can. */
