@@ -645,6 +645,13 @@
 		padding-top: 0.5rem;
 		border-top: 1px solid var(--border);
 	}
+	/* the box beside its text: the general `label` rule above stacks them */
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 400;
+	}
 	.writable .sub {
 		margin-left: 1.4rem;
 	}
