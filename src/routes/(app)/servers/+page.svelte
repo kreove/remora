@@ -366,7 +366,7 @@
 				<div class="check-result {freshPreview.plan.ok ? 'ok' : 'bad'}" role="status" aria-label="What would be created">
 					<p><strong>Logged in as {freshPreview.adminUser}</strong> on {freshPreview.hostname ?? form.host}{freshPreview.version ? `, TrueNAS ${freshPreview.version}` : ''}. {freshPreview.plan.ok ? 'This is what Remora would do:' : 'Remora cannot set this server up:'}</p>
 					<ul class="steps">
-						{#each freshPreview.plan.steps as st (st.who + st.kind)}
+						{#each freshPreview.plan.steps as st (st.who + st.kind + st.name)}
 							<li class={st.action}><span class="badge {st.action === 'create' ? 'ok' : st.action === 'reuse' ? 'info' : 'bad'}">{st.action === 'create' ? 'create' : st.action === 'reuse' ? 'already there' : 'blocked'}</span> {st.detail}</li>
 						{/each}
 					</ul>

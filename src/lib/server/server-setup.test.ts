@@ -415,6 +415,25 @@ describe('against a fake TrueNAS', () => {
 			expect(sent.find((x) => x.name === 'Remora writes')!.roles).toEqual(['FULL_ADMIN']);
 			expect(sent.find((x) => x.name === 'Remora reads')!.roles).toEqual(['READONLY_ADMIN']);
 		});
+		it('on a server whose write privilege was made on an older release, adds a second one and a new key, and leaves the old one alone', async () => {
+			groupsDb.push({ id: 50, gid: 3050, name: 'remora-readers' }, { id: 51, gid: 3051, name: 'remora-writers' });
+			existing.groups = [{ id: 50, gid: 3050, name: 'remora-readers', builtin: false }, { id: 51, gid: 3051, name: 'remora-writers', builtin: false }];
+			existing.users = [
+				{ id: 60, username: 'remora-reader', local: true, builtin: false, group: { id: 60 }, groups: [50] },
+				{ id: 61, username: 'remora-writer', local: true, builtin: false, group: { id: 61 }, groups: [51] }
+			];
+			existing.privileges = [
+				{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], local_groups: [{ id: 50, name: 'remora-readers' }] },
+				{ id: 71, name: 'Remora writes', roles: ['SHARING_SMB_WRITE', 'APPS_WRITE'], local_groups: [{ id: 51, name: 'remora-writers' }] }
+			];
+			const r = await runSetup(request({ writeSets: ['nvmeof', 'apps'], fullAdmin: true }), actor, 'nas2', async () => {}, new Date(), connect);
+			const sent = calls('privilege.create').map((c) => c.params[0] as { name: string; roles: string[] });
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).toMatchObject({ name: 'Remora writes (TrueNAS 27)', roles: ['FULL_ADMIN'] });
+			expect(calls('group.create')).toHaveLength(0);
+			expect(calls('user.create')).toHaveLength(0);
+			expect(r.writeKey).toMatch(/key-text/);
+		});
 		it('makes only the read-only user when every ticked feature needs Full Admin', async () => {
 			const r = await runSetup(request({ writeSets: ['apps', 'accounts'] }), actor, 'nas2', async () => {}, new Date(), connect);
 			expect(r.writeKey).toBeNull();

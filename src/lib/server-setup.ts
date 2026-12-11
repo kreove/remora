@@ -161,6 +161,28 @@ export function adminCanSetUp(roles: readonly string[]): boolean {
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
+/** The second privilege of the write user on TrueNAS 27, for roles the first (made on an older release, of individual roles) does not hold. */
+export const SECOND_WRITER_PRIVILEGE = 'Remora writes (TrueNAS 27)';
+
+function planSecondPrivilege(who: SetupWho, wantedRoles: readonly string[], state: ServerState, groupId: number | undefined, steps: SetupStep[], warnings: string[], legacy: boolean): void {
+	const n = SETUP_NAMES[who];
+	const name = SECOND_WRITER_PRIVILEGE;
+	if (legacy) warnings.push(`The existing privilege "${n.privilege}" still holds individual roles, which TrueNAS 27 deprecates (it raises an alert, and TrueNAS no longer lets such a privilege be edited). Remora does not change it; what it grants keeps working.`);
+	const second = state.privileges.find((p) => p.name === name);
+	if (!second) {
+		steps.push({ who, kind: 'privilege', name, action: 'create', detail: `Create a second privilege "${name}" for ${n.group}: ${wantedRoles.join(', ')}. It adds to "${n.privilege}", which is left as it is.` });
+		return;
+	}
+	const stray = second.roles.filter((r) => !PREDEFINED_ROLES.includes(r));
+	if (stray.length) steps.push({ who, kind: 'privilege', name, action: 'blocked', detail: `The privilege "${name}" exists and holds roles Remora never uses (${stray.slice(0, 4).join(', ')}). Remora does not change it: fix it in TrueNAS.` });
+	else if (groupId === undefined || !second.localGroups.includes(groupId)) steps.push({ who, kind: 'privilege', name, action: 'blocked', detail: `The privilege "${name}" exists but is ${second.localGroupNames?.length ? `given to ${second.localGroupNames.join(', ')}` : 'not given to any group'}, not to ${n.group}. Remora does not change it: correct it, or delete it, in TrueNAS (Credentials, Privileges).` });
+	else {
+		steps.push({ who, kind: 'privilege', name, action: 'reuse', detail: `The privilege "${name}" exists already and is left as it is.` });
+		const lacks = wantedRoles.filter((r) => !second.roles.includes(r) && !second.roles.includes('FULL_ADMIN'));
+		if (lacks.length) warnings.push(`The existing privilege "${name}" lacks ${lacks.join(', ')}, so the features that need it will not work. Remora does not change it.`);
+	}
+}
+
 function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerState, steps: SetupStep[], warnings: string[], fullAdminChosen = false): void {
 	const n = SETUP_NAMES[who];
 	const group = state.groups.find((g) => g.name === n.group);
@@ -187,12 +209,16 @@ function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerSta
 		else if (forOtherGroup) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists but is ${priv.localGroupNames?.length ? `given to ${priv.localGroupNames.join(', ')}` : 'not given to any group'}, not to ${n.group}${groupId === undefined ? ' (which does not exist yet)' : ''}. Remora does not change it: correct it, or delete it, in TrueNAS (Credentials, Privileges).` });
 		else {
 			steps.push({ who, kind: 'privilege', name: n.privilege, action: 'reuse', detail: `The privilege "${n.privilege}" exists already and is left as it is.` });
-			const legacy = state.predefinedOnly === true && who === 'writer' && priv.roles.some((r) => !PREDEFINED_ROLES.includes(r));
-			if (legacy) {
-				// made on an older TrueNAS from individual roles: judged by those, not by the predefined role asked for on 27
-				warnings.push(`The existing privilege "${n.privilege}" still holds individual roles, which TrueNAS 27 deprecates (it raises an alert, and TrueNAS no longer lets such a privilege be edited). Remora does not change it. What it grants keeps working; to add more, make another privilege for ${n.group} in TrueNAS (Credentials, Privileges) with ${wantedRoles.length ? wantedRoles.join(' and ') : 'the predefined roles you need'}.`);
-			} else {
+			const predefinedWriter = state.predefinedOnly === true && who === 'writer';
+			const legacy = predefinedWriter && priv.roles.some((r) => !PREDEFINED_ROLES.includes(r));
+			if (predefinedWriter && wantedRoles.length && (legacy || missing.length)) {
+				// TrueNAS 27 can neither take individual roles into a privilege nor edit one that holds them, and Remora never edits what exists:
+				// what is missing goes into a second privilege for the same group (a user's roles are the union of its privileges)
+				planSecondPrivilege(who, wantedRoles, state, groupId, steps, warnings, legacy);
+			} else if (!predefinedWriter) {
 				if (missing.length && !sameSet(priv.roles, wantedRoles)) warnings.push(`The existing privilege "${n.privilege}" lacks ${missing.join(', ')}, so the features that need them will not work. Remora does not change it.`);
+			}
+			if (!predefinedWriter) {
 				const extra = priv.roles.filter((r) => !wantedRoles.includes(r) && !IMPLIED_OK.test(r));
 				if (extra.length) warnings.push(`The existing privilege "${n.privilege}" also holds ${extra.join(', ')}, which you did not pick for this server.`);
 			}

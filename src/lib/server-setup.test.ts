@@ -166,8 +166,31 @@ describe('TrueNAS 27 (only predefined roles in a privilege)', () => {
 		const p = planSetup(state, { writeSets: ['shares', 'nvmeof'] });
 		expect(p.ok).toBe(true);
 		expect(p.warnings.join(' ')).toMatch(/still holds individual roles/);
-		expect(p.warnings.join(' ')).toMatch(/another privilege/);
 		expect(p.warnings.join(' ')).not.toMatch(/lacks/);
+		// what is missing goes into a second privilege for the same group; the old one is left alone
+		const priv = p.steps.filter((x) => x.who === 'writer' && x.kind === 'privilege');
+		expect(priv.map((x) => `${x.name}:${x.action}`)).toEqual(['Remora writes:reuse', 'Remora writes (TrueNAS 27):create']);
+	});
+	it('reuses the second privilege when it is there, blocks one that is wrong, and does not make one when the first already covers it', () => {
+		const base = (privs: ServerState['privileges']) => empty({
+			predefinedOnly: true,
+			groups: [{ id: 50, name: 'remora-readers', builtin: false }, { id: 51, name: 'remora-writers', builtin: false }],
+			users: [
+				{ id: 60, username: 'remora-reader', local: true, builtin: false, memberOf: [50] },
+				{ id: 61, username: 'remora-writer', local: true, builtin: false, memberOf: [51] }
+			],
+			privileges: [{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [50] }, ...privs]
+		});
+		const old = { id: 71, name: 'Remora writes', roles: ['SHARING_SMB_WRITE'], localGroups: [51] };
+		const names = (p: ReturnType<typeof planSetup>) => p.steps.filter((x) => x.who === 'writer' && x.kind === 'privilege').map((x) => `${x.name}:${x.action}`);
+		expect(names(planSetup(base([old, { id: 72, name: 'Remora writes (TrueNAS 27)', roles: ['SHARING_ADMIN'], localGroups: [51] }]), { writeSets: ['nvmeof'] }))).toEqual(['Remora writes:reuse', 'Remora writes (TrueNAS 27):reuse']);
+		const wrongGroup = planSetup(base([old, { id: 72, name: 'Remora writes (TrueNAS 27)', roles: ['SHARING_ADMIN'], localGroups: [50] }]), { writeSets: ['nvmeof'] });
+		expect(wrongGroup.ok).toBe(false);
+		const covered = planSetup(base([{ id: 71, name: 'Remora writes', roles: ['SHARING_ADMIN'], localGroups: [51] }]), { writeSets: ['nvmeof'] });
+		expect(names(covered)).toEqual(['Remora writes:reuse']);
+		const full = planSetup(base([old]), { writeSets: ['nvmeof', 'apps'], fullAdmin: true });
+		expect(names(full)).toEqual(['Remora writes:reuse', 'Remora writes (TrueNAS 27):create']);
+		expect(full.ok).toBe(true);
 	});
 	it('still blocks a writer privilege that holds Full Admin', () => {
 		const state = empty({ predefinedOnly: true, groups: [{ id: 51, name: 'remora-writers', builtin: false }], privileges: [{ id: 71, name: 'Remora writes', roles: ['FULL_ADMIN'], localGroups: [51] }] });

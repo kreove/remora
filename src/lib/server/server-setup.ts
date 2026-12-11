@@ -12,7 +12,7 @@
  * - The API keys go straight into the servers file; they are not sent to the browser.
  */
 import { API_VERSION } from '../api/generated/index.ts';
-import { planSetup, predefinedOnly, SETUP_NAMES, READ_ROLES, type ServerState, type SetupPlan, type SetupStep, type SetupWho } from '../server-setup.ts';
+import { planSetup, predefinedOnly, SECOND_WRITER_PRIVILEGE, SETUP_NAMES, READ_ROLES, type ServerState, type SetupPlan, type SetupStep, type SetupWho } from '../server-setup.ts';
 import { audit, AuditUnavailable } from './audit.ts';
 import { toKeyReport } from './server-check.ts';
 import { BootstrapError, BootstrapSession, type AdminLogin } from './truenas/bootstrap-session.ts';
@@ -115,7 +115,7 @@ async function readState(s: BootstrapSession): Promise<{ state: ServerState; adm
 	const info = (await s.call('system.info', []).catch(() => null)) as { hostname?: unknown; version?: unknown } | null;
 	const groups = rows(await s.call('group.query', [[['name', 'in', names.map((n) => n.group)]], { select: ['id', 'gid', 'name', 'builtin'] }]));
 	const users = rows(await s.call('user.query', [[['username', 'in', names.map((n) => n.user)]], { select: ['id', 'username', 'local', 'builtin', 'group', 'groups'] }]));
-	const privileges = rows(await s.call('privilege.query', [[['name', 'in', names.map((n) => n.privilege)]], { select: ['id', 'name', 'roles', 'local_groups'] }]));
+	const privileges = rows(await s.call('privilege.query', [[['name', 'in', [...names.map((n) => n.privilege), SECOND_WRITER_PRIVILEGE]]], { select: ['id', 'name', 'roles', 'local_groups'] }]));
 	const version = typeof info?.version === 'string' ? info.version : null;
 	const state: ServerState = {
 		predefinedOnly: predefinedOnly(version),
@@ -282,7 +282,8 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 		for (const w of who) {
 			const n = SETUP_NAMES[w];
 			const roles = w === 'reader' ? [...READ_ROLES] : plan.writerRoles;
-			const actionOf = (kind: SetupStep['kind']) => plan.steps.find((p) => p.who === w && p.kind === kind)!.action;
+			const actionOf = (kind: SetupStep['kind']) => plan.steps.find((p) => p.who === w && p.kind === kind && (kind !== 'privilege' || p.name === n.privilege))?.action;
+			const makeSecond = plan.steps.some((p) => p.who === w && p.kind === 'privilege' && p.name === SECOND_WRITER_PRIVILEGE && p.action === 'create');
 			const existing = read.state.groups.find((g) => g.name === n.group);
 			let groupId: number | null = existing?.id ?? null;
 			let groupGid: number | null = existing?.gid ?? null;
@@ -303,6 +304,10 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 			if (actionOf('privilege') === 'create') {
 				await makePrivilege(n.privilege, n.group, groupId!, groupGid, roles);
 				created.push(`privilege ${n.privilege}`);
+			}
+			if (makeSecond) {
+				await makePrivilege(SECOND_WRITER_PRIVILEGE, n.group, groupId!, groupGid, roles);
+				created.push(`privilege ${SECOND_WRITER_PRIVILEGE}`);
 			}
 		}
 		// Remora's keys from before, to delete once the new ones are saved (read before the new ones exist, so they can't be mistaken for them)
