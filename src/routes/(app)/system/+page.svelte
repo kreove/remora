@@ -49,7 +49,7 @@
 	}
 
 	// --- SMB and NFS only: start, stop, restart. The server checks the state again and the typed name for stop and restart. ---
-	const CONTROLLED = ['cifs', 'nfs', 'iscsitarget'];
+	const CONTROLLED = ['cifs', 'nfs', 'iscsitarget', 'nvmet'];
 	type Action = 'start' | 'stop' | 'restart';
 	let ask = $state<{ service: string; label: string; action: Action } | null>(null);
 	let typed = $state('');
@@ -196,6 +196,8 @@
 							{system.nfsClients !== null ? `${system.nfsClients} NFS client${system.nfsClients === 1 ? ' is' : 's are'} connected now` : 'NFS clients are connected'}, among them the cluster nodes whose storage lives here and Remora's own Files page. They pause for as long as a minute and a half while the server takes connections back.
 						{:else if ask.service === 'iscsitarget'}
 							Every client logged in to an iSCSI target is disconnected: a disk or datastore on it goes offline, and a hypervisor may pause or fail the machines that use it until it reconnects  The iSCSI page lists who is connected now.
+						{:else if ask.service === 'nvmet'}
+							Every host connected to an NVMe-oF subsystem is disconnected: a disk on it goes offline until it reconnects, and the machines that use it may pause or fail. The NVMe-oF page lists who is connected now.
 						{:else}
 							Files that are open over SMB may lose unsaved changes.
 						{/if}

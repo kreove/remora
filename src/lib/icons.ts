@@ -25,6 +25,8 @@ export const ICON_PATHS: Record<IconName, string[]> = {
 	shares: [circle(18, 5, 2.5), circle(6, 12, 2.5), circle(18, 19, 2.5), 'M8.2 13.2l7.6 4.6', 'M15.8 6.2 8.2 10.8'],
 	// a disk with a cable: block storage over the network
 	iscsi: [box(3, 5, 14, 14, 2), circle(10, 12, 3), 'M17 9h4', 'M17 15h4'],
+	// a chip with lanes: flash storage over the network
+	nvmeof: [box(6, 6, 12, 12, 2), 'M9 6V3', 'M15 6V3', 'M9 21v-3', 'M15 21v-3', 'M3 9h3', 'M3 15h3', 'M18 9h3', 'M18 15h3'],
 	// a camera
 	snapshots: ['M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z', circle(12, 13, 3.5)],
 	// a folder

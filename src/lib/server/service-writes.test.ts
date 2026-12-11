@@ -18,7 +18,7 @@ describe('service input', () => {
 	});
 
 	it('refuses every other service, other actions and extra keys', () => {
-		for (const service of ['ssh', 'ftp', 'iscsi', 'ups', 'snmp', 'nvmet', '', 'CIFS', 'cifs ', 3, null]) {
+		for (const service of ['ssh', 'ftp', 'iscsi', 'ups', 'snmp', 'nvme', '', 'CIFS', 'cifs ', 3, null]) {
 			expect(() => parseServiceInput({ service, action: 'start' }), String(service)).toThrow(InputError);
 		}
 		for (const action of ['reload', 'RESTART', 'enable', 'disable', '', null]) expect(() => parseServiceInput({ service: 'nfs', action })).toThrow(/start, stop or restart/);

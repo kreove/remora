@@ -69,6 +69,15 @@ import {
 	iscsiPortalsQuery,
 	iscsiSessionsQuery,
 	iscsiTargetsQuery,
+	nvmeAddressChoicesQuery,
+	nvmeConfigQuery,
+	nvmeHostLinksQuery,
+	nvmeHostsQuery,
+	nvmeNamespacesQuery,
+	nvmePortLinksQuery,
+	nvmePortsQuery,
+	nvmeSessionsQuery,
+	nvmeSubsysQuery,
 	servicesQuery,
 	serviceStateQuery,
 	snapshotTasksQuery,
@@ -85,6 +94,8 @@ import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
 import { toNetwork } from './network.ts';
 import { toIscsi, toIscsiService } from './iscsi.ts';
+import { toNvme, toNvmeService } from './nvmeof.ts';
+import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { NetworkResponse } from '../network.ts';
@@ -657,6 +668,44 @@ export class Hub {
 			optional('Sessions', rpc(client, 'iscsi.global.sessions', iscsiSessionsQuery()))
 		]);
 		return toIscsi({ service: toIscsiService(service), global, targets, extents, portals, initiators, auth, links, sessions, problems, now: Date.now() });
+	}
+
+	/**
+	 * The NVMe-oF page: the service, subsystems with their namespaces, the ports they are offered on, the hosts allowed on them and who is connected,
+	 * read fresh. A part that fails is listed in `problems`; the rest still shows. Never the hosts' DH-HMAC-CHAP keys (see NVME_HOST_FIELDS).
+	 */
+	async nvmeof(): Promise<NvmeResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [service, global, subsystems, namespaces, ports, hosts, portLinks, hostLinks, sessions] = await Promise.all([
+			optional('Service', rpc(client, 'service.query', serviceStateQuery('nvmet'))),
+			optional('Settings', rpc(client, 'nvmet.global.config', nvmeConfigQuery())),
+			optional('Subsystems', rpc(client, 'nvmet.subsys.query', nvmeSubsysQuery())),
+			optional('Namespaces', rpc(client, 'nvmet.namespace.query', nvmeNamespacesQuery())),
+			optional('Ports', rpc(client, 'nvmet.port.query', nvmePortsQuery())),
+			optional('Hosts', rpc(client, 'nvmet.host.query', nvmeHostsQuery())),
+			optional('Port links', rpc(client, 'nvmet.port_subsys.query', nvmePortLinksQuery())),
+			optional('Host links', rpc(client, 'nvmet.host_subsys.query', nvmeHostLinksQuery())),
+			optional('Sessions', rpc(client, 'nvmet.global.sessions', nvmeSessionsQuery()))
+		]);
+		return toNvme({ service: toNvmeService(service), global, subsystems, namespaces, ports, hosts, portLinks, hostLinks, sessions, problems, now: Date.now() });
+	}
+
+	/** The zvols that can hold a namespace and the addresses a TCP port may use, read fresh (the forms and the checks before a change use them). */
+	async nvmeChoices(): Promise<NvmeChoices> {
+		const client = this.#requireClient();
+		const [zvols, addresses] = await Promise.all([rpc(client, 'iscsi.extent.disk_choices', iscsiDiskChoicesQuery()), rpc(client, 'nvmet.port.transport_address_choices', nvmeAddressChoicesQuery())]);
+		const asRecord = (v: unknown): Record<string, string> =>
+			v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'string') as Array<[string, string]>) : {};
+		return { zvols: asRecord(zvols), addresses: Object.keys(asRecord(addresses)) };
 	}
 
 	/** The sub-folders of one folder under /mnt (names of directories only), read fresh. The caller has checked the path (`browsePathProblem`). */

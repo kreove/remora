@@ -191,3 +191,10 @@ export const ISCSI_EXTENT_FIELDS = ['id', 'name', 'type', 'disk', 'path', 'files
 
 /** iSCSI CHAP credentials. **Never `secret` or `peersecret`**: TrueNAS returns them in clear and Remora has no use for them. */
 export const ISCSI_AUTH_FIELDS = ['id', 'user', 'peeruser', 'tag', 'discovery_auth'] as const;
+
+/**
+ * NVMe-oF hosts. **Never `dhchap_key` or `dhchap_ctrl_key`** (the DH-HMAC-CHAP secrets, which TrueNAS returns in clear) and not the hash and group either: Remora has no use
+ * for them. `nvmet.host_subsys.query` embeds the whole host object, so it is only asked for the ids (NVME_LINK_FIELDS).
+ */
+export const NVME_HOST_FIELDS = ['id', 'hostnqn'] as const;
+export const NVME_LINK_FIELDS = ['id', 'host.id', 'subsys.id'] as const;

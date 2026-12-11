@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, NVME_HOST_FIELDS, NVME_LINK_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -332,3 +332,18 @@ export const iscsiAuthQuery = (): Params<'iscsi.auth.query'> => [[], { select: [
 export const iscsiLinksQuery = (): Params<'iscsi.targetextent.query'> => [[], { order_by: ['id'] }];
 export const iscsiDiskChoicesQuery = (): Params<'iscsi.extent.disk_choices'> => [];
 export const iscsiListenChoicesQuery = (): Params<'iscsi.portal.listen_ip_choices'> => [];
+
+// --- NVMe over fabrics (the NVMe-oF page; reads only) -------------------------------------------------------------------------
+
+export const nvmeConfigQuery = (): Params<'nvmet.global.config'> => [];
+export const nvmeSessionsQuery = (): Params<'nvmet.global.sessions'> => [];
+export const nvmeSubsysQuery = (): Params<'nvmet.subsys.query'> => [[], { order_by: ['name'] }];
+export const nvmeNamespacesQuery = (): Params<'nvmet.namespace.query'> => [[], { order_by: ['id'] }];
+export const nvmePortsQuery = (): Params<'nvmet.port.query'> => [[], { order_by: ['id'] }];
+/** **Never the DH-HMAC-CHAP keys** (see NVME_HOST_FIELDS). */
+export const nvmeHostsQuery = (): Params<'nvmet.host.query'> => [[], { select: [...NVME_HOST_FIELDS], order_by: ['id'] }];
+/** A port's link to a subsystem carries no secret. */
+export const nvmePortLinksQuery = (): Params<'nvmet.port_subsys.query'> => [[], { order_by: ['id'] }];
+/** The host's link embeds the whole host (with its keys), so only the ids are asked for (see NVME_LINK_FIELDS). */
+export const nvmeHostLinksQuery = (): Params<'nvmet.host_subsys.query'> => [[], { select: [...NVME_LINK_FIELDS], order_by: ['id'] }];
+export const nvmeAddressChoicesQuery = (): Params<'nvmet.port.transport_address_choices'> => ['TCP'];

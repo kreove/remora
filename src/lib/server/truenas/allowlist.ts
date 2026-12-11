@@ -87,6 +87,17 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the forms: which zvols can become an extent and which addresses a portal can listen on
 	'iscsi.extent.disk_choices',
 	'iscsi.portal.listen_ip_choices',
+	// the NVMe over fabrics page (read-only for everyone): subsystems, namespaces, ports, allowed hosts, who is connected. nvmet.host.query is only ever asked
+	// for id and hostnqn, and nvmet.host_subsys.query for the ids (NVME_HOST_FIELDS, NVME_LINK_FIELDS): never the DH-HMAC-CHAP keys, which both would otherwise return.
+	'nvmet.global.config',
+	'nvmet.global.sessions',
+	'nvmet.subsys.query',
+	'nvmet.namespace.query',
+	'nvmet.port.query',
+	'nvmet.host.query',
+	'nvmet.port_subsys.query',
+	'nvmet.host_subsys.query',
+	'nvmet.port.transport_address_choices',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'
@@ -214,6 +225,26 @@ const WRITES = {
 	'iscsi.auth.create': { job: false, action: 'create iSCSI CHAP credential' },
 	'iscsi.auth.update': { job: false, action: 'change iSCSI CHAP credential' },
 	'iscsi.auth.delete': { job: false, action: 'delete iSCSI CHAP credential' },
+	// NVMe over fabrics (user's OK 2026-12-11: create, edit and delete subsystems, namespaces, TCP ports, host NQNs and the links between them; role
+	// SHARING_NVME_TARGET_WRITE, which also allows nvmet.global.update (base NQN, RDMA, ANA, kernel backend): not listed). Each is sent only in the shapes
+	// nvmeof-writes.ts builds, for objects read fresh: deletes carry only the id (never `force`, and a namespace delete never `remove`, so no zvol or file is
+	// ever deleted), a namespace is made only from an offered zvol or a new file, hosts are created with their NQN only (no DH-HMAC-CHAP key is ever sent or
+	// read), ports are TCP only. A change that would cut a connected host off needs `acceptDisconnect`. service.start/stop/restart/update also take `nvmet`.
+	'nvmet.subsys.create': { job: false, action: 'create NVMe-oF subsystem' },
+	'nvmet.subsys.update': { job: false, action: 'change NVMe-oF subsystem' },
+	'nvmet.subsys.delete': { job: false, action: 'delete NVMe-oF subsystem' },
+	'nvmet.namespace.create': { job: false, action: 'create NVMe-oF namespace' },
+	'nvmet.namespace.update': { job: false, action: 'change NVMe-oF namespace' },
+	'nvmet.namespace.delete': { job: false, action: 'delete NVMe-oF namespace' },
+	'nvmet.port.create': { job: false, action: 'create NVMe-oF port' },
+	'nvmet.port.update': { job: false, action: 'change NVMe-oF port' },
+	'nvmet.port.delete': { job: false, action: 'delete NVMe-oF port' },
+	'nvmet.host.create': { job: false, action: 'create NVMe-oF host' },
+	'nvmet.host.delete': { job: false, action: 'delete NVMe-oF host' },
+	'nvmet.host_subsys.create': { job: false, action: 'allow NVMe-oF host on a subsystem' },
+	'nvmet.host_subsys.delete': { job: false, action: 'remove NVMe-oF host from a subsystem' },
+	'nvmet.port_subsys.create': { job: false, action: 'offer NVMe-oF subsystem on a port' },
+	'nvmet.port_subsys.delete': { job: false, action: 'take NVMe-oF subsystem off a port' },
 	// Installing a TrueNAS update (user's OK 2026-12-10: install, restart stays in TrueNAS; role SYSTEM_UPDATE_WRITE, which also allows update.update,
 	// update.download, update.manual and update.file: none listed). Only ever [{train, version, reboot: false}] for the version TrueNAS offers right now
 	// (update-writes.ts); never reboot: true, resume or dataset_name. system.reboot and system.shutdown need a full admin and stay out. A long job.

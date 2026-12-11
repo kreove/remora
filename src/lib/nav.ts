@@ -11,6 +11,7 @@ export type IconName =
 	| 'zfs'
 	| 'shares'
 	| 'iscsi'
+	| 'nvmeof'
 	| 'snapshots'
 	| 'files'
 	| 'monitoring'
@@ -77,6 +78,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 			{ href: '/zfs', label: 'ZFS', icon: 'zfs' },
 			{ href: '/shares', label: 'Shares', icon: 'shares' },
 				{ href: '/iscsi', label: 'iSCSI', icon: 'iscsi' },
+			{ href: '/nvmeof', label: 'NVMe-oF', icon: 'nvmeof' },
 			{ href: '/snapshots', label: 'Snapshots', icon: 'snapshots' },
 			{ href: '/files', label: 'Files', icon: 'files', needs: 'files' }
 		]
