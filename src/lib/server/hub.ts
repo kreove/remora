@@ -59,6 +59,16 @@ import {
 	certificatesQuery,
 	interfacesQuery,
 	networkSettingsQuery,
+	iscsiAuthQuery,
+	iscsiConfigQuery,
+	iscsiDiskChoicesQuery,
+	iscsiExtentsQuery,
+	iscsiInitiatorsQuery,
+	iscsiLinksQuery,
+	iscsiListenChoicesQuery,
+	iscsiPortalsQuery,
+	iscsiSessionsQuery,
+	iscsiTargetsQuery,
 	servicesQuery,
 	serviceStateQuery,
 	snapshotTasksQuery,
@@ -74,6 +84,8 @@ import {
 import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
 import { toNetwork } from './network.ts';
+import { toIscsi, toIscsiService } from './iscsi.ts';
+import type { IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { NetworkResponse } from '../network.ts';
 import { changeOver, describeDays, forecast } from '../space.ts';
 import { alertMessage } from '../format.ts';
@@ -615,6 +627,44 @@ export class Hub {
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
 		return toNetwork({ interfaces, settings, certificates, problems });
+	}
+
+	/**
+	 * The iSCSI page: the service, the targets with their groups and LUNs, extents, portals, initiator groups, CHAP credentials (never their
+	 * secrets) and who is connected, read fresh. A part that fails is listed in `problems`; the rest still shows.
+	 */
+	async iscsi(): Promise<IscsiResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [service, global, targets, extents, portals, initiators, auth, links, sessions] = await Promise.all([
+			optional('Service', rpc(client, 'service.query', serviceStateQuery('iscsitarget'))),
+			optional('Settings', rpc(client, 'iscsi.global.config', iscsiConfigQuery())),
+			optional('Targets', rpc(client, 'iscsi.target.query', iscsiTargetsQuery())),
+			optional('Extents', rpc(client, 'iscsi.extent.query', iscsiExtentsQuery())),
+			optional('Portals', rpc(client, 'iscsi.portal.query', iscsiPortalsQuery())),
+			optional('Initiator groups', rpc(client, 'iscsi.initiator.query', iscsiInitiatorsQuery())),
+			optional('Credentials', rpc(client, 'iscsi.auth.query', iscsiAuthQuery())),
+			optional('LUNs', rpc(client, 'iscsi.targetextent.query', iscsiLinksQuery())),
+			optional('Sessions', rpc(client, 'iscsi.global.sessions', iscsiSessionsQuery()))
+		]);
+		return toIscsi({ service: toIscsiService(service), global, targets, extents, portals, initiators, auth, links, sessions, problems, now: Date.now() });
+	}
+
+	/** The zvols that can become an extent and the addresses a portal may listen on, read fresh (the forms and the checks before a change use them). */
+	async iscsiChoices(): Promise<IscsiChoices> {
+		const client = this.#requireClient();
+		const [disks, listen] = await Promise.all([rpc(client, 'iscsi.extent.disk_choices', iscsiDiskChoicesQuery()), rpc(client, 'iscsi.portal.listen_ip_choices', iscsiListenChoicesQuery())]);
+		const asRecord = (v: unknown): Record<string, string> =>
+			v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'string') as Array<[string, string]>) : {};
+		return { disks: asRecord(disks), listen: Object.keys(asRecord(listen)) };
 	}
 
 	/** The services and what stands out about each, read fresh (for the notifier; the System page reads more). */

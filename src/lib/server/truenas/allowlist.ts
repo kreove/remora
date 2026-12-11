@@ -72,6 +72,19 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'certificate.query',
 	'interface.query',
 	'network.configuration.config',
+	// the iSCSI page (read-only for everyone): targets, extents, portals, initiator groups, who is connected. iscsi.auth.query is only ever asked
+	// for id, user, peeruser, tag and discovery_auth (ISCSI_AUTH_FIELDS): never `secret` or `peersecret`. The extent's `serial` is not selected either.
+	'iscsi.global.config',
+	'iscsi.global.sessions',
+	'iscsi.target.query',
+	'iscsi.extent.query',
+	'iscsi.portal.query',
+	'iscsi.initiator.query',
+	'iscsi.auth.query',
+	'iscsi.targetextent.query',
+	// the forms: which zvols can become an extent and which addresses a portal can listen on
+	'iscsi.extent.disk_choices',
+	'iscsi.portal.listen_ip_choices',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'
@@ -177,6 +190,28 @@ const WRITES = {
 	'service.stop': { job: false, action: 'stop service' },
 	'service.restart': { job: false, action: 'restart service' },
 	'service.update': { job: false, action: 'change whether a service starts at boot' },
+	// iSCSI (user's OK 2026-12-11: create, edit and delete targets, extents, the links between them, portals, initiator groups and CHAP credentials; role
+	// SHARING_ISCSI_WRITE, which also allows iscsi.global.update (base name, port, iSNS): not listed). Each is sent only in the shapes iscsi-writes.ts builds,
+	// for objects read fresh: deletes carry only the id (never `force`, and an extent delete never `remove`, so no zvol or file is ever deleted), an extent is
+	// created only from an offered zvol or a new file, never with a serial, vendor or product id, and CHAP secrets are sent once and never audited. A change that
+	// would cut a connected client off needs `acceptDisconnect`. service.start/stop/restart/update are listed above and now also take `iscsitarget`.
+	'iscsi.target.create': { job: false, action: 'create iSCSI target' },
+	'iscsi.target.update': { job: false, action: 'change iSCSI target' },
+	'iscsi.target.delete': { job: false, action: 'delete iSCSI target' },
+	'iscsi.extent.create': { job: false, action: 'create iSCSI extent' },
+	'iscsi.extent.update': { job: false, action: 'change iSCSI extent' },
+	'iscsi.extent.delete': { job: false, action: 'delete iSCSI extent' },
+	'iscsi.targetextent.create': { job: false, action: 'add iSCSI LUN' },
+	'iscsi.targetextent.delete': { job: false, action: 'remove iSCSI LUN' },
+	'iscsi.portal.create': { job: false, action: 'create iSCSI portal' },
+	'iscsi.portal.update': { job: false, action: 'change iSCSI portal' },
+	'iscsi.portal.delete': { job: false, action: 'delete iSCSI portal' },
+	'iscsi.initiator.create': { job: false, action: 'create iSCSI initiator group' },
+	'iscsi.initiator.update': { job: false, action: 'change iSCSI initiator group' },
+	'iscsi.initiator.delete': { job: false, action: 'delete iSCSI initiator group' },
+	'iscsi.auth.create': { job: false, action: 'create iSCSI CHAP credential' },
+	'iscsi.auth.update': { job: false, action: 'change iSCSI CHAP credential' },
+	'iscsi.auth.delete': { job: false, action: 'delete iSCSI CHAP credential' },
 	// Installing a TrueNAS update (user's OK 2026-12-10: install, restart stays in TrueNAS; role SYSTEM_UPDATE_WRITE, which also allows update.update,
 	// update.download, update.manual and update.file: none listed). Only ever [{train, version, reboot: false}] for the version TrueNAS offers right now
 	// (update-writes.ts); never reboot: true, resume or dataset_name. system.reboot and system.shutdown need a full admin and stay out. A long job.

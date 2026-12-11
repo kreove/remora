@@ -82,6 +82,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | Area | Changes | TrueNAS roles for the write key |
 | --- | --- | --- |
 | Shares | enable, disable, edit basic settings, create, delete (SMB and NFS) | `SHARING_SMB_WRITE`, `SHARING_NFS_WRITE` |
+| iSCSI | create, edit and delete targets, extents, LUN links, portals, initiator groups and CHAP credentials; start, stop, restart and start at boot for the service (never the global settings) | `SHARING_ISCSI_WRITE` |
 | Apps | start, stop, upgrade, restart, update images, roll back, delete, install from the catalog | `APPS_WRITE` |
 | Snapshots | create, delete, roll back to the newest, clone; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
 | Datasets | create, edit (quotas, compression, comments…), delete an empty one | `DATASET_WRITE`, `DATASET_DELETE` |

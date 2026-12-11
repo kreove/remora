@@ -18,7 +18,7 @@ describe('write sets', () => {
 	});
 	it('keep the roles that can do far more than Remora asks off by default, and say why', () => {
 		const broad = WRITE_SETS.filter((s) => !s.default);
-		expect(broad.map((s) => s.id)).toEqual(['scrub-control', 'updates', 'accounts']);
+		expect(broad.map((s) => s.id)).toEqual(['scrub-control', 'iscsi', 'updates', 'accounts']);
 		for (const s of broad) expect(s.caution).toBeTruthy();
 		expect(WRITE_SETS.filter((s) => s.default).every((s) => !s.roles.includes('POOL_WRITE') && !s.roles.includes('ACCOUNT_WRITE'))).toBe(true);
 	});

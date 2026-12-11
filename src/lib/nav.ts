@@ -10,6 +10,7 @@ export type IconName =
 	| 'space'
 	| 'zfs'
 	| 'shares'
+	| 'iscsi'
 	| 'snapshots'
 	| 'files'
 	| 'monitoring'
@@ -75,6 +76,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 			{ href: '/space', label: 'Space', icon: 'space' },
 			{ href: '/zfs', label: 'ZFS', icon: 'zfs' },
 			{ href: '/shares', label: 'Shares', icon: 'shares' },
+				{ href: '/iscsi', label: 'iSCSI', icon: 'iscsi' },
 			{ href: '/snapshots', label: 'Snapshots', icon: 'snapshots' },
 			{ href: '/files', label: 'Files', icon: 'files', needs: 'files' }
 		]

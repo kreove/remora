@@ -23,6 +23,8 @@ export const ICON_PATHS: Record<IconName, string[]> = {
 	zfs: ['M12 2.5 2.5 7.5 12 12.5l9.5-5z', 'M2.5 12 12 17l9.5-5', 'M2.5 16.5 12 21.5l9.5-5'],
 	// three nodes joined
 	shares: [circle(18, 5, 2.5), circle(6, 12, 2.5), circle(18, 19, 2.5), 'M8.2 13.2l7.6 4.6', 'M15.8 6.2 8.2 10.8'],
+	// a disk with a cable: block storage over the network
+	iscsi: [box(3, 5, 14, 14, 2), circle(10, 12, 3), 'M17 9h4', 'M17 15h4'],
 	// a camera
 	snapshots: ['M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z', circle(12, 13, 3.5)],
 	// a folder

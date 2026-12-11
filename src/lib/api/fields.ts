@@ -182,3 +182,12 @@ export const ZFS_POOL_FIELDS = [...POOL_FIELDS, 'guid', 'path', 'expand', 'freei
 
 /** Disks for the ZFS page. Never `serial`, `lunid`, `identifier` or `zfs_guid`: nothing that identifies a particular drive beyond its model and size. */
 export const DISK_FIELDS = ['name', 'model', 'type', 'size', 'rotationrate', 'bus'] as const;
+
+/**
+ * iSCSI extents. Not `serial` (a device identifier) and not `vendor` or `product_id` (nothing the page needs). `naa` is what a client sees the
+ * device as; it is not secret.
+ */
+export const ISCSI_EXTENT_FIELDS = ['id', 'name', 'type', 'disk', 'path', 'filesize', 'blocksize', 'ro', 'enabled', 'comment', 'naa', 'locked'] as const;
+
+/** iSCSI CHAP credentials. **Never `secret` or `peersecret`**: TrueNAS returns them in clear and Remora has no use for them. */
+export const ISCSI_AUTH_FIELDS = ['id', 'user', 'peeruser', 'tag', 'discovery_auth'] as const;

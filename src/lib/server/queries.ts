@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -317,3 +317,18 @@ export const QUOTA_PROPERTIES = ['quota', 'refquota', 'used', 'referenced'] as c
 export function quotaDatasetsQuery(): Params<'pool.dataset.query'> {
 	return [[], { select: ['id', 'type', ...QUOTA_PROPERTIES, 'user_properties'], order_by: ['name'], extra: { flat: true, retrieve_user_props: true, properties: [...QUOTA_PROPERTIES] } }];
 }
+
+// --- iSCSI (the iSCSI page; reads only) ---------------------------------------------------------------------------------------
+
+export const iscsiConfigQuery = (): Params<'iscsi.global.config'> => [];
+export const iscsiSessionsQuery = (): Params<'iscsi.global.sessions'> => [];
+export const iscsiTargetsQuery = (): Params<'iscsi.target.query'> => [[], { order_by: ['name'] }];
+/** Without the extent's serial (see ISCSI_EXTENT_FIELDS). */
+export const iscsiExtentsQuery = (): Params<'iscsi.extent.query'> => [[], { select: [...ISCSI_EXTENT_FIELDS], order_by: ['name'] }];
+export const iscsiPortalsQuery = (): Params<'iscsi.portal.query'> => [[], { order_by: ['id'] }];
+export const iscsiInitiatorsQuery = (): Params<'iscsi.initiator.query'> => [[], { order_by: ['id'] }];
+/** **Never the secrets** (see ISCSI_AUTH_FIELDS). */
+export const iscsiAuthQuery = (): Params<'iscsi.auth.query'> => [[], { select: [...ISCSI_AUTH_FIELDS], order_by: ['id'] }];
+export const iscsiLinksQuery = (): Params<'iscsi.targetextent.query'> => [[], { order_by: ['id'] }];
+export const iscsiDiskChoicesQuery = (): Params<'iscsi.extent.disk_choices'> => [];
+export const iscsiListenChoicesQuery = (): Params<'iscsi.portal.listen_ip_choices'> => [];

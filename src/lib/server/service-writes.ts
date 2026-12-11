@@ -1,9 +1,9 @@
 /**
- * Starting, stopping and restarting the SMB and NFS services (user's OK 2026-12-07). The key's existing roles
+ * Starting, stopping and restarting the SMB and NFS services (user's OK 2026-12-07) and, since the iSCSI page (user's OK 2026-12-11), the iSCSI service (`iscsitarget`). The key's existing roles
  * SHARING_SMB_WRITE and SHARING_NFS_WRITE allow it; TrueNAS gates `service.*` by method, not by service, so the allowlist
  * and these rules are what keep it to two services.
  *
- * Only `service.start`, `service.stop` and `service.restart`, only for `cifs` (SMB) and `nfs`, sent as `[service, {silent: false}]`
+ * Only `service.start`, `service.stop` and `service.restart`, only for `cifs` (SMB), `nfs` and `iscsitarget`, sent as `[service, {silent: false}]`
  * (silent false so a failure is an error and is audited as one, not a quiet `false`). Never reload, never any other service (SSH included: stopping it could lock the admin out).
  * The state is read fresh first: start only a stopped service, stop or restart only a running one. Stop and restart drop every
  * connection, so the caller has to type the service's name again (checked here as well).
@@ -11,7 +11,7 @@
 import { InputError } from './shares.ts';
 import type { Actor, Writer } from './writer.ts';
 
-export const CONTROLLABLE = ['cifs', 'nfs'] as const;
+export const CONTROLLABLE = ['cifs', 'nfs', 'iscsitarget'] as const;
 export type ControllableService = (typeof CONTROLLABLE)[number];
 export type ServiceAction = 'start' | 'stop' | 'restart';
 
@@ -28,7 +28,7 @@ export interface ServiceTarget {
 	enabled: boolean;
 }
 
-const LABEL: Record<ControllableService, string> = { cifs: 'SMB', nfs: 'NFS' };
+const LABEL: Record<ControllableService, string> = { cifs: 'SMB', nfs: 'NFS', iscsitarget: 'iSCSI' };
 export const serviceName = (s: ControllableService): string => LABEL[s];
 
 export function isControllable(v: unknown): v is ControllableService {
@@ -40,7 +40,7 @@ export function parseServiceInput(raw: unknown): ServiceInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => !['service', 'action', 'confirm'].includes(k));
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only controls the SMB (cifs) and NFS (nfs) services.');
+	if (!isControllable(body.service)) throw new InputError('Remora only controls the SMB (cifs), NFS (nfs) and iSCSI (iscsitarget) services.');
 	if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') throw new InputError('The action must be start, stop or restart.');
 	return { service: body.service, action: body.action, confirm: typeof body.confirm === 'string' ? body.confirm.trim() : '' };
 }
@@ -87,7 +87,7 @@ export function parseServiceBootInput(raw: unknown): ServiceBootInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => k !== 'service' && k !== 'enable');
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs) and NFS (nfs) services.');
+	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs), NFS (nfs) and iSCSI (iscsitarget) services.');
 	if (typeof body.enable !== 'boolean') throw new InputError('enable must be true or false.');
 	return { service: body.service, enable: body.enable };
 }
