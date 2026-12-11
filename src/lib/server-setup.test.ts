@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adminCanSetUp, planSetup, rolesFor, SETUP_NAMES, WRITE_SETS, type ServerState } from './server-setup.ts';
+import { adminCanSetUp, planSetup, PREDEFINED_ROLES, predefinedOnly, rolesFor, SETUP_NAMES, WRITE_SETS, writerRoles, type ServerState } from './server-setup.ts';
 
 const FULL = ['FULL_ADMIN'];
 const empty = (over: Partial<ServerState> = {}): ServerState => ({ adminRoles: FULL, groups: [], users: [], privileges: [], ...over });
@@ -114,5 +114,63 @@ describe('planSetup never changes what exists', () => {
 		const p = planSetup(state, { writeSets: ['shares'] });
 		expect(p.ok).toBe(false);
 		expect(p.problems.join(' ')).toMatch(/FULL_ADMIN/);
+	});
+});
+
+describe('TrueNAS 27 (only predefined roles in a privilege)', () => {
+	it('knows which releases it is', () => {
+		expect(predefinedOnly('27.0.0')).toBe(true);
+		expect(predefinedOnly('TrueNAS-27.0.0-RC.1')).toBe(true);
+		expect(predefinedOnly('TrueNAS-SCALE-25.10.8')).toBe(false);
+		expect(predefinedOnly('25.04.2.6')).toBe(false);
+		expect(predefinedOnly(null)).toBe(false);
+		expect(predefinedOnly('unreadable')).toBe(false);
+	});
+	it('maps features to Sharing Admin and Replication Admin, leaves out what needs Full Admin and never asks for it', () => {
+		const w = writerRoles(['shares', 'files', 'iscsi', 'nvmeof', 'snapshots', 'apps', 'accounts', 'scrub-control', 'updates'], true);
+		expect(w.roles.sort()).toEqual(['REPLICATION_ADMIN', 'SHARING_ADMIN']);
+		expect(w.unavailable.map((s) => s.id).sort()).toEqual(['accounts', 'apps', 'scrub-control', 'updates']);
+		expect(w.partial.map((p) => p.set.id)).toEqual(['snapshots']);
+		for (const s of WRITE_SETS) expect(s.predefined === null || PREDEFINED_ROLES.includes(s.predefined.role)).toBe(true);
+		for (const s of WRITE_SETS) expect(s.predefined?.role).not.toBe('FULL_ADMIN');
+	});
+	it('gives older releases the individual roles as before', () => {
+		expect(writerRoles(['shares', 'apps'], false)).toEqual({ roles: ['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE', 'APPS_WRITE'], unavailable: [], partial: [] });
+	});
+	it('plans a privilege of predefined roles, and says what stays read-only', () => {
+		const p = planSetup(empty({ predefinedOnly: true }), { writeSets: ['shares', 'datasets', 'apps'] });
+		expect(p.ok).toBe(true);
+		expect(p.writerRoles).toEqual(['SHARING_ADMIN']);
+		expect(p.steps.find((s) => s.who === 'writer' && s.kind === 'privilege')!.detail).toContain('SHARING_ADMIN');
+		expect(p.warnings.join(' ')).toMatch(/Apps/);
+		expect(p.warnings.join(' ')).toMatch(/deleting datasets/);
+	});
+	it('makes no write user when everything ticked needs Full Admin', () => {
+		const p = planSetup(empty({ predefinedOnly: true }), { writeSets: ['apps', 'accounts'] });
+		expect(p.writer).toBe(false);
+		expect(p.steps.some((s) => s.who === 'writer')).toBe(false);
+	});
+	it('reuses an old privilege of individual roles, with a note, and does not call its roles stray or missing', () => {
+		const state = empty({
+			predefinedOnly: true,
+			groups: [{ id: 50, name: 'remora-readers', builtin: false }, { id: 51, name: 'remora-writers', builtin: false }],
+			users: [
+				{ id: 60, username: 'remora-reader', local: true, builtin: false, memberOf: [50] },
+				{ id: 61, username: 'remora-writer', local: true, builtin: false, memberOf: [51] }
+			],
+			privileges: [
+				{ id: 70, name: 'Remora reads', roles: ['READONLY_ADMIN'], localGroups: [50] },
+				{ id: 71, name: 'Remora writes', roles: ['SHARING_SMB_WRITE', 'APPS_WRITE', 'POOL_WRITE'], localGroups: [51] }
+			]
+		});
+		const p = planSetup(state, { writeSets: ['shares', 'nvmeof'] });
+		expect(p.ok).toBe(true);
+		expect(p.warnings.join(' ')).toMatch(/still holds individual roles/);
+		expect(p.warnings.join(' ')).toMatch(/another privilege/);
+		expect(p.warnings.join(' ')).not.toMatch(/lacks/);
+	});
+	it('still blocks a writer privilege that holds Full Admin', () => {
+		const state = empty({ predefinedOnly: true, groups: [{ id: 51, name: 'remora-writers', builtin: false }], privileges: [{ id: 71, name: 'Remora writes', roles: ['FULL_ADMIN'], localGroups: [51] }] });
+		expect(planSetup(state, { writeSets: ['shares'] }).ok).toBe(false);
 	});
 });

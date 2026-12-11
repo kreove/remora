@@ -25,7 +25,14 @@ export const READ_ROLES: readonly string[] = ['READONLY_ADMIN'];
 export interface WriteSet {
 	id: string;
 	label: string;
+	/** The individual roles this needs (TrueNAS 25.10 and older accept a privilege made of them). */
 	roles: readonly string[];
+	/**
+	 * What to grant on TrueNAS 27 and later, which accepts only the four predefined group roles in a privilege (`privilege.create` rejects an
+	 * individual role): the predefined role whose expansion holds all `roles` (`lacks`: what that role leaves out of this feature), or null when
+	 * only FULL_ADMIN covers it, which Remora never asks for. Read from `privilege.roles` on a TrueNAS 27.0.0 (2026-12-12).
+	 */
+	predefined: { role: string; lacks?: string } | null;
 	/** On by default. The broad ones (that can do much more than Remora ever asks) are off. */
 	default: boolean;
 	/** Said next to the tick box when the role can do far more than the feature needs. */
@@ -33,17 +40,17 @@ export interface WriteSet {
 }
 
 export const WRITE_SETS: readonly WriteSet[] = [
-	{ id: 'shares', label: 'SMB and NFS shares, and starting and stopping those services', roles: ['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE'], default: true },
-	{ id: 'apps', label: 'Apps: start, stop, upgrade, install, delete', roles: ['APPS_WRITE'], default: true },
-	{ id: 'snapshots', label: 'Snapshots and periodic snapshot tasks', roles: ['SNAPSHOT_WRITE', 'SNAPSHOT_DELETE', 'SNAPSHOT_TASK_WRITE'], default: true },
-	{ id: 'datasets', label: 'Datasets: create, edit, delete empty ones', roles: ['DATASET_WRITE', 'DATASET_DELETE'], default: true },
-	{ id: 'files', label: 'File permissions and access control lists', roles: ['FILESYSTEM_ATTRS_WRITE'], default: true },
-	{ id: 'scrub-schedule', label: 'Scrub schedules', roles: ['POOL_SCRUB_WRITE'], default: true },
-	{ id: 'scrub-control', label: 'Starting and stopping a scrub, and creating and changing pools', roles: ['POOL_WRITE'], default: false, caution: 'Remora uses this role to start and stop scrubs, to create pools and to change them (add, replace, attach and remove disks; creating and adding erase the disks they use). TrueNAS has no narrower role for any of it: it also allows exporting and destroying pools. Remora never asks for that, but the key could.' },
-	{ id: 'iscsi', label: 'iSCSI targets, extents, portals and CHAP credentials', roles: ['SHARING_ISCSI_WRITE'], default: false, caution: 'Remora creates, edits and deletes targets, extents, LUN links, portals, initiator groups and CHAP credentials, never the global settings (base name, port, iSNS), and a change that would cut a connected client off needs your tick. The role also allows those global settings, but the key could.' },
-	{ id: 'nvmeof', label: 'NVMe over fabrics subsystems, namespaces, ports and hosts', roles: ['SHARING_NVME_TARGET_WRITE'], default: false, caution: 'Remora creates, edits and deletes subsystems, namespaces, TCP ports, host NQNs and the links between them, never the global settings (base NQN, RDMA, ANA) and never a DH-HMAC-CHAP key, and a change that would cut a connected host off needs your tick. The role also allows those global settings, but the key could.' },
-	{ id: 'updates', label: 'Installing TrueNAS updates', roles: ['SYSTEM_UPDATE_WRITE'], default: false, caution: 'Remora only installs the update TrueNAS offers, never restarts, and never changes the train or profile. The role also allows those and installing from a file, but the key could.' },
-	{ id: 'accounts', label: 'Sharing users and groups', roles: ['ACCOUNT_WRITE'], default: false, caution: 'This role also allows changing any user\'s password, sudo rights and API keys. Remora only creates plain sharing accounts, but the key could do more.' }
+	{ id: 'shares', label: 'SMB and NFS shares, and starting and stopping those services', roles: ['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE'], predefined: { role: 'SHARING_ADMIN' }, default: true },
+	{ id: 'apps', label: 'Apps: start, stop, upgrade, install, delete', roles: ['APPS_WRITE'], predefined: null, default: true },
+	{ id: 'snapshots', label: 'Snapshots and periodic snapshot tasks', roles: ['SNAPSHOT_WRITE', 'SNAPSHOT_DELETE', 'SNAPSHOT_TASK_WRITE'], predefined: { role: 'REPLICATION_ADMIN', lacks: 'deleting snapshots (SNAPSHOT_DELETE is in neither Sharing Admin nor Replication Admin)' }, default: true },
+	{ id: 'datasets', label: 'Datasets: create, edit, delete empty ones', roles: ['DATASET_WRITE', 'DATASET_DELETE'], predefined: { role: 'SHARING_ADMIN', lacks: 'deleting datasets (DATASET_DELETE is in neither Sharing Admin nor Replication Admin)' }, default: true },
+	{ id: 'files', label: 'File permissions and access control lists', roles: ['FILESYSTEM_ATTRS_WRITE'], predefined: { role: 'SHARING_ADMIN' }, default: true },
+	{ id: 'scrub-schedule', label: 'Scrub schedules', roles: ['POOL_SCRUB_WRITE'], predefined: null, default: true },
+	{ id: 'scrub-control', label: 'Starting and stopping a scrub, and creating and changing pools', roles: ['POOL_WRITE'], predefined: null, default: false, caution: 'Remora uses this role to start and stop scrubs, to create pools and to change them (add, replace, attach and remove disks; creating and adding erase the disks they use). TrueNAS has no narrower role for any of it: it also allows exporting and destroying pools. Remora never asks for that, but the key could.' },
+	{ id: 'iscsi', label: 'iSCSI targets, extents, portals and CHAP credentials', roles: ['SHARING_ISCSI_WRITE'], predefined: { role: 'SHARING_ADMIN' }, default: false, caution: 'Remora creates, edits and deletes targets, extents, LUN links, portals, initiator groups and CHAP credentials, never the global settings (base name, port, iSNS), and a change that would cut a connected client off needs your tick. The role also allows those global settings, but the key could.' },
+	{ id: 'nvmeof', label: 'NVMe over fabrics subsystems, namespaces, ports and hosts', roles: ['SHARING_NVME_TARGET_WRITE'], predefined: { role: 'SHARING_ADMIN' }, default: false, caution: 'Remora creates, edits and deletes subsystems, namespaces, TCP ports, host NQNs and the links between them, never the global settings (base NQN, RDMA, ANA) and never a DH-HMAC-CHAP key, and a change that would cut a connected host off needs your tick. The role also allows those global settings, but the key could.' },
+	{ id: 'updates', label: 'Installing TrueNAS updates', roles: ['SYSTEM_UPDATE_WRITE'], predefined: null, default: false, caution: 'Remora only installs the update TrueNAS offers, never restarts, and never changes the train or profile. The role also allows those and installing from a file, but the key could.' },
+	{ id: 'accounts', label: 'Sharing users and groups', roles: ['ACCOUNT_WRITE'], predefined: null, default: false, caution: 'This role also allows changing any user\'s password, sudo rights and API keys. Remora only creates plain sharing accounts, but the key could do more.' }
 ];
 
 /** The roles a set of picked features needs, without repeats. Unknown ids are ignored. */
@@ -53,13 +60,54 @@ export function rolesFor(setIds: readonly string[]): string[] {
 	return [...roles];
 }
 
+/** The four roles TrueNAS 27 lets a privilege hold. */
+export const PREDEFINED_ROLES: readonly string[] = ['FULL_ADMIN', 'READONLY_ADMIN', 'SHARING_ADMIN', 'REPLICATION_ADMIN'];
+
+/**
+ * Whether a TrueNAS release takes only the predefined group roles in a privilege: 27.0 and later ("Using custom privilege sets is
+ * deprecated and will be removed in TrueNAS 28. `privilege.create` and `privilege.update` reject an individual role", from the API docs of
+ * 27.0.0). `version` is what `system.info` says ("27.0.0", "TrueNAS-27.0.0-RC.1"); an unreadable one counts as an older release.
+ */
+export function predefinedOnly(version: string | null | undefined): boolean {
+	const m = /(\d+)\.\d+/.exec(version ?? '');
+	return !!m && Number(m[1]) >= 27;
+}
+
+export interface WriterRoles {
+	/** What the write user's privilege is made of. */
+	roles: string[];
+	/** Ticked features this release cannot give without FULL_ADMIN: left out. */
+	unavailable: WriteSet[];
+	/** Ticked features that will only partly work, and what is missing. */
+	partial: Array<{ set: WriteSet; lacks: string }>;
+}
+
+/** The roles for the picked features on a release: individual roles before 27, predefined group roles from 27 on (never FULL_ADMIN). */
+export function writerRoles(setIds: readonly string[], predefined: boolean): WriterRoles {
+	if (!predefined) return { roles: rolesFor(setIds), unavailable: [], partial: [] };
+	const roles = new Set<string>();
+	const unavailable: WriteSet[] = [];
+	const partial: WriterRoles['partial'] = [];
+	for (const s of WRITE_SETS) {
+		if (!setIds.includes(s.id)) continue;
+		if (!s.predefined) unavailable.push(s);
+		else {
+			roles.add(s.predefined.role);
+			if (s.predefined.lacks) partial.push({ set: s, lacks: s.predefined.lacks });
+		}
+	}
+	return { roles: [...roles], unavailable, partial };
+}
+
 /** Every role Remora might ever give its write user: anything a reused privilege holds beyond these blocks the setup. */
-const KNOWN_WRITE_ROLES = new Set(WRITE_SETS.flatMap((s) => s.roles));
+const KNOWN_WRITE_ROLES = new Set([...WRITE_SETS.flatMap((s) => s.roles), 'SHARING_ADMIN', 'REPLICATION_ADMIN']);
 /** TrueNAS adds roles that the picked ones imply (APPS_WRITE brings CATALOG_WRITE, and so on): these are fine in a reused privilege. */
 const IMPLIED_OK = /^(?:[A-Z_]+_READ|READONLY_ADMIN|CATALOG_WRITE|POOL_SCRUB_WRITE|SHARING_[A-Z]+_WRITE|DOCKER_WRITE)$/;
 
 /** What the setup found on the server, from read-only queries. */
 export interface ServerState {
+	/** TrueNAS 27 and later: a privilege may hold only the predefined group roles (see `predefinedOnly`). Unset: older. */
+	predefinedOnly?: boolean;
 	/** The administrator's own roles (from `auth.me`). */
 	adminRoles: readonly string[];
 	groups: ReadonlyArray<{ id: number; name: string; builtin: boolean; gid?: number | null }>;
@@ -94,6 +142,10 @@ export interface SetupPlan {
 	warnings: string[];
 	steps: SetupStep[];
 	writer: boolean;
+	/** The roles the write user's privilege gets (empty without a write user). */
+	writerRoles: string[];
+	/** TrueNAS takes only predefined group roles here. */
+	predefinedOnly: boolean;
 }
 
 /** Whether an administrator can create users, groups, privileges and API keys. */
@@ -129,9 +181,15 @@ function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerSta
 		else if (forOtherGroup) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'blocked', detail: `The privilege "${n.privilege}" exists but is ${priv.localGroupNames?.length ? `given to ${priv.localGroupNames.join(', ')}` : 'not given to any group'}, not to ${n.group}${groupId === undefined ? ' (which does not exist yet)' : ''}. Remora does not change it: correct it, or delete it, in TrueNAS (Credentials, Privileges).` });
 		else {
 			steps.push({ who, kind: 'privilege', name: n.privilege, action: 'reuse', detail: `The privilege "${n.privilege}" exists already and is left as it is.` });
-			if (missing.length && !sameSet(priv.roles, wantedRoles)) warnings.push(`The existing privilege "${n.privilege}" lacks ${missing.join(', ')}, so the features that need them will not work. Remora does not change it.`);
-			const extra = priv.roles.filter((r) => !wantedRoles.includes(r) && !IMPLIED_OK.test(r));
-			if (extra.length) warnings.push(`The existing privilege "${n.privilege}" also holds ${extra.join(', ')}, which you did not pick for this server.`);
+			const legacy = state.predefinedOnly === true && who === 'writer' && priv.roles.some((r) => !PREDEFINED_ROLES.includes(r));
+			if (legacy) {
+				// made on an older TrueNAS from individual roles: judged by those, not by the predefined role asked for on 27
+				warnings.push(`The existing privilege "${n.privilege}" still holds individual roles, which TrueNAS 27 deprecates (it raises an alert, and TrueNAS no longer lets such a privilege be edited). Remora does not change it. What it grants keeps working; to add more, make another privilege for ${n.group} in TrueNAS (Credentials, Privileges) with ${wantedRoles.length ? wantedRoles.join(' and ') : 'the predefined roles you need'}.`);
+			} else {
+				if (missing.length && !sameSet(priv.roles, wantedRoles)) warnings.push(`The existing privilege "${n.privilege}" lacks ${missing.join(', ')}, so the features that need them will not work. Remora does not change it.`);
+				const extra = priv.roles.filter((r) => !wantedRoles.includes(r) && !IMPLIED_OK.test(r));
+				if (extra.length) warnings.push(`The existing privilege "${n.privilege}" also holds ${extra.join(', ')}, which you did not pick for this server.`);
+			}
 		}
 	}
 	steps.push({ who, kind: 'key', name: n.user, action: 'create', detail: `Create an API key for ${n.user}. Remora keeps it and shows it to no one.` });
@@ -145,10 +203,17 @@ export function planSetup(state: ServerState, input: SetupInput): SetupPlan {
 	if (!adminCanSetUp(state.adminRoles)) {
 		problems.push('That administrator cannot create users, groups, privileges and API keys. Use a full administrator (such as truenas_admin), or one that holds Account Write, Privilege Write and API Key Write.');
 	}
-	const wantedWriteRoles = rolesFor(input.writeSets);
+	const pre = state.predefinedOnly === true;
+	const wr = writerRoles(input.writeSets, pre);
+	const wantedWriteRoles = wr.roles;
+	if (pre) {
+		if (wr.unavailable.length) warnings.push(`TrueNAS 27 lets a privilege hold only the predefined roles (Full Admin, Read-Only Admin, Sharing Admin, Replication Admin), so these cannot be given to Remora's write user, which never gets Full Admin: ${wr.unavailable.map((u) => u.label).join('; ')}. They stay read-only here.`);
+		for (const p of wr.partial) warnings.push(`${p.set.label}: this will work except ${p.lacks}.`);
+		if (wantedWriteRoles.length) warnings.push(`Sharing Admin and Replication Admin allow more than Remora uses (Sharing Admin: every share type, FTP, S3 and WebShare shares, datasets and file permissions; Replication Admin: replication tasks and SSH credentials). Remora's own method list is what holds the line.`);
+	}
 	planOne('reader', READ_ROLES, state, steps, warnings);
 	const writer = wantedWriteRoles.length > 0;
 	if (writer) planOne('writer', wantedWriteRoles, state, steps, warnings);
 	for (const s of steps) if (s.action === 'blocked') problems.push(s.detail);
-	return { ok: problems.length === 0, problems, warnings, steps, writer };
+	return { ok: problems.length === 0, problems, warnings, steps, writer, writerRoles: wantedWriteRoles, predefinedOnly: pre };
 }

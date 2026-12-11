@@ -352,8 +352,9 @@
 			<fieldset>
 				<legend class="small muted">What may Remora change on that server?</legend>
 				<p class="muted small">{form.id ? 'The read-only user keeps working. Tick the features the write user is for; with none ticked Remora becomes read-only on that server.' : 'The read-only user is always made. Tick the features that should also work; with none ticked Remora stays read-only there.'} You can see exactly what will be done before anything is.</p>
+				<p class="muted small">TrueNAS 27 lets a privilege hold only its four predefined roles, so there the write user gets Sharing Admin and/or Replication Admin and never Full Admin. Features marked "not on TrueNAS 27" would need Full Admin and stay read-only there; the preview says what applies to the server you are setting up.</p>
 				{#each WRITE_SETS as s (s.id)}
-					<label class="check top"><input type="checkbox" checked={sets.includes(s.id)} onchange={() => toggleSet(s.id)} /> <span>{s.label}{#if s.caution}<span class="warn-text small"> ⚠ {s.caution}</span>{/if}</span></label>
+					<label class="check top"><input type="checkbox" checked={sets.includes(s.id)} onchange={() => toggleSet(s.id)} /> <span>{s.label}{#if !s.predefined}<span class="muted small"> (not on TrueNAS 27)</span>{:else if s.predefined.lacks}<span class="muted small"> (on TrueNAS 27 not {s.predefined.lacks.split(' (')[0]})</span>{/if}{#if s.caution}<span class="warn-text small"> ⚠ {s.caution}</span>{/if}</span></label>
 				{/each}
 				{#if form.id}<label class="check top"><input type="checkbox" bind:checked={revokeOld} /> <span>Afterwards delete the API keys Remora made earlier for these two users on that server <span class="muted small">(only keys named like <code>remora-reader-…</code> or <code>remora-writer-…</code>; a key you made by hand is never touched)</span></span></label>{/if}
 			</fieldset>

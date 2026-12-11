@@ -381,6 +381,39 @@ describe('against a fake TrueNAS', () => {
 		});
 	});
 
+	describe('on TrueNAS 27, which takes only predefined roles in a privilege', () => {
+		beforeEach(() => {
+			server.handlers.set('system.info', () => ({ version: '27.0.0', hostname: 'file03' }));
+			const inner = server.handlers.get('privilege.create')!;
+			server.handlers.set('privilege.create', (params, client) => {
+				const d = params[0] as { roles: string[] };
+				const bad = d.roles.filter((r) => !['FULL_ADMIN', 'READONLY_ADMIN', 'SHARING_ADMIN', 'REPLICATION_ADMIN'].includes(r));
+				if (bad.length) throw new Error('[EINVAL] privilege_create.roles: Using custom privilege sets is deprecated and will be removed in TrueNAS 28. Only the predefined group roles may be granted.');
+				return inner(params, client);
+			});
+		});
+		it('previews the predefined roles and what stays read-only', async () => {
+			const pv = await previewSetup(request({ writeSets: ['shares', 'nvmeof', 'apps'] }), connect);
+			expect(pv.version).toBe('27.0.0');
+			expect(pv.plan.predefinedOnly).toBe(true);
+			expect(pv.plan.writerRoles).toEqual(['SHARING_ADMIN']);
+			expect(pv.plan.warnings.join(' ')).toMatch(/Apps/);
+		});
+		it('creates the write privilege from Sharing Admin and never sends an individual role or Full Admin', async () => {
+			const r = await runSetup(request({ writeSets: ['shares', 'datasets', 'iscsi', 'nvmeof', 'snapshots', 'apps'] }), actor, 'nas2', async () => {}, new Date(), connect);
+			const sent = calls('privilege.create').map((c) => (c.params[0] as { name: string; roles: string[] }));
+			expect(sent.map((x) => x.name)).toEqual(['Remora reads', 'Remora writes']);
+			expect(sent[1]!.roles.sort()).toEqual(['REPLICATION_ADMIN', 'SHARING_ADMIN']);
+			expect(sent.flatMap((x) => x.roles)).not.toContain('FULL_ADMIN');
+			expect(r.writeKey).toMatch(/key-text/);
+		});
+		it('makes only the read-only user when every ticked feature needs Full Admin', async () => {
+			const r = await runSetup(request({ writeSets: ['apps', 'accounts'] }), actor, 'nas2', async () => {}, new Date(), connect);
+			expect(r.writeKey).toBeNull();
+			expect(calls('privilege.create')).toHaveLength(1);
+		});
+	});
+
 	describe('replacing the keys of a server that is already set up', () => {
 		// the state of a server set up earlier by Remora, plus a key somebody made by hand and one of another user
 		const setUpEarlier = () => {

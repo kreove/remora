@@ -12,7 +12,7 @@
  * - The API keys go straight into the servers file; they are not sent to the browser.
  */
 import { API_VERSION } from '../api/generated/index.ts';
-import { planSetup, SETUP_NAMES, rolesFor, READ_ROLES, type ServerState, type SetupPlan, type SetupStep, type SetupWho } from '../server-setup.ts';
+import { planSetup, predefinedOnly, SETUP_NAMES, READ_ROLES, type ServerState, type SetupPlan, type SetupStep, type SetupWho } from '../server-setup.ts';
 import { audit, AuditUnavailable } from './audit.ts';
 import { toKeyReport } from './server-check.ts';
 import { BootstrapError, BootstrapSession, type AdminLogin } from './truenas/bootstrap-session.ts';
@@ -114,7 +114,9 @@ async function readState(s: BootstrapSession): Promise<{ state: ServerState; adm
 	const groups = rows(await s.call('group.query', [[['name', 'in', names.map((n) => n.group)]], { select: ['id', 'gid', 'name', 'builtin'] }]));
 	const users = rows(await s.call('user.query', [[['username', 'in', names.map((n) => n.user)]], { select: ['id', 'username', 'local', 'builtin', 'group', 'groups'] }]));
 	const privileges = rows(await s.call('privilege.query', [[['name', 'in', names.map((n) => n.privilege)]], { select: ['id', 'name', 'roles', 'local_groups'] }]));
+	const version = typeof info?.version === 'string' ? info.version : null;
 	const state: ServerState = {
+		predefinedOnly: predefinedOnly(version),
 		adminRoles: me.roles,
 		groups: groups.flatMap((g) => (typeof g.id === 'number' && typeof g.name === 'string' ? [{ id: g.id, gid: typeof g.gid === 'number' ? g.gid : null, name: g.name, builtin: g.builtin === true }] : [])),
 		users: users.flatMap((u) => {
@@ -128,7 +130,7 @@ async function readState(s: BootstrapSession): Promise<{ state: ServerState; adm
 				: []
 		)
 	};
-	return { state, adminUser: me.user, hostname: typeof info?.hostname === 'string' ? info.hostname : null, version: typeof info?.version === 'string' ? info.version : null };
+	return { state, adminUser: me.user, hostname: typeof info?.hostname === 'string' ? info.hostname : null, version };
 }
 
 /** What setting up would do on this server. Reads only; the login is closed before this returns. */
@@ -247,6 +249,8 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 				try {
 					made = await step('privilege.create', 'create privilege', target, [{ name, local_groups: [ref], ds_groups: [], roles, web_shell: false }]);
 				} catch (err) {
+					// this release takes only predefined roles and Remora asked for individual ones: no other number would help
+					if (err instanceof SetupError && /predefined|individual role/i.test(err.message)) throw new SetupError(`${err.message} This TrueNAS accepts only the predefined roles in a privilege; Remora's setup does not know that about this release yet.`, created);
 					// a number that is no group in the way this release reads it is refused: the other reading may still fit
 					if (i < refs.length - 1 && err instanceof SetupError) continue;
 					throw err;
@@ -275,7 +279,7 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 		// everything but the keys first: a failure here leaves nothing that works on its own
 		for (const w of who) {
 			const n = SETUP_NAMES[w];
-			const roles = w === 'reader' ? [...READ_ROLES] : rolesFor(req.writeSets);
+			const roles = w === 'reader' ? [...READ_ROLES] : plan.writerRoles;
 			const actionOf = (kind: SetupStep['kind']) => plan.steps.find((p) => p.who === w && p.kind === kind)!.action;
 			const existing = read.state.groups.find((g) => g.name === n.group);
 			let groupId: number | null = existing?.id ?? null;
