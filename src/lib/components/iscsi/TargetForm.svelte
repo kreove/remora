@@ -74,7 +74,7 @@
 	<fieldset>
 		<legend class="muted small">Who may log in, and where</legend>
 		{#each groups as g, i (i)}
-			<div class="row">
+			<div class="row bottom">
 				<label class="field"><span class="muted small">Portal</span>
 					<select bind:value={g.portal} aria-label="Portal">
 						{#each iscsi.portals as p (p.id)}<option value={p.id}>{p.id}{p.comment ? ` · ${p.comment}` : ''} · {p.listen.map((l) => l.ip).join(', ')}</option>{/each}

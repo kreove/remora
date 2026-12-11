@@ -59,6 +59,10 @@
 		gap: 0.6rem;
 		align-items: center;
 	}
+	/* a row of labelled fields with a button: the button lines up with the inputs, not with the middle of label plus input */
+	.editor :global(.row.bottom) {
+		align-items: flex-end;
+	}
 	.editor :global(.check) {
 		display: flex;
 		gap: 0.4rem;
