@@ -58,6 +58,7 @@
 	let sets = $state<string[]>(WRITE_SETS.filter((s) => s.default).map((s) => s.id));
 	// replacing the keys of a server that is already added: also delete the keys Remora made earlier
 	let revokeOld = $state(true);
+	let fullAdmin = $state(false);
 	interface Preview {
 		plan: SetupPlan;
 		oldKeys: Array<{ user: string; name: string }>;
@@ -79,7 +80,7 @@
 	function setupBody(f: Form) {
 		const admin = { username: adminUser.trim(), password: adminPassword, ...(adminOtp.trim() ? { otp: adminOtp.trim() } : {}) };
 		// an existing server is reached with its saved host and certificate, whatever the form says
-		return f.id ? { id: f.id, setup: { admin, writeSets: sets, revokeOld } } : { host: f.host, fingerprint: f.fingerprint, setup: { admin, writeSets: sets } };
+		return f.id ? { id: f.id, setup: { admin, writeSets: sets, revokeOld, fullAdmin } } : { host: f.host, fingerprint: f.fingerprint, setup: { admin, writeSets: sets, fullAdmin } };
 	}
 	async function runPreview(): Promise<void> {
 		if (!form) return;
@@ -112,6 +113,7 @@
 		forgetLogin();
 		preview = null;
 		revokeOld = true;
+		fullAdmin = false;
 		// a server that can change things keeps the usual features ticked; a read-only one stays read-only unless some are picked
 		sets = s.hasWriteKey ? WRITE_SETS.filter((x) => x.default).map((x) => x.id) : [];
 		reset();
@@ -352,7 +354,8 @@
 			<fieldset>
 				<legend class="small muted">What may Remora change on that server?</legend>
 				<p class="muted small">{form.id ? 'The read-only user keeps working. Tick the features the write user is for; with none ticked Remora becomes read-only on that server.' : 'The read-only user is always made. Tick the features that should also work; with none ticked Remora stays read-only there.'} You can see exactly what will be done before anything is.</p>
-				<p class="muted small">TrueNAS 27 lets a privilege hold only its four predefined roles, so there the write user gets Sharing Admin and/or Replication Admin and never Full Admin. Features marked "not on TrueNAS 27" would need Full Admin and stay read-only there; the preview says what applies to the server you are setting up.</p>
+				<p class="muted small">TrueNAS 27 lets a privilege hold only its four predefined roles, so there the write user gets Sharing Admin and/or Replication Admin. Features marked "not on TrueNAS 27" stay read-only there unless you tick Full Admin below; the preview says what applies to the server you are setting up.</p>
+				<label class="check top"><input type="checkbox" bind:checked={fullAdmin} /> <span>TrueNAS 27 and later: give the write user Full Admin <span class="warn-text small"> ⚠ This makes every ticked feature work, but the write key can then do anything in TrueNAS. Only Remora's own list of allowed methods (and the audit log) limits it. Ignored on older TrueNAS, where the roles of the ticked features are used.</span></span></label>
 				{#each WRITE_SETS as s (s.id)}
 					<label class="check top"><input type="checkbox" checked={sets.includes(s.id)} onchange={() => toggleSet(s.id)} /> <span>{s.label}{#if !s.predefined}<span class="muted small"> (not on TrueNAS 27)</span>{:else if s.predefined.lacks}<span class="muted small"> (on TrueNAS 27 not {s.predefined.lacks.split(' (')[0]})</span>{/if}{#if s.caution}<span class="warn-text small"> ⚠ {s.caution}</span>{/if}</span></label>
 				{/each}

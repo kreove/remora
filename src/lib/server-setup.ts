@@ -82,9 +82,11 @@ export interface WriterRoles {
 	partial: Array<{ set: WriteSet; lacks: string }>;
 }
 
-/** The roles for the picked features on a release: individual roles before 27, predefined group roles from 27 on (never FULL_ADMIN). */
-export function writerRoles(setIds: readonly string[], predefined: boolean): WriterRoles {
+/** The roles for the picked features on a release: individual roles before 27, predefined group roles from 27 on (FULL_ADMIN only when asked for with `fullAdmin`). */
+export function writerRoles(setIds: readonly string[], predefined: boolean, fullAdmin = false): WriterRoles {
 	if (!predefined) return { roles: rolesFor(setIds), unavailable: [], partial: [] };
+	// the person chose to give the write user Full Admin (the only way to get every feature on 27): one role covers all that was ticked
+	if (fullAdmin) return { roles: WRITE_SETS.some((s) => setIds.includes(s.id)) ? ['FULL_ADMIN'] : [], unavailable: [], partial: [] };
 	const roles = new Set<string>();
 	const unavailable: WriteSet[] = [];
 	const partial: WriterRoles['partial'] = [];
@@ -118,6 +120,8 @@ export interface ServerState {
 export interface SetupInput {
 	/** Whether to make the write user, and which features it is for. Empty: only the read-only user. */
 	writeSets: readonly string[];
+	/** TrueNAS 27 and later only: give the write user Full Admin, because some features can't be had in a smaller role. Ignored on older releases. */
+	fullAdmin?: boolean;
 }
 
 export type StepKind = 'group' | 'user' | 'privilege' | 'key';
@@ -146,6 +150,8 @@ export interface SetupPlan {
 	writerRoles: string[];
 	/** TrueNAS takes only predefined group roles here. */
 	predefinedOnly: boolean;
+	/** The write user is to get Full Admin (chosen, on 27 and later). */
+	fullAdmin: boolean;
 }
 
 /** Whether an administrator can create users, groups, privileges and API keys. */
@@ -155,7 +161,7 @@ export function adminCanSetUp(roles: readonly string[]): boolean {
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerState, steps: SetupStep[], warnings: string[]): void {
+function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerState, steps: SetupStep[], warnings: string[], fullAdminChosen = false): void {
 	const n = SETUP_NAMES[who];
 	const group = state.groups.find((g) => g.name === n.group);
 	const user = state.users.find((u) => u.username === n.user);
@@ -173,7 +179,7 @@ function planOne(who: SetupWho, wantedRoles: readonly string[], state: ServerSta
 	const groupId = group?.id;
 	if (!priv) steps.push({ who, kind: 'privilege', name: n.privilege, action: 'create', detail: `Create the privilege "${n.privilege}" for ${n.group}: ${wantedRoles.join(', ')}.` });
 	else {
-		const allowed = who === 'reader' ? (r: string) => r === 'READONLY_ADMIN' || /_READ$/.test(r) : (r: string) => KNOWN_WRITE_ROLES.has(r) || IMPLIED_OK.test(r);
+		const allowed = who === 'reader' ? (r: string) => r === 'READONLY_ADMIN' || /_READ$/.test(r) : (r: string) => KNOWN_WRITE_ROLES.has(r) || IMPLIED_OK.test(r) || (fullAdminChosen && r === 'FULL_ADMIN');
 		const stray = priv.roles.filter((r) => !allowed(r));
 		const missing = wantedRoles.filter((r) => !priv.roles.includes(r));
 		const forOtherGroup = groupId === undefined || !priv.localGroups.includes(groupId);
@@ -204,16 +210,18 @@ export function planSetup(state: ServerState, input: SetupInput): SetupPlan {
 		problems.push('That administrator cannot create users, groups, privileges and API keys. Use a full administrator (such as truenas_admin), or one that holds Account Write, Privilege Write and API Key Write.');
 	}
 	const pre = state.predefinedOnly === true;
-	const wr = writerRoles(input.writeSets, pre);
+	const full = pre && input.fullAdmin === true;
+	const wr = writerRoles(input.writeSets, pre, full);
 	const wantedWriteRoles = wr.roles;
-	if (pre) {
+	if (full && wr.roles.length) warnings.push("The write user gets Full Admin, as you chose: TrueNAS 27 has no smaller role for apps, pool changes, scrub schedules, update installs, user administration or deleting datasets and snapshots. The key can then do anything in TrueNAS; only Remora's own list of allowed methods (and the audit log) stops it from doing more than the pages offer. Keep the key out of anyone's hands.");
+	else if (pre) {
 		if (wr.unavailable.length) warnings.push(`TrueNAS 27 lets a privilege hold only the predefined roles (Full Admin, Read-Only Admin, Sharing Admin, Replication Admin), so these cannot be given to Remora's write user, which never gets Full Admin: ${wr.unavailable.map((u) => u.label).join('; ')}. They stay read-only here.`);
 		for (const p of wr.partial) warnings.push(`${p.set.label}: this will work except ${p.lacks}.`);
 		if (wantedWriteRoles.length) warnings.push(`Sharing Admin and Replication Admin allow more than Remora uses (Sharing Admin: every share type, FTP, S3 and WebShare shares, datasets and file permissions; Replication Admin: replication tasks and SSH credentials). Remora's own method list is what holds the line.`);
 	}
 	planOne('reader', READ_ROLES, state, steps, warnings);
 	const writer = wantedWriteRoles.length > 0;
-	if (writer) planOne('writer', wantedWriteRoles, state, steps, warnings);
+	if (writer) planOne('writer', wantedWriteRoles, state, steps, warnings, full);
 	for (const s of steps) if (s.action === 'blocked') problems.push(s.detail);
-	return { ok: problems.length === 0, problems, warnings, steps, writer, writerRoles: wantedWriteRoles, predefinedOnly: pre };
+	return { ok: problems.length === 0, problems, warnings, steps, writer, writerRoles: wantedWriteRoles, predefinedOnly: pre, fullAdmin: full && writer };
 }

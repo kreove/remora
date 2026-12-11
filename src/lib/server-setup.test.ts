@@ -174,3 +174,31 @@ describe('TrueNAS 27 (only predefined roles in a privilege)', () => {
 		expect(planSetup(state, { writeSets: ['shares'] }).ok).toBe(false);
 	});
 });
+
+describe('TrueNAS 27 with Full Admin chosen', () => {
+	it('gives one role, FULL_ADMIN, for everything ticked, and warns that Remora\'s method list is the only line', () => {
+		const w = writerRoles(['shares', 'apps', 'datasets', 'accounts'], true, true);
+		expect(w).toEqual({ roles: ['FULL_ADMIN'], unavailable: [], partial: [] });
+		expect(writerRoles([], true, true).roles).toEqual([]);
+		const p = planSetup(empty({ predefinedOnly: true }), { writeSets: ['shares', 'apps'], fullAdmin: true });
+		expect(p.ok).toBe(true);
+		expect(p.fullAdmin).toBe(true);
+		expect(p.writerRoles).toEqual(['FULL_ADMIN']);
+		expect(p.warnings.join(' ')).toMatch(/Full Admin, as you chose/);
+	});
+	it('is ignored on older releases, which keep the individual roles', () => {
+		const p = planSetup(empty({ predefinedOnly: false }), { writeSets: ['shares'], fullAdmin: true });
+		expect(p.writerRoles).toEqual(['SHARING_SMB_WRITE', 'SHARING_NFS_WRITE']);
+		expect(p.fullAdmin).toBe(false);
+	});
+	it('is never the default', () => {
+		const p = planSetup(empty({ predefinedOnly: true }), { writeSets: ['shares', 'apps'] });
+		expect(p.writerRoles).toEqual(['SHARING_ADMIN']);
+		expect(p.fullAdmin).toBe(false);
+	});
+	it('accepts an existing writer privilege holding Full Admin only when it was chosen', () => {
+		const state = (): ServerState => empty({ predefinedOnly: true, groups: [{ id: 51, name: 'remora-writers', builtin: false }], privileges: [{ id: 71, name: 'Remora writes', roles: ['FULL_ADMIN'], localGroups: [51] }] });
+		expect(planSetup(state(), { writeSets: ['shares'] }).ok).toBe(false);
+		expect(planSetup(state(), { writeSets: ['shares'], fullAdmin: true }).ok).toBe(true);
+	});
+});

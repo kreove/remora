@@ -95,7 +95,7 @@ export async function checkServer(input: { host: string; fingerprint: string; re
 	if (input.writeKey) {
 		try {
 			out.write = (await inspect({ ...cfg, apiKey: input.writeKey }, false)).me;
-			if (out.write.roles.includes('FULL_ADMIN')) out.warnings.push(`The write key (user ${out.write.user}) is a full administrator. Give Remora a user with only the roles of the features you want to use.`);
+			if (out.write.roles.includes('FULL_ADMIN')) out.warnings.push(`The write key (user ${out.write.user}) is a full administrator. Unless you chose that on purpose (TrueNAS 27 has no smaller role for apps, pool changes or deletes), give Remora a user with only the roles of the features you want to use.`);
 			if (out.write.user === out.read.user) out.warnings.push('The read and write keys belong to the same TrueNAS user. Use two users, so that the read connection can never change anything.');
 		} catch (err) {
 			out.problem = `The write key was not accepted: ${reason(err, secrets)}`;

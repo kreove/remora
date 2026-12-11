@@ -56,12 +56,13 @@ const fail = (message: string, status = 400) => json({ message }, { status });
  * The administrator login for setting a new server up: used for this one request and then forgotten. It is only ever read from the
  * body of a POST, never from the address, never logged, and not echoed back in any answer.
  */
-function readSetup(raw: unknown): { admin: { username: string; password: string; otp?: string }; writeSets: string[]; revokeOld: boolean } {
+function readSetup(raw: unknown): { admin: { username: string; password: string; otp?: string }; writeSets: string[]; revokeOld: boolean; fullAdmin: boolean } {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ServersError("Give the administrator's user name and password.");
 	const b = raw as Record<string, unknown>;
-	const extra = Object.keys(b).filter((k) => !['admin', 'writeSets', 'revokeOld'].includes(k));
+	const extra = Object.keys(b).filter((k) => !['admin', 'writeSets', 'revokeOld', 'fullAdmin'].includes(k));
 	if (extra.length) throw new ServersError(`Not accepted here: ${extra.join(', ')}.`);
 	if (b.revokeOld !== undefined && typeof b.revokeOld !== 'boolean') throw new ServersError('revokeOld must be true or false.');
+	if (b.fullAdmin !== undefined && typeof b.fullAdmin !== 'boolean') throw new ServersError('fullAdmin must be true or false.');
 	const a = b.admin && typeof b.admin === 'object' && !Array.isArray(b.admin) ? (b.admin as Record<string, unknown>) : {};
 	const username = typeof a.username === 'string' ? a.username.trim() : '';
 	const password = typeof a.password === 'string' ? a.password : '';
@@ -71,7 +72,7 @@ function readSetup(raw: unknown): { admin: { username: string; password: string;
 	if (otp && !/^[0-9]{6,8}$/.test(otp)) throw new ServersError('The one-time code is 6 to 8 digits.');
 	const sets = Array.isArray(b.writeSets) ? b.writeSets : [];
 	if (sets.length > 20 || sets.some((x) => typeof x !== 'string' || x.length > 40)) throw new ServersError('Pick the features from the list.');
-	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[], revokeOld: b.revokeOld === true };
+	return { admin: { username, password, ...(otp ? { otp } : {}) }, writeSets: sets as string[], revokeOld: b.revokeOld === true, fullAdmin: b.fullAdmin === true };
 }
 
 /** The server's connection settings with whatever the request leaves out filled in from the stored server. */

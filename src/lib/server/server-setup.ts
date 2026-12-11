@@ -26,6 +26,8 @@ export interface SetupRequest {
 	admin: AdminLogin;
 	/** The ids of the features the write user is for (see WRITE_SETS); empty: no write user. */
 	writeSets: readonly string[];
+	/** TrueNAS 27 and later: give the write user Full Admin (see `writerRoles`). */
+	fullAdmin?: boolean;
 	/**
 	 * Replacing keys: once the new keys are saved, delete Remora's earlier API keys of its two users (see `isRemoraKeyName`). Never touches a
 	 * key that is not named the way Remora names its own.
@@ -139,7 +141,7 @@ export async function previewSetup(req: SetupRequest, connect: OpenSession = ope
 	try {
 		const r = await readState(s);
 		const old = await readOldKeys(s);
-		return { plan: planSetup(r.state, { writeSets: req.writeSets }), oldKeys: old.map((k) => ({ user: k.user, name: k.name })), adminUser: r.adminUser, hostname: r.hostname, version: r.version };
+		return { plan: planSetup(r.state, { writeSets: req.writeSets, fullAdmin: req.fullAdmin === true }), oldKeys: old.map((k) => ({ user: k.user, name: k.name })), adminUser: r.adminUser, hostname: r.hostname, version: r.version };
 	} catch (err) {
 		throw err instanceof SetupError ? err : new SetupError(err instanceof BootstrapError ? err.message : 'Could not read the server.');
 	} finally {
@@ -192,7 +194,7 @@ export async function runSetup(req: SetupRequest, actor: Actor, serverId: string
 	const madeKeys: Array<{ id: number; user: string }> = [];
 	try {
 		const read = await readState(s);
-		const plan = planSetup(read.state, { writeSets: req.writeSets });
+		const plan = planSetup(read.state, { writeSets: req.writeSets, fullAdmin: req.fullAdmin === true });
 		if (!plan.ok) throw new SetupError(`Nothing was created: ${plan.problems.join(' ')}`);
 		const where = `${req.host} (as administrator ${read.adminUser})`;
 

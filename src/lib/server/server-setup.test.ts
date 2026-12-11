@@ -407,6 +407,14 @@ describe('against a fake TrueNAS', () => {
 			expect(sent.flatMap((x) => x.roles)).not.toContain('FULL_ADMIN');
 			expect(r.writeKey).toMatch(/key-text/);
 		});
+		it('creates a Full Admin privilege for the write user when that was chosen, and says so in the preview', async () => {
+			const pv = await previewSetup(request({ writeSets: ['apps', 'datasets'], fullAdmin: true }), connect);
+			expect(pv.plan.writerRoles).toEqual(['FULL_ADMIN']);
+			await runSetup(request({ writeSets: ['apps', 'datasets'], fullAdmin: true }), actor, 'nas2', async () => {}, new Date(), connect);
+			const sent = calls('privilege.create').map((c) => c.params[0] as { name: string; roles: string[] });
+			expect(sent.find((x) => x.name === 'Remora writes')!.roles).toEqual(['FULL_ADMIN']);
+			expect(sent.find((x) => x.name === 'Remora reads')!.roles).toEqual(['READONLY_ADMIN']);
+		});
 		it('makes only the read-only user when every ticked feature needs Full Admin', async () => {
 			const r = await runSetup(request({ writeSets: ['apps', 'accounts'] }), actor, 'nas2', async () => {}, new Date(), connect);
 			expect(r.writeKey).toBeNull();
