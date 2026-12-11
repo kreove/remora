@@ -3,7 +3,7 @@ import { toFleetServer } from './fleet.ts';
 import type { LiveSnapshot } from './live.ts';
 
 const NOW = Date.UTC(2026, 11, 7);
-const info = { id: 'nas2', name: 'Office NAS', host: 'nas2.lan', primary: false };
+const info = { id: 'nas2', name: 'Office NAS', host: 'nas2.lan', primary: false, fromDeployment: false };
 const snap = (o: Record<string, unknown> = {}): LiveSnapshot =>
 	({
 		connection: { state: 'ready', host: 'nas2.lan', apiVersion: 'v25.10.5', typesGenerated: true, error: null, pinWarning: null, certificate: { expiresAt: NOW + 200 * 86_400_000, pinned: true }, writes: { enabled: true, reason: null } },
@@ -58,7 +58,7 @@ describe('toFleetServer', () => {
 	});
 
 	it('names the primary server in its links like any other', () => {
-		const s = toFleetServer({ id: 'primary', name: 'file03', host: 'file03', primary: true }, snap({ pools: [{ name: 'vault', status: 'FAULTED', healthy: false, size: 1, allocated: 0, free: 1 }] }), NOW);
+		const s = toFleetServer({ id: 'primary', name: 'file03', host: 'file03', primary: true, fromDeployment: true }, snap({ pools: [{ name: 'vault', status: 'FAULTED', healthy: false, size: 1, allocated: 0, free: 1 }] }), NOW);
 		// always with the server in it, so a link from another server's page really goes to the primary
 		expect(s.notes[0]!.href).toBe('/s/primary/zfs');
 	});

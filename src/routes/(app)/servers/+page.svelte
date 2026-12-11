@@ -46,6 +46,8 @@
 	let check = $state<ServerCheck | null>(null);
 	let cert = $state<CertificateInfo | null>(null);
 	let saveAnyway = $state(false);
+	// adding the main server: the deployment names none, so this one takes that place (its id is `primary`)
+	let asMain = $state(false);
 
 	// --- setting Remora up on the new server with an administrator's login. The password is held here only until the request that
 	// needs it is done, sent over HTTPS to Remora's server, used once and never stored there. ---
@@ -94,6 +96,7 @@
 	}
 
 	function openAdd(): void {
+		asMain = view?.mainOpen ?? false;
 		form = { id: null, name: '', host: '', fingerprint: '', readKey: '', writeKey: '', removeWriteKey: false, hadWriteKey: false };
 		mode = 'setup';
 		adminUser = '';
@@ -180,7 +183,7 @@
 		}
 		if (!f.id && mode === 'setup') {
 			// add the server and let Remora create its own users and keys on it; the keys never come to the browser
-			const r = await postJson<ServersView & { setup?: { created: string[]; warnings: string[]; readUser: string | null; writeUser: string | null } }>('/api/servers', { action: 'add', name: f.name, ...setupBody(f) });
+			const r = await postJson<ServersView & { setup?: { created: string[]; warnings: string[]; readUser: string | null; writeUser: string | null } }>('/api/servers', { action: 'add', name: f.name, ...setupBody(f), ...(asMain ? { id: 'primary' } : {}) });
 			busy = false;
 			forgetLogin();
 			if (!r.ok) {
@@ -189,14 +192,14 @@
 			}
 			view = r.data;
 			const made = r.data.setup;
-			note = { ok: true, text: `Added ${f.name}. Remora created ${made?.created.join(', ') || 'nothing new (it was already set up)'}, and is connecting to it.${made?.warnings.length ? ` ${made.warnings.join(' ')}` : ''} The administrator login was not kept.` };
+			note = { ok: true, text: `Added ${f.name}${asMain ? ' as the main server' : ''}. Remora created ${made?.created.join(', ') || 'nothing new (it was already set up)'}, and is connecting to it.${made?.warnings.length ? ` ${made.warnings.join(' ')}` : ''} The administrator login was not kept.` };
 			form = null;
 			preview = null;
 			return;
 		}
 		const body = f.id
 			? { action: 'update', id: f.id, name: f.name, host: f.host, fingerprint: f.fingerprint, ...(f.readKey ? { readKey: f.readKey } : {}), ...(f.removeWriteKey ? { writeKey: null } : f.writeKey ? { writeKey: f.writeKey } : {}), ...(saveAnyway ? { skipCheck: true } : {}) }
-			: { action: 'add', name: f.name, host: f.host, fingerprint: f.fingerprint, readKey: f.readKey, ...(f.writeKey ? { writeKey: f.writeKey } : {}), ...(saveAnyway ? { skipCheck: true } : {}) };
+			: { action: 'add', name: f.name, ...(asMain ? { id: 'primary' } : {}), host: f.host, fingerprint: f.fingerprint, readKey: f.readKey, ...(f.writeKey ? { writeKey: f.writeKey } : {}), ...(saveAnyway ? { skipCheck: true } : {}) };
 		const r = await postJson<ServersView>('/api/servers', body);
 		busy = false;
 		if (!r.ok) {
@@ -231,7 +234,7 @@
 <header class="page-head">
 	<div>
 		<h1>Servers</h1>
-		<p class="muted small">The TrueNAS servers Remora is connected to. The first one comes from the deployment; others are added here. Each has its own read key and, if Remora may make changes there, a separate write key. Keys are kept on Remora's volume and are never shown again.</p>
+		<p class="muted small">The TrueNAS servers Remora is connected to. The main server is the one every address without <code>/s/…</code> shows: it comes from the deployment or, when the deployment names none, is the first one added here. Each has its own read key and, if Remora may make changes there, a separate write key. Keys are kept on Remora's volume and are never shown again.</p>
 	</div>
 	<div class="actions">
 		{#if canEdit}<button type="button" onclick={openAdd} disabled={!!form || (view?.servers.length ?? 0) > (view?.max ?? 20)}>Add a server…</button>{/if}
@@ -246,6 +249,9 @@
 {/if}
 {#if note}<p class="small {note.ok ? 'ok-text' : 'err'}" role="status">{note.text}</p>{/if}
 
+{#if view?.mainOpen}
+	<p class="panel info" role="status">This Remora has no main server yet: the deployment does not name one. Add one below and it becomes the main server (the one pages show before you pick another).</p>
+{/if}
 {#if view}
 	<div class="panel table-wrap">
 		<table>
@@ -253,11 +259,11 @@
 				<tr><th>Server</th><th>Host</th><th>Connection</th><th>Changes</th><th></th></tr>
 			</thead>
 			<tbody>
-				{#each view.servers as s (s.id)}
+				{#each view.servers.filter((x) => !(view?.mainOpen && x.fromDeployment)) as s (s.id)}
 					<tr>
 						<td>
 							<strong>{s.name}</strong>
-							{#if s.primary}<span class="badge info" title="Set by the deployment (TRUENAS_HOST and the keys beside it)">from the deployment</span>{/if}
+							{#if s.fromDeployment}<span class="badge info" title="Set by the deployment (TRUENAS_HOST and the keys beside it)">from the deployment</span>{:else if s.primary}<span class="badge info" title="Every address without /s/… shows this server">main server</span>{/if}
 							<div class="muted small mono">{s.id}</div>
 						</td>
 						<td class="mono">{s.host}{s.version ? ` · TrueNAS ${s.version}` : ''}</td>
@@ -267,7 +273,7 @@
 						</td>
 						<td>{s.hasWriteKey ? (s.canWrite ? 'allowed' : 'key set, not usable') : 'read-only'}</td>
 						<td class="right">
-							{#if !s.primary && canEdit}
+							{#if !s.fromDeployment && canEdit}
 								<button type="button" onclick={() => openEdit(s)} disabled={!!form}>Edit…</button>
 								<button type="button" onclick={() => ((ask = { id: s.id, name: s.name }), (typed = ''), (note = null))} disabled={!!form}>Remove…</button>
 							{/if}
@@ -296,8 +302,11 @@
 {#if form}
 	<form class="panel form" onsubmit={(e) => (e.preventDefault(), void save())} aria-label={form.id ? `Edit ${form.name}` : 'Add a server'}>
 		<h2>{form.id ? `Edit ${form.name}` : 'Add a server'}</h2>
-		<div class="grid">
-			<label>Name <input bind:value={form.name} placeholder="Office NAS" autocomplete="off" required /></label>
+		{#if !form.id && view?.mainOpen}
+				<label class="check"><input type="checkbox" bind:checked={asMain} /> <span><strong>Make this the main server</strong> <span class="muted small">the one every page shows before you pick another; it keeps the files and history the main server has always had</span></span></label>
+			{/if}
+			<div class="grid">
+				<label>Name <input bind:value={form.name} placeholder="Office NAS" autocomplete="off" required /></label>
 			<label>Host <input bind:value={form.host} placeholder="nas2.example.dk or 10.0.0.5" autocomplete="off" spellcheck="false" required /></label>
 		</div>
 

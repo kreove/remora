@@ -113,6 +113,7 @@
 			<li>Pin the certificate: <code>npm run tls:fingerprint</code>, then paste the value into <code>TRUENAS_TLS_FINGERPRINT</code>.</li>
 			<li>Restart Remora.</li>
 		</ol>
+		<p class="muted">Or, if this Remora keeps a servers file (<code>REMORA_SERVERS_FILE</code>), an administrator can add the server on the <a href={href('/servers')}>Servers page</a> instead: the first one added becomes the main server.</p>
 	</section>
 {/if}
 

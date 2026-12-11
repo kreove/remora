@@ -16,6 +16,15 @@ export function validServerId(id: unknown): id is string {
 	return typeof id === 'string' && ID.test(id) && !id.endsWith('-') && !RESERVED.has(id);
 }
 
+/**
+ * Like `validServerId`, but `primary` is allowed too: a deployment that names no server of its own (no TRUENAS_HOST) lets the first server
+ * added on the Servers page take the main place, and that server then has the id `primary` (so its history, writable list and Files
+ * folder keep the names the main server always had).
+ */
+export function validStoredId(id: unknown, allowMain: boolean): id is string {
+	return validServerId(id) || (allowMain && id === PRIMARY_ID);
+}
+
 /** An id suggested by a name: "NAS 2 (office)" → "nas-2-office". Empty when nothing usable is left. */
 export function slugifyServerName(name: string): string {
 	const slug = name
@@ -66,7 +75,10 @@ export interface ServerInfo {
 	id: string;
 	name: string;
 	host: string;
+	/** The main server: the one every address without `/s/<id>` means (id `primary`). */
 	primary: boolean;
+	/** The main server comes from the deployment (TRUENAS_HOST and the keys beside it), not from the Servers page: it can't be edited there. */
+	fromDeployment: boolean;
 }
 
 import type { LinkState } from './live.ts';
@@ -91,6 +103,8 @@ export interface ServersView {
 	/** Why the servers file can't be used. */
 	problem: string | null;
 	max: number;
+	/** The deployment names no server of its own and none added is the main one yet: the next one added can take that place. */
+	mainOpen: boolean;
 	/** The primary first. */
 	servers: ServerRow[];
 }

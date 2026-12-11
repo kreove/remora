@@ -9,7 +9,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { slugifyServerName, validServerId } from '../servers.ts';
+import { slugifyServerName, validStoredId } from '../servers.ts';
 import { audit, AuditUnavailable } from './audit.ts';
 import { ConfigError, normalizeFingerprint, normalizeHost } from './truenas/config.ts';
 import type { Actor } from './writer.ts';
@@ -93,20 +93,22 @@ function key(v: unknown, what: string): string {
 }
 
 /** The fields of a new server that are not keys, checked. The id comes from the name unless one is given. */
-export function parseServerFields(raw: unknown, allowed: readonly string[] = ['name', 'id', 'host', 'fingerprint']): Pick<StoredServer, 'id' | 'name' | 'host' | 'fingerprint'> {
+export function parseServerFields(raw: unknown, allowed: readonly string[] = ['name', 'id', 'host', 'fingerprint'], allowMain = false): Pick<StoredServer, 'id' | 'name' | 'host' | 'fingerprint'> {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ServersError('Expected a JSON object.');
 	const b = raw as Record<string, unknown>;
 	const extra = Object.keys(b).filter((k) => !allowed.includes(k));
 	if (extra.length) throw new ServersError(`Not accepted here: ${extra.join(', ')}.`);
 	const n = name(b.name);
-	const id = typeof b.id === 'string' && b.id.trim() ? b.id.trim() : slugifyServerName(n);
-	if (!validServerId(id)) throw new ServersError('The id is lower case letters, digits and dashes, starting with a letter (it appears in the address), and not one Remora already uses.');
+	const explicit = typeof b.id === 'string' && b.id.trim() !== '';
+	const id = explicit ? (b.id as string).trim() : slugifyServerName(n);
+	// the main server's id is only ever asked for, never made up from a name
+	if ((!explicit && id === 'primary') || !validStoredId(id, allowMain)) throw new ServersError('The id is lower case letters, digits and dashes, starting with a letter (it appears in the address), and not one Remora already uses.');
 	return { id, name: n, host: host(b.host), fingerprint: fingerprint(b.fingerprint) };
 }
 
-/** The new server from the page's fields, checked. The id comes from the name unless one is given. */
-export function parseAdd(raw: unknown): StoredServer {
-	const fields = parseServerFields(raw, ['name', 'id', 'host', 'fingerprint', 'readKey', 'writeKey']);
+/** The new server from the page's fields, checked. The id comes from the name unless one is given. `allowMain`: the id `primary` is possible (the deployment has no server of its own). */
+export function parseAdd(raw: unknown, allowMain = false): StoredServer {
+	const fields = parseServerFields(raw, ['name', 'id', 'host', 'fingerprint', 'readKey', 'writeKey'], allowMain);
 	const b = raw as Record<string, unknown>;
 	return { ...fields, readKey: key(b.readKey, 'read key'), writeKey: b.writeKey ? key(b.writeKey, 'write key') : null };
 }
@@ -159,7 +161,7 @@ export class ServersStore {
 			if (raw.version !== 1 || !Array.isArray(raw.servers)) throw new Error('unknown version');
 			const seen = new Set<string>();
 			for (const s of raw.servers) {
-				const one = parseAdd({ id: s?.id, name: s?.name, host: s?.host, fingerprint: s?.fingerprint, readKey: s?.readKey, writeKey: s?.writeKey });
+				const one = parseAdd({ id: s?.id, name: s?.name, host: s?.host, fingerprint: s?.fingerprint, readKey: s?.readKey, writeKey: s?.writeKey }, true);
 				if (seen.has(one.id)) throw new Error(`"${one.id}" is listed twice`);
 				seen.add(one.id);
 				store.#servers.push(one);

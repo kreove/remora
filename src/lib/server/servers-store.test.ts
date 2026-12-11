@@ -148,3 +148,12 @@ describe('ServersStore', () => {
 		}
 	});
 });
+
+describe('the main server in the file', () => {
+	it('is refused as an id unless the deployment has no server of its own', () => {
+		expect(() => add({ id: 'primary' })).toThrow(/id/);
+		expect(parseAdd({ name: 'file03', id: 'primary', host: 'file03', fingerprint: FP, readKey: KEY }, true).id).toBe('primary');
+		// the name alone never gives the id primary
+		expect(() => parseAdd({ name: 'Primary', host: 'file03', fingerprint: FP, readKey: KEY }, true)).toThrow(/id/);
+	});
+});

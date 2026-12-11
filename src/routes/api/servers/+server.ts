@@ -9,7 +9,7 @@
 import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import { allowAdminLogin as allowLogin } from '#lib/server/admin-login.ts';
-import { allServices, getServersStore, listServers, primaryHost } from '#lib/server/instance.ts';
+import { allServices, deploymentHasServer, getServersStore, listServers, primaryHost, serversSettled } from '#lib/server/instance.ts';
 import { checkServer, readCertificate, type ServerCheck } from '#lib/server/server-check.ts';
 import { auditSetupFailure, previewSetup, runSetup, SetupError, type SetupRequest } from '#lib/server/server-setup.ts';
 import { MAX_SERVERS, parseAdd, parseServerFields, parseUpdate, ServersError, type StoredServer } from '#lib/server/servers-store.ts';
@@ -19,6 +19,8 @@ import type { RequestHandler } from './$types';
 const NO_STORE = { 'cache-control': 'no-store' };
 
 async function view(): Promise<ServersView> {
+	// a change just saved is applied in the background: show the list as it is after that
+	await serversSettled();
 	const [infos, services, store] = await Promise.all([listServers(), allServices(), getServersStore()]);
 	const stored = new Map((store?.view() ?? []).map((v) => [v.id, v]));
 	const servers: ServerRow[] = infos.flatMap((info) => {
@@ -33,12 +35,14 @@ async function view(): Promise<ServersView> {
 				hostname: snap.system?.hostname ?? null,
 				version: snap.system?.version ?? null,
 				fingerprint: stored.get(info.id)?.fingerprint ?? '',
-				hasWriteKey: info.primary ? s.writer.client !== null : (stored.get(info.id)?.hasWriteKey ?? false),
+				hasWriteKey: stored.get(info.id)?.hasWriteKey ?? (info.fromDeployment ? s.writer.client !== null : false),
 				canWrite: snap.connection.writes.enabled
 			}
 		];
 	});
-	return { configured: store !== null, problem: store?.problem ?? null, max: MAX_SERVERS, servers };
+	// with no server of its own in the deployment, the next server added can take the main place (id `primary`)
+	const mainOpen = !deploymentHasServer() && !(store?.list().some((x) => x.id === 'primary') ?? false);
+	return { configured: store !== null, problem: store?.problem ?? null, max: MAX_SERVERS, mainOpen, servers };
 }
 
 export const GET: RequestHandler = async (event) => {
@@ -106,6 +110,8 @@ export const POST: RequestHandler = async (event) => {
 		}
 		if (!store) return fail('Servers can\'t be added on this Remora: REMORA_SERVERS_FILE is not set.', 409);
 		const reserved = primaryHost() ? [primaryHost()!] : [];
+		// the id `primary` can be given only when the deployment has no server of its own
+		const allowMain = !deploymentHasServer();
 		if (action === 'setup-preview') {
 			// reads only: shows what setting up would create on that server
 			const { setup, host, fingerprint, id } = fields as { setup?: unknown; host?: unknown; fingerprint?: unknown; id?: unknown };
@@ -148,7 +154,7 @@ export const POST: RequestHandler = async (event) => {
 		if (action === 'add' && fields.setup !== undefined) {
 			// add a server and set Remora up on it with an administrator's login (never kept)
 			const { setup, ...plain } = fields;
-			const fixed = parseServerFields(plain);
+			const fixed = parseServerFields(plain, ['name', 'id', 'host', 'fingerprint'], allowMain);
 			const login = readSetup(setup);
 			const current = store.list();
 			if (current.length >= MAX_SERVERS) return fail(`At most ${MAX_SERVERS} servers.`, 409);
@@ -172,7 +178,7 @@ export const POST: RequestHandler = async (event) => {
 			return json({ id: fixed.id, ...(await view()), setup: { created: result.created, warnings: [...result.plan.warnings, ...(verdict?.warnings ?? [])], readUser: verdict?.read?.user ?? null, writeUser: verdict?.write?.user ?? null } }, { status: 201, headers: NO_STORE });
 		}
 		if (action === 'add') {
-			const server = parseAdd(fields);
+			const server = parseAdd(fields, allowMain);
 			if (skipCheck !== true) {
 				const c = await checkServer(server);
 				if (!c.ok) return fail(`Not saved: ${c.problem ?? 'the check failed.'} (Use "Save anyway" to keep it regardless.)`, 409);

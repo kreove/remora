@@ -57,7 +57,7 @@ still serves v25.10.5 as its newest.)
 
 ## Several servers
 
-Remora can watch more than one TrueNAS server. The server in `TRUENAS_HOST` (with `TRUENAS_API_KEY` and `TRUENAS_WRITE_API_KEY`) is the primary and works as before: every address without a server in it is the primary. With `REMORA_SERVERS_FILE` set, admins add others on the **Servers** page: a name, the host, the server's certificate fingerprint (Remora can read it for you to compare with the one in TrueNAS) and a read-only API key, plus an optional write key if Remora should make changes there. Before saving, Remora logs in with the keys and shows who they are and what they can do, and warns about a read key that can change things.
+Remora can watch more than one TrueNAS server. The server in `TRUENAS_HOST` (with `TRUENAS_API_KEY` and `TRUENAS_WRITE_API_KEY`) is the primary and works as before: every address without a server in it is the primary. With `REMORA_SERVERS_FILE` set, admins add others on the **Servers** page (and, if you leave `TRUENAS_HOST` out altogether, the first server added there can be made the main server instead, see below): a name, the host, the server's certificate fingerprint (Remora can read it for you to compare with the one in TrueNAS) and a read-only API key, plus an optional write key if Remora should make changes there. Before saving, Remora logs in with the keys and shows who they are and what they can do, and warns about a read key that can change things.
 
 - **Adding a server:** either paste a read key (and optionally a write key) you made in TrueNAS, or let Remora set itself up: give a TrueNAS administrator's user name and password once, pick which features it may change, and Remora creates its own read-only and write users on that server, with their groups, privileges and API keys, then logs out. The login is used for that one request and is never stored or logged, nothing that already exists on the server is changed, and every step is recorded in the Audit page.
 - **Replacing keys:** on a server that is already added, Edit, "Make new keys" does the same with an administrator login, for a lost or leaked key: new keys are made and tried first, then saved, and the keys Remora made earlier are deleted (a key you made by hand never is).
@@ -181,7 +181,7 @@ meets the `restricted` Pod Security level.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `TRUENAS_HOST` | yes | Host name or IP of the NAS, optionally with `:port`. No scheme. |
+| `TRUENAS_HOST` | yes, unless `REMORA_SERVERS_FILE` is set | Host name or IP of the NAS, optionally with `:port`. No scheme. Leave it out (with `REMORA_SERVERS_FILE` set) to run with no server in the deployment: the first server an admin adds on the Servers page, with "Make this the main server" ticked, becomes the main one (id `primary`) and keeps the main server's files, history and writable list. |
 | `TRUENAS_API_KEY` | yes | Read-only API key. Never logged and never sent to the browser. |
 | `TRUENAS_TLS_FINGERPRINT` | recommended | SHA-256 fingerprint of the NAS certificate. Without it, the certificate must chain to a trusted CA. |
 | `TRUENAS_TLS_INSECURE` | no | `true` skips certificate checks. Only for throwaway test boxes. |

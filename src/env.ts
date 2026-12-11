@@ -85,7 +85,7 @@ export const variables = defineEnvVars({
 	REMORA_SERVERS_FILE: {
 		schema: optional,
 		description:
-			'File Remora keeps the extra TrueNAS servers in (e.g. /data/servers.json), on a persistent volume: each one added on the Servers page with its host, certificate fingerprint and API keys (mode 0600, the keys are never shown again). The server in TRUENAS_HOST is always there and is not in this file. Unset: only that one server.'
+			'File Remora keeps the extra TrueNAS servers in (e.g. /data/servers.json), on a persistent volume: each one added on the Servers page with its host, certificate fingerprint and API keys (mode 0600, the keys are never shown again). The server in TRUENAS_HOST is always there and is not in this file. Unset: only that one server, or none at all when TRUENAS_HOST is unset too.'
 	},
 	REMORA_SPACE_FILE: {
 		schema: optional,

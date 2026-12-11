@@ -86,3 +86,14 @@ describe('pathAfterSwitch', () => {
 		expect(pathAfterSwitch('/files?path=/tank/media')).toBe('/files');
 	});
 });
+
+describe('validStoredId', () => {
+	it('allows the id primary only for a deployment with no server of its own', async () => {
+		const { validStoredId } = await import('./servers.ts');
+		expect(validStoredId('primary', false)).toBe(false);
+		expect(validStoredId('primary', true)).toBe(true);
+		expect(validStoredId('nas2', false)).toBe(true);
+		expect(validStoredId('all', true)).toBe(false);
+		expect(validStoredId('Primary', true)).toBe(false);
+	});
+});

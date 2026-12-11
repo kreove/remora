@@ -51,6 +51,7 @@ import { fetchApiVersions } from './truenas/apiversions.ts';
 import { apiUrl, parseConfig } from './truenas/config.ts';
 import { consoleLogger, TrueNASConnection } from './truenas/connection.ts';
 import { FixtureClient, loadFixtures } from './truenas/fixtures.ts';
+import { mainFirst, planSync } from './registry-plan.ts';
 import { Writer } from './writer.ts';
 
 const log = (m: string) => consoleLogger.info(m);
@@ -106,7 +107,7 @@ function startLive(id: string, cfg: ReturnType<typeof parseConfig>, writeKey: st
 	// The write connection only exists with a write key AND working sign-in.
 	let writeClient: TrueNASConnection | null = null;
 	let reason: string | undefined;
-	if (!writeKey) reason = id === PRIMARY_ID ? 'No write key is configured (TRUENAS_WRITE_API_KEY), so Remora is read-only.' : 'No write key is set for this server, so Remora is read-only here.';
+	if (!writeKey) reason = id === PRIMARY_ID && deploymentHasServer() ? 'No write key is configured (TRUENAS_WRITE_API_KEY), so Remora is read-only.' : 'No write key is set for this server, so Remora is read-only here.';
 	else if (!auth.writesPossible) reason = 'Changes need sign-in, which is not configured.';
 	else {
 		writeClient = new TrueNASConnection({
@@ -136,6 +137,14 @@ function startLive(id: string, cfg: ReturnType<typeof parseConfig>, writeKey: st
 		writeClient.start();
 	}
 	return { id, hub, writer };
+}
+
+/**
+ * Whether the deployment itself names a server (TRUENAS_HOST, or recorded fixtures). When it does not, the main server is the one added on the
+ * Servers page under the id `primary`; until then the main place holds a placeholder that says so.
+ */
+export function deploymentHasServer(): boolean {
+	return Boolean(TRUENAS_HOST?.trim()) || Boolean(REMORA_FIXTURES);
 }
 
 /** The server from the environment (TRUENAS_HOST and the keys beside it), or recorded fixtures, or nothing when it is not configured. */
@@ -179,7 +188,7 @@ async function createExtra(spec: StoredServer, auth: AuthService): Promise<Servi
 	} catch (err) {
 		const message = (err as Error).message;
 		consoleLogger.warn(`[${spec.id}] ${message}`);
-		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: message, server: spec.id });
+		const writer = new Writer({ client: null, authConfigured: auth.writesPossible, reason: message, ...(spec.id === PRIMARY_ID ? {} : { server: spec.id }) });
 		const hub = new Hub({ client: null, mode: 'unconfigured', host: spec.host, configError: message, log });
 		return { id: spec.id, hub, writer };
 	}
@@ -212,16 +221,17 @@ async function stopServices(services: Promise<Services>): Promise<void> {
 function syncServers(reg: Registry): Promise<void> {
 	const run = reg.syncing.then(async () => {
 		const wanted = reg.store?.list() ?? [];
-		for (const [id, entry] of [...reg.entries]) {
-			if (id === PRIMARY_ID) continue;
-			const want = wanted.find((w) => w.id === id);
-			if (want && JSON.stringify(want) === JSON.stringify(entry.stored)) continue;
-			reg.entries.delete(id);
-			log(`server ${id}: ${want ? 'changed, reconnecting' : 'removed'}`);
+		const plan = planSync(reg.entries, wanted, !deploymentHasServer());
+		// a server that is replaced (changed, or the placeholder giving way) stays in the list while the old connection stops, so a request in that
+		// moment still finds a server; one that is only removed leaves at once
+		const replaced = new Set([...plan.add.map((w) => w.id), ...(plan.placeholder ? [PRIMARY_ID] : [])]);
+		for (const d of plan.drop) {
+			const entry = reg.entries.get(d.id)!;
+			if (!replaced.has(d.id)) reg.entries.delete(d.id);
+			log(`server ${d.id}: ${d.reason === 'changed' ? 'changed, reconnecting' : d.reason === 'main' ? 'added as the main server' : 'removed'}`);
 			await stopServices(entry.services).catch(() => {});
 		}
-		for (const w of wanted) {
-			if (reg.entries.has(w.id)) continue;
+		for (const w of plan.add) {
 			reg.entries.set(w.id, {
 				stored: w,
 				services: createExtra(w, reg.auth).then((s) => {
@@ -230,6 +240,21 @@ function syncServers(reg: Registry): Promise<void> {
 				})
 			});
 		}
+		// the main server was removed: its place holds the placeholder again
+		if (plan.placeholder) {
+			reg.entries.set(PRIMARY_ID, {
+				stored: null,
+				services: createPrimary(reg.auth).then((s) => {
+					s.hub.start();
+					return s;
+				})
+			});
+		}
+		// the main server is always first
+		const order = mainFirst([...reg.entries.keys()]);
+		const copy = new Map(reg.entries);
+		reg.entries.clear();
+		for (const id of order) reg.entries.set(id, copy.get(id)!);
 		for (const l of reg.listeners) await l().catch((err) => consoleLogger.error(`servers: ${(err as Error).message}`));
 	});
 	reg.syncing = run.catch(() => {});
@@ -247,6 +272,7 @@ function getRegistry(): Promise<Registry> {
 		if (REMORA_SERVERS_FILE) {
 			store = await ServersStore.open(REMORA_SERVERS_FILE, (m) => consoleLogger.error(m));
 			log(`servers: ${REMORA_SERVERS_FILE} (${store.list().length} added)`);
+				if (deploymentHasServer() && store.list().some((x) => x.id === PRIMARY_ID)) consoleLogger.warn('servers file: the server with the id "primary" is ignored because TRUENAS_HOST names the main server.');
 		}
 		const reg: Registry = { auth, store, entries: new Map([[PRIMARY_ID, { stored: null, services: Promise.resolve(primary) }]]), listeners: [], syncing: Promise.resolve() };
 		await syncServers(reg);
@@ -269,6 +295,11 @@ export async function getServicesFor(id: string): Promise<Services> {
 	return entry.services;
 }
 
+/** Resolves when the connections match the servers file (after a change was saved they are brought in line in the background). */
+export async function serversSettled(): Promise<void> {
+	await (await getRegistry()).syncing;
+}
+
 /** Whether a server with this id exists right now. */
 export async function hasServer(id: string): Promise<boolean> {
 	return (await getRegistry()).entries.has(id);
@@ -286,9 +317,10 @@ export function primaryHost(): string | null {
 
 /** Where to reach a server and how to check its certificate (for the administrator login of the power controls); null when it is not known. */
 export async function connectionTarget(id: string): Promise<{ host: string; fingerprint: string } | null> {
-	if (id === PRIMARY_ID) return TRUENAS_HOST && !REMORA_FIXTURES ? { host: TRUENAS_HOST, fingerprint: TRUENAS_TLS_FINGERPRINT ?? '' } : null;
 	const entry = (await getRegistry()).entries.get(id);
-	return entry?.stored ? { host: entry.stored.host, fingerprint: entry.stored.fingerprint } : null;
+	if (entry?.stored) return { host: entry.stored.host, fingerprint: entry.stored.fingerprint };
+	if (id === PRIMARY_ID) return TRUENAS_HOST && !REMORA_FIXTURES ? { host: TRUENAS_HOST, fingerprint: TRUENAS_TLS_FINGERPRINT ?? '' } : null;
+	return null;
 }
 
 /** Every server, the primary first: what the switcher and the fleet page list. */
@@ -298,9 +330,9 @@ export async function listServers(): Promise<ServerInfo[]> {
 	for (const [id, entry] of reg.entries) {
 		const services = await entry.services;
 		out.push(
-			id === PRIMARY_ID
-				? { id, name: services.hub.snapshot().system?.hostname ?? TRUENAS_HOST ?? 'TrueNAS', host: TRUENAS_HOST ?? '', primary: true }
-				: { id, name: entry.stored!.name, host: entry.stored!.host, primary: false }
+			entry.stored
+				? { id, name: entry.stored.name, host: entry.stored.host, primary: id === PRIMARY_ID, fromDeployment: false }
+				: { id, name: services.hub.snapshot().system?.hostname ?? TRUENAS_HOST ?? 'TrueNAS', host: TRUENAS_HOST ?? '', primary: true, fromDeployment: true }
 		);
 	}
 	return out;
@@ -358,6 +390,8 @@ export function getNotify(): Promise<NotifyHandle | null> {
 			const store = await NotifyStore.open(REMORA_NOTIFY_FILE, log);
 			const reg = await getRegistry();
 			const notifiers = new Map<string, Notifier>();
+			// which services each watcher was made for: a server that was changed or replaced has new ones, and the old watcher would look at a stopped hub
+			const watching = new Map<string, Services>();
 			const handle: NotifyHandle = {
 				store,
 				get notifier(): Notifier {
@@ -370,15 +404,19 @@ export function getNotify(): Promise<NotifyHandle | null> {
 			// one watcher for each server that exists; a new server's first check only records what is wrong
 			const follow = async (): Promise<void> => {
 				for (const [id, entry] of reg.entries) {
-					if (notifiers.has(id)) continue;
-					const n = makeNotifier(await entry.services, store.forServer(id));
+					const services = await entry.services;
+					if (notifiers.has(id) && watching.get(id) === services) continue;
+					notifiers.get(id)?.stop();
+					const n = makeNotifier(services, store.forServer(id));
 					notifiers.set(id, n);
+					watching.set(id, services);
 					n.start();
 				}
 				for (const [id, n] of [...notifiers]) {
 					if (reg.entries.has(id)) continue;
 					n.stop();
 					notifiers.delete(id);
+					watching.delete(id);
 					await store.forget(id);
 				}
 			};
