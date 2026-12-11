@@ -32,6 +32,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'pool.dataset.snapshot_count',
 	// the Files page's permissions dialog: one path's type, owner, mode and whether it has an ACL
 	'filesystem.stat',
+	// the iSCSI file-extent form's folder picker: only ever asked for DIRECTORY entries' names, below /mnt, never file names (see iscsi-browse.ts)
+	'filesystem.listdir',
 	// ... and the ACL editor reads one path's ACL (never `simplified`/`resolve_ids` expansions beyond what it shows)
 	'filesystem.getacl',
 	// shares (phase 2)

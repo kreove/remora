@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { BLOCK_SIZES, extentNameProblem, extentPathProblem, MAX_COMMENT, textProblem, type ExtentType, type IscsiChoices, type IscsiExtent, type IscsiResponse } from '#lib/iscsi.ts';
+	import { BLOCK_SIZES, extentNameProblem, extentPathProblem, MAX_COMMENT, parentOf, textProblem, type BrowseResponse, type ExtentType, type IscsiChoices, type IscsiExtent, type IscsiResponse } from '#lib/iscsi.ts';
 	import { postJson } from '#lib/write.ts';
 	import Frame from './Frame.svelte';
 
@@ -18,7 +18,12 @@
 	let name = $state(start?.name ?? '');
 	let type = $state<ExtentType>('DISK');
 	let disk = $state('');
-	let path = $state('/mnt/');
+	// the file extent's place: a folder picked in the browser below plus a file name (the name defaults to <extent name>.img)
+	let folder = $state('/mnt');
+	let fileName = $state('');
+	let listing = $state<BrowseResponse | null>(null);
+	let listError = $state<string | null>(null);
+	const path = $derived(`${folder}/${fileName.trim() || (name ? `${name}.img` : '')}`);
 	let sizeGiB = $state(10);
 	let blocksize = $state<number>(512);
 	let ro = $state(start?.ro ?? false);
@@ -49,6 +54,28 @@
 							: 'Reading the zvols…'
 					: (extentPathProblem(path) ?? (!(sizeGiB >= 1) ? 'The file must be at least 1 GiB.' : bytes % blocksize !== 0 ? 'The size must be a multiple of the block size.' : null)))
 	);
+
+	// list the folder whenever it changes (only while a new file extent is being made)
+	$effect(() => {
+		if (start || type !== 'FILE') return;
+		const wanted = folder;
+		listError = null;
+		void (async () => {
+			try {
+				const res = await fetch(`/api/iscsi/browse?path=${encodeURIComponent(wanted)}`);
+				const body = await res.json().catch(() => null);
+				if (wanted !== folder) return;
+				if (res.ok) listing = body as BrowseResponse;
+				else {
+					listing = null;
+					listError = (body as { message?: string } | null)?.message ?? `HTTP ${res.status}`;
+				}
+			} catch (err) {
+				if (wanted === folder) listError = (err as Error).message;
+			}
+		})();
+	});
+	const crumbs = $derived(folder.split('/').filter(Boolean).map((part, i, all) => ({ part, path: `/${all.slice(0, i + 1).join('/')}` })));
 
 	async function save(): Promise<void> {
 		if (problem) return;
@@ -88,10 +115,32 @@
 				</label>
 				<p class="hint">Remora uses a zvol that exists already (it never makes or removes one) and that is not an extent yet.</p>
 			{:else}
+				<div class="field">
+					<span class="muted small">Folder</span>
+					<nav class="crumbs" aria-label="Folder">
+						{#each crumbs as c, i (c.path)}
+							{#if i > 0}<span class="muted">/</span>{/if}
+							<button type="button" class="crumb mono" onclick={() => (folder = c.path)} disabled={c.path === folder}>{i === 0 ? '/' + c.part : c.part}</button>
+						{/each}
+					</nav>
+					<div class="folders" role="listbox" aria-label="Folders in {folder}">
+						{#if listError}<p class="hint bad">{listError}</p>
+						{:else if !listing || listing.path !== folder}<p class="hint">Reading…</p>
+						{:else}
+							{#if parentOf(folder)}<button type="button" class="folder" onclick={() => (folder = parentOf(folder)!)}>⬑ up</button>{/if}
+							{#each listing.folders as f (f.path)}
+								<button type="button" class="folder" onclick={() => (folder = f.path)}>{f.name}{#if f.dataset}<span class="muted small"> dataset</span>{/if}</button>
+							{:else}
+								<p class="hint">No folders in here.</p>
+							{/each}
+							{#if listing.truncated}<p class="hint">Only the first {listing.folders.length} folders are shown.</p>{/if}
+						{/if}
+					</div>
+				</div>
 				<label class="field">
-					<span class="muted small">File</span>
-					<input bind:value={path} class="mono" spellcheck="false" autocomplete="off" aria-label="File path" />
-					<span class="hint {path !== '/mnt/' && extentPathProblem(path) ? 'bad' : ''}">{path !== '/mnt/' && extentPathProblem(path) ? extentPathProblem(path) : 'A file that does not exist yet, in an existing folder. Remora never adopts or resizes an existing file.'}</span>
+					<span class="muted small">File name</span>
+					<input bind:value={fileName} placeholder={name ? `${name}.img` : 'disk1.img'} class="mono" spellcheck="false" autocomplete="off" aria-label="File name" />
+					<span class="hint {extentPathProblem(path) ? 'bad' : ''}">{extentPathProblem(path) ?? 'A new file: it is created in this folder. Remora never adopts or resizes an existing file.'} <span class="mono">{path}</span></span>
 				</label>
 				<label class="field">
 					<span class="muted small">Size (GiB)</span>
@@ -121,3 +170,31 @@
 		<label class="check"><input type="checkbox" bind:checked={accept} /> <span>{connected} connected client{connected === 1 ? '' : 's'} will lose or change access to this disk. I accept that.</span></label>
 	{/if}
 </Frame>
+
+
+<style>
+	.crumbs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.2rem;
+	}
+	.crumb {
+		padding: 0.1rem 0.4rem;
+		font-size: 0.85rem;
+	}
+	.folders {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		max-height: 11rem;
+		overflow-y: auto;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 0.4rem;
+	}
+	.folder {
+		padding: 0.15rem 0.6rem;
+		font-size: 0.85rem;
+	}
+</style>

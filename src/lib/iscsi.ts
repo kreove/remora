@@ -209,3 +209,39 @@ export function authLabel(g: Pick<IscsiGroup, 'authmethod' | 'auth'>): string {
 	if (g.authmethod === 'NONE') return 'no password';
 	return `${g.authmethod === 'CHAP' ? 'CHAP' : 'mutual CHAP'}${g.auth !== null ? ` (credential ${g.auth})` : ''}`;
 }
+
+// --- the folder picker for a file extent --------------------------------------------------------------------------------------
+
+export interface BrowseFolder {
+	name: string;
+	path: string;
+	/** A dataset's own folder (TrueNAS says it is a mount point). */
+	dataset: boolean;
+}
+
+export interface BrowseResponse {
+	path: string;
+	folders: BrowseFolder[];
+	/** More folders than are shown. */
+	truncated: boolean;
+}
+
+export const MAX_BROWSE_FOLDERS = 500;
+
+/** A folder the picker never shows or enters: hidden, system and app-internal folders. */
+export const hiddenFolder = (name: string): boolean => name.startsWith('.') || name.startsWith('ix-');
+
+/** Why a folder path can't be listed (it must be /mnt or a plain folder below it); null when it can. */
+export function browsePathProblem(path: string): string | null {
+	if (path === '/mnt') return null;
+	if (!path.startsWith('/mnt/')) return 'Folders can only be browsed under /mnt.';
+	if (/[\u0000-\u001f\u007f\\]/.test(path)) return 'Not a valid path.';
+	const parts = path.slice(1).split('/');
+	if (parts.length > 16) return 'That path is too deep.';
+	if (parts.some((p) => p === '' || p === '.' || p === '..')) return 'Not a valid path.';
+	if (parts.slice(1).some(hiddenFolder)) return 'Not a folder Remora shows.';
+	return null;
+}
+
+/** The folder part of a full path, or null when there is none. */
+export const parentOf = (path: string): string | null => (path === '/mnt' || !path.startsWith('/mnt/') ? null : path.slice(0, path.lastIndexOf('/')) || '/mnt');

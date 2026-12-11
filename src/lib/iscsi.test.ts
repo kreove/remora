@@ -62,3 +62,16 @@ describe('iqnOf', () => {
 		expect(iqnOf(null, 'ds1')).toBe('ds1');
 	});
 });
+
+describe('the folder picker', () => {
+	it('lists /mnt and plain folders below it, nothing else', async () => {
+		const { browsePathProblem, parentOf } = await import('./iscsi.ts');
+		for (const ok of ['/mnt', '/mnt/tank', '/mnt/tank/iscsi/vm one']) expect(browsePathProblem(ok), ok).toBeNull();
+		for (const bad of ['/', '/etc', '/mnt/', '/mntx', '/mnt/tank/..', '/mnt/tank/./x', '/mnt//tank', '/mnt/tank/.system', '/mnt/tank/ix-apps', '/mnt/tank/.hidden/x', '/mnt/tank\\x','/mnt/tank\u0000'])
+			expect(browsePathProblem(bad), bad).not.toBeNull();
+		expect(browsePathProblem('/mnt/' + 'a/'.repeat(20) + 'b')).toMatch(/too deep/);
+		expect(parentOf('/mnt/tank/iscsi')).toBe('/mnt/tank');
+		expect(parentOf('/mnt/tank')).toBe('/mnt');
+		expect(parentOf('/mnt')).toBeNull();
+	});
+});

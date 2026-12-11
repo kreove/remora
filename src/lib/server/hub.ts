@@ -85,7 +85,8 @@ import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
 import { toNetwork } from './network.ts';
 import { toIscsi, toIscsiService } from './iscsi.ts';
-import type { IscsiChoices, IscsiResponse } from '../iscsi.ts';
+import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
+import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { NetworkResponse } from '../network.ts';
 import { changeOver, describeDays, forecast } from '../space.ts';
 import { alertMessage } from '../format.ts';
@@ -656,6 +657,12 @@ export class Hub {
 			optional('Sessions', rpc(client, 'iscsi.global.sessions', iscsiSessionsQuery()))
 		]);
 		return toIscsi({ service: toIscsiService(service), global, targets, extents, portals, initiators, auth, links, sessions, problems, now: Date.now() });
+	}
+
+	/** The sub-folders of one folder under /mnt (names of directories only), read fresh. The caller has checked the path (`browsePathProblem`). */
+	async listFolders(path: string): Promise<BrowseResponse> {
+		const rows = await rpc(this.#requireClient(), 'filesystem.listdir', [path, folderFilters(), folderOptions()] as never);
+		return toBrowse(path, rows);
 	}
 
 	/** The zvols that can become an extent and the addresses a portal may listen on, read fresh (the forms and the checks before a change use them). */
