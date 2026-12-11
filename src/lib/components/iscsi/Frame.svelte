@@ -18,6 +18,7 @@
 <form class="panel editor" onsubmit={(e) => (e.preventDefault(), onsubmit())} aria-label={title}>
 	<h4>{title}</h4>
 	{@render children()}
+	{#if problem}<p class="hint" role="status">Not ready: {problem}</p>{/if}
 	{#if error}<p class="bad small" role="alert">{error}</p>{/if}
 	<div class="buttons">
 		<button type="button" onclick={onclose} disabled={busy}>Cancel</button>

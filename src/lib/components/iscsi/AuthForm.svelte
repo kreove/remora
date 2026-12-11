@@ -83,12 +83,12 @@
 	<label class="field">
 		<span class="muted small">Secret {#if start}<span class="muted">(leave empty to keep it)</span>{/if}</span>
 		<input type="password" bind:value={secret} autocomplete="new-password" spellcheck="false" aria-label="CHAP secret" />
-		<span class="hint">{CHAP_SECRET_MIN} to {CHAP_SECRET_MAX} characters. It is sent once to TrueNAS and Remora never shows, stores or logs it, and cannot read it back.</span>
+		<span class="hint {secret && chapSecretProblem(secret) ? 'bad' : ''}">{secret.length} character{secret.length === 1 ? '' : 's'} (needs {CHAP_SECRET_MIN} to {CHAP_SECRET_MAX}). It is sent once to TrueNAS and Remora never shows, stores or logs it, and cannot read it back.</span>
 	</label>
 	<fieldset>
 		<legend class="muted small">Mutual CHAP <span class="muted">(optional: the server proves itself to the client too)</span></legend>
 		<label class="field"><span class="muted small">Peer user</span><input bind:value={peeruser} autocomplete="off" spellcheck="false" aria-label="Peer user" /></label>
-		<label class="field"><span class="muted small">Peer secret {#if start?.peeruser}<span class="muted">(leave empty to keep it)</span>{/if}</span><input type="password" bind:value={peersecret} autocomplete="new-password" spellcheck="false" aria-label="Peer secret" /></label>
+		<label class="field"><span class="muted small">Peer secret {#if start?.peeruser}<span class="muted">(leave empty to keep it)</span>{/if}</span><input type="password" bind:value={peersecret} autocomplete="new-password" spellcheck="false" aria-label="Peer secret" />{#if peersecret}<span class="hint {chapSecretProblem(peersecret) ? 'bad' : ''}">{peersecret.length} characters (needs {CHAP_SECRET_MIN} to {CHAP_SECRET_MAX})</span>{/if}</label>
 	</fieldset>
 	{#if !start}
 		<label class="field">
