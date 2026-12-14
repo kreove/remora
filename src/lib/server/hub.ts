@@ -77,6 +77,11 @@ import {
 	nvmePortLinksQuery,
 	nvmePortsQuery,
 	nvmeSessionsQuery,
+	s3ConfigQuery,
+	s3BucketsQuery,
+	s3KeysQuery,
+	s3AddressChoicesQuery,
+	datasetsNamedQuery,
 	nvmeSubsysQuery,
 	servicesQuery,
 	serviceStateQuery,
@@ -95,6 +100,8 @@ import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
 import { toNetwork } from './network.ts';
 import { toIscsi, toIscsiService } from './iscsi.ts';
 import { toNvme, toNvmeService } from './nvmeof.ts';
+import { toS3, toS3Choices } from './s3.ts';
+import type { S3Choices, S3Response } from '../s3.ts';
 import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
@@ -706,6 +713,48 @@ export class Hub {
 		const asRecord = (v: unknown): Record<string, string> =>
 			v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'string') as Array<[string, string]>) : {};
 		return { zvols: asRecord(zvols), addresses: Object.keys(asRecord(addresses)) };
+	}
+
+	/**
+	 * The S3 page: the service, its settings, the buckets and the access keys (never a secret), read fresh. A part that fails is listed in
+	 * `problems`; the rest still shows.
+	 */
+	async s3(): Promise<S3Response> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [service, config, buckets, keys] = await Promise.all([
+			optional('Service', rpc(client, 'service.query', serviceStateQuery('s3'))),
+			optional('Settings', rpc(client, 's3.config', s3ConfigQuery())),
+			optional('Buckets', rpc(client, 'sharing.s3.query', s3BucketsQuery())),
+			optional('Access keys', rpc(client, 's3.accesskey.query', s3KeysQuery()))
+		]);
+		return toS3({ service, config, buckets, keys, problems, now: Date.now() });
+	}
+
+	/** What the S3 forms can pick from, read fresh (the checks before a change use it too). */
+	async s3Choices(): Promise<S3Choices> {
+		const client = this.#requireClient();
+		const [addresses, certificates, accounts] = await Promise.all([rpc(client, 's3.bindip_choices', s3AddressChoicesQuery()), rpc(client, 'certificate.query', certificatesQuery()), this.accounts()]);
+		return toS3Choices(addresses, certificates, accounts);
+	}
+
+	/** Which of these datasets exist, with their type and whether they are locked. */
+	async datasetsNamed(names: string[]): Promise<Array<{ name: string; type: string; locked: boolean }>> {
+		if (!names.length) return [];
+		const rows = await rpc(this.#requireClient(), 'pool.dataset.query', datasetsNamedQuery(names));
+		return (Array.isArray(rows) ? rows : []).map((r) => {
+			const d = r as unknown as { id?: unknown; type?: unknown; locked?: unknown };
+			const type = d.type && typeof d.type === 'object' ? (d.type as { value?: unknown }).value : d.type;
+			return { name: String(d.id ?? ''), type: String(type ?? ''), locked: d.locked === true };
+		});
 	}
 
 	/** The sub-folders of one folder under /mnt (names of directories only), read fresh. The caller has checked the path (`browsePathProblem`). */

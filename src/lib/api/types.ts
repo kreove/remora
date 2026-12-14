@@ -1,8 +1,11 @@
 /**
- * Helpers over the generated `ApiMethods` map. Method shapes are never written by hand:
- * they come from src/lib/api/generated, produced by `npm run api:generate`.
+ * Helpers over the generated `ApiMethods` map. Method shapes come from src/lib/api/generated, produced by `npm run api:generate`;
+ * the few that no schema holds are written narrowly in `extra.ts`.
  */
-import type { ApiMethods } from './generated/index.ts';
+import type { ApiMethods as Generated } from './generated/index.ts';
+import type { ExtraMethods } from './extra.ts';
+
+type ApiMethods = Generated & ExtraMethods;
 
 export type Method = keyof ApiMethods & string;
 export type Params<M extends Method> = ApiMethods[M]['params'];

@@ -49,7 +49,7 @@
 	}
 
 	// --- SMB and NFS only: start, stop, restart. The server checks the state again and the typed name for stop and restart. ---
-	const CONTROLLED = ['cifs', 'nfs', 'iscsitarget', 'nvmet'];
+	const CONTROLLED = ['cifs', 'nfs', 'iscsitarget', 'nvmet', 's3'];
 	type Action = 'start' | 'stop' | 'restart';
 	let ask = $state<{ service: string; label: string; action: Action } | null>(null);
 	let typed = $state('');
@@ -129,7 +129,7 @@
 <header class="page-head">
 	<div>
 		<h1>System</h1>
-		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB, NFS and iSCSI can be started, stopped and restarted, and set to start at boot or not (iSCSI targets themselves are on the iSCSI page), and the TrueNAS update on offer can be installed (no restart); everything else is read-only.</p>
+		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB, NFS, iSCSI, NVMe-oF and S3 can be started, stopped and restarted, and set to start at boot or not (targets, subsystems and buckets are on their own pages), and the TrueNAS update on offer can be installed (no restart); everything else is read-only.</p>
 	</div>
 	<div class="actions">
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
@@ -198,6 +198,8 @@
 							Every client logged in to an iSCSI target is disconnected: a disk or datastore on it goes offline, and a hypervisor may pause or fail the machines that use it until it reconnects  The iSCSI page lists who is connected now.
 						{:else if ask.service === 'nvmet'}
 							Every host connected to an NVMe-oF subsystem is disconnected: a disk on it goes offline until it reconnects, and the machines that use it may pause or fail. The NVMe-oF page lists who is connected now.
+						{:else if ask.service === 's3'}
+							Transfers in progress are cut off, and no bucket is served while it is stopped. The S3 page lists the buckets.
 						{:else}
 							Files that are open over SMB may lose unsaved changes.
 						{/if}

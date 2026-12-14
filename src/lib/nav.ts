@@ -12,6 +12,7 @@ export type IconName =
 	| 'shares'
 	| 'iscsi'
 	| 'nvmeof'
+	| 's3'
 	| 'snapshots'
 	| 'files'
 	| 'monitoring'
@@ -79,6 +80,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 			{ href: '/shares', label: 'Shares', icon: 'shares' },
 				{ href: '/iscsi', label: 'iSCSI', icon: 'iscsi' },
 			{ href: '/nvmeof', label: 'NVMe-oF', icon: 'nvmeof' },
+			{ href: '/s3', label: 'S3', icon: 's3' },
 			{ href: '/snapshots', label: 'Snapshots', icon: 'snapshots' },
 			{ href: '/files', label: 'Files', icon: 'files', needs: 'files' }
 		]

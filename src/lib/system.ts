@@ -80,6 +80,7 @@ export const SERVICE_LABELS: Record<string, string> = {
 	ftp: 'FTP',
 	iscsitarget: 'iSCSI',
 	nvmet: 'NVMe over fabrics',
+	s3: 'S3 object storage',
 	snmp: 'SNMP',
 	ups: 'UPS monitoring',
 	smartd: 'SMART monitoring',

@@ -10,14 +10,14 @@ describe('buildNav', () => {
 		const g = buildNav({ filesEnabled: true, isAdmin: true, multiServer: true });
 		expect(g.map((x) => [x.id, x.label])).toEqual([['main', null], ['storage', 'Storage'], ['health', 'Health'], ['server', 'Server'], ['admin', 'Admin']]);
 		expect(g[0]!.items.map((i) => i.href)).toEqual(['/', '/fleet']);
-		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Shares', 'iSCSI', 'NVMe-oF', 'Snapshots', 'Files']);
+		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Shares', 'iSCSI', 'NVMe-oF', 'S3', 'Snapshots', 'Files']);
 	});
 
 	it('shows every page exactly once', () => {
 		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(20);
-		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(19);
+		expect(all).toHaveLength(21);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(20);
 	});
 
 	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {

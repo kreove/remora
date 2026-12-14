@@ -98,6 +98,12 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'nvmet.port_subsys.query',
 	'nvmet.host_subsys.query',
 	'nvmet.port.transport_address_choices',
+	// the S3 page (read-only for everyone): the S3 service's settings, the buckets, the access keys (never a secret: see S3_KEY_FIELDS) and the addresses it
+	// can listen on. TrueNAS returns a secret only from s3.accesskey.create and a rotating update, never from a query.
+	's3.config',
+	's3.bindip_choices',
+	's3.accesskey.query',
+	'sharing.s3.query',
 	// the Users page (admins only): local and directory accounts, never their password hashes (see USER_FIELDS)
 	'user.query',
 	'group.query'
@@ -245,6 +251,17 @@ const WRITES = {
 	'nvmet.host_subsys.delete': { job: false, action: 'remove NVMe-oF host from a subsystem' },
 	'nvmet.port_subsys.create': { job: false, action: 'offer NVMe-oF subsystem on a port' },
 	'nvmet.port_subsys.delete': { job: false, action: 'take NVMe-oF subsystem off a port' },
+	// TrueNAS 27's own S3 (user's OK 2026-12-15: buckets, access keys, the service's listen settings; role SHARING_S3_WRITE, which also allows
+	// sharing.s3.recover and force_disable_versioning: not listed). Each is sent only in the shapes s3-writes.ts builds, for objects read fresh: a bucket delete
+	// carries only the id (TrueNAS keeps the dataset and objects), keys are made only for ordinary accounts and TrueNAS generates the secret (returned to the
+	// browser once, never kept), s3.update only as {listeners, certificate, region}. service.start/stop/restart/update also take `s3`.
+	'sharing.s3.create': { job: false, action: 'create S3 bucket' },
+	'sharing.s3.update': { job: false, action: 'change S3 bucket' },
+	'sharing.s3.delete': { job: false, action: 'remove S3 bucket' },
+	's3.accesskey.create': { job: false, action: 'create S3 access key' },
+	's3.accesskey.update': { job: false, action: 'change S3 access key' },
+	's3.accesskey.delete': { job: false, action: 'delete S3 access key' },
+	's3.update': { job: false, action: 'change S3 service settings' },
 	// Installing a TrueNAS update (user's OK 2026-12-10: install, restart stays in TrueNAS; role SYSTEM_UPDATE_WRITE, which also allows update.update,
 	// update.download, update.manual and update.file: none listed). Only ever [{train, version, reboot: false}] for the version TrueNAS offers right now
 	// (update-writes.ts); never reboot: true, resume or dataset_name. system.reboot and system.shutdown need a full admin and stay out. A long job.

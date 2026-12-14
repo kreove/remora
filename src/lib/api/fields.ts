@@ -192,6 +192,12 @@ export const ISCSI_EXTENT_FIELDS = ['id', 'name', 'type', 'disk', 'path', 'files
 /** iSCSI CHAP credentials. **Never `secret` or `peersecret`**: TrueNAS returns them in clear and Remora has no use for them. */
 export const ISCSI_AUTH_FIELDS = ['id', 'user', 'peeruser', 'tag', 'discovery_auth'] as const;
 
+/** S3 buckets on the S3 page. */
+export const S3_BUCKET_FIELDS = ['id', 'name', 'dataset', 'layout', 'enabled', 'locked', 'owner', 'grants', 'versioning', 'object_lock'] as const;
+
+/** S3 access keys. TrueNAS never returns a secret from a query, and none is asked for. */
+export const S3_KEY_FIELDS = ['id', 'name', 'username', 'access_key', 'enabled', 'status', 'expires_at', 'created_at', 'last_used_at', 'manage_buckets'] as const;
+
 /**
  * NVMe-oF hosts. **Never `dhchap_key` or `dhchap_ctrl_key`** (the DH-HMAC-CHAP secrets, which TrueNAS returns in clear) and not the hash and group either: Remora has no use
  * for them. `nvmet.host_subsys.query` embeds the whole host object, so it is only asked for the ids (NVME_LINK_FIELDS).

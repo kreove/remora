@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, NVME_HOST_FIELDS, NVME_LINK_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, S3_BUCKET_FIELDS, S3_KEY_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, NVME_HOST_FIELDS, NVME_LINK_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -347,3 +347,11 @@ export const nvmePortLinksQuery = (): Params<'nvmet.port_subsys.query'> => [[], 
 /** The host's link embeds the whole host (with its keys), so only the ids are asked for (see NVME_LINK_FIELDS). */
 export const nvmeHostLinksQuery = (): Params<'nvmet.host_subsys.query'> => [[], { select: [...NVME_LINK_FIELDS], order_by: ['id'] }];
 export const nvmeAddressChoicesQuery = (): Params<'nvmet.port.transport_address_choices'> => ['TCP'];
+
+/** The S3 page: the service's settings, the buckets and the access keys (never a secret), and the addresses a listener may use. */
+export const s3ConfigQuery = (): Params<'s3.config'> => [];
+export const s3BucketsQuery = (): Params<'sharing.s3.query'> => [[], { select: [...S3_BUCKET_FIELDS], order_by: ['name'] }];
+export const s3KeysQuery = (): Params<'s3.accesskey.query'> => [[], { select: [...S3_KEY_FIELDS], order_by: ['id'] }];
+export const s3AddressChoicesQuery = (): Params<'s3.bindip_choices'> => [];
+/** Which of these datasets exist (before a bucket is made on one, or in one). */
+export const datasetsNamedQuery = (names: string[]): Params<'pool.dataset.query'> => [[['id', 'in', names]], { select: ['id', 'type', 'locked'], extra: { flat: true, retrieve_user_props: false, properties: ['type'] } }];

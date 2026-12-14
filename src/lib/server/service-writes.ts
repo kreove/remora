@@ -1,5 +1,5 @@
 /**
- * Starting, stopping and restarting the SMB and NFS services (user's OK 2026-12-07) and, since the iSCSI page (user's OK 2026-12-11), the iSCSI service (`iscsitarget`). The key's existing roles
+ * Starting, stopping and restarting the SMB and NFS services (user's OK 2026-12-07) and, since the iSCSI page (user's OK 2026-12-11), the iSCSI service (`iscsitarget`), then NVMe-oF (`nvmet`) and S3 (`s3`). The key's existing roles
  * SHARING_SMB_WRITE and SHARING_NFS_WRITE allow it; TrueNAS gates `service.*` by method, not by service, so the allowlist
  * and these rules are what keep it to two services.
  *
@@ -11,7 +11,7 @@
 import { InputError } from './shares.ts';
 import type { Actor, Writer } from './writer.ts';
 
-export const CONTROLLABLE = ['cifs', 'nfs', 'iscsitarget', 'nvmet'] as const;
+export const CONTROLLABLE = ['cifs', 'nfs', 'iscsitarget', 'nvmet', 's3'] as const;
 export type ControllableService = (typeof CONTROLLABLE)[number];
 export type ServiceAction = 'start' | 'stop' | 'restart';
 
@@ -28,7 +28,7 @@ export interface ServiceTarget {
 	enabled: boolean;
 }
 
-const LABEL: Record<ControllableService, string> = { cifs: 'SMB', nfs: 'NFS', iscsitarget: 'iSCSI', nvmet: 'NVMe-oF' };
+const LABEL: Record<ControllableService, string> = { cifs: 'SMB', nfs: 'NFS', iscsitarget: 'iSCSI', nvmet: 'NVMe-oF', s3: 'S3' };
 export const serviceName = (s: ControllableService): string => LABEL[s];
 
 export function isControllable(v: unknown): v is ControllableService {
@@ -40,7 +40,7 @@ export function parseServiceInput(raw: unknown): ServiceInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => !['service', 'action', 'confirm'].includes(k));
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only controls the SMB (cifs), NFS (nfs), iSCSI (iscsitarget) and NVMe-oF (nvmet) services.');
+	if (!isControllable(body.service)) throw new InputError('Remora only controls the SMB (cifs), NFS (nfs), iSCSI (iscsitarget), NVMe-oF (nvmet) and S3 (s3) services.');
 	if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') throw new InputError('The action must be start, stop or restart.');
 	return { service: body.service, action: body.action, confirm: typeof body.confirm === 'string' ? body.confirm.trim() : '' };
 }
@@ -87,7 +87,7 @@ export function parseServiceBootInput(raw: unknown): ServiceBootInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => k !== 'service' && k !== 'enable');
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs), NFS (nfs), iSCSI (iscsitarget) and NVMe-oF (nvmet) services.');
+	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs), NFS (nfs), iSCSI (iscsitarget), NVMe-oF (nvmet) and S3 (s3) services.');
 	if (typeof body.enable !== 'boolean') throw new InputError('enable must be true or false.');
 	return { service: body.service, enable: body.enable };
 }
