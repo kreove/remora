@@ -235,7 +235,7 @@
 		{#if system.nfsClientList.length}
 			<p class="muted small">
 				{system.nfsClientList.length} connected right now, busiest first. Open files and locks are what the client holds on the server at this moment.
-				SMB is not listed: TrueNAS 25.10 gives no list of SMB sessions to anything but a full administrator.
+				SMB sessions are not listed.
 			</p>
 			<div class="scroll">
 				<table>

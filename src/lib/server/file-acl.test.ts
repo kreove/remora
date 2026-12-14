@@ -200,7 +200,7 @@ describe('ACL changes against a fake TrueNAS', () => {
 		expect(p.path).toBe('/mnt/minivault/remora-scratch/kid');
 		expect(p.acltype).toBe('NFS4');
 		expect(p.nfs41_flags).toEqual({ autoinherit: true, protected: false });
-		expect(p.options).toEqual({ recursive: true, traverse: false, stripacl: false, canonicalize: false });
+		expect(p.options).toEqual({ recursive: true, traverse: false, stripacl: false });
 		for (const key of ['uid', 'gid', 'user', 'group']) expect(p).not.toHaveProperty(key);
 		const dacl = p.dacl as Record<string, unknown>[];
 		expect(dacl.map((a) => a.tag)).toEqual(['USER', 'GROUP', 'owner@']);

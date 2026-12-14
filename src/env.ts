@@ -25,7 +25,7 @@ export const variables = defineEnvVars({
 	},
 	REMORA_FIXTURES: {
 		schema: optional,
-		description: 'Directory of recorded API responses to serve instead of a live box, e.g. fixtures/v25.10.5.'
+		description: 'Directory of recorded API responses to serve instead of a live box, e.g. fixtures/v27.0.0.'
 	},
 	TRUENAS_WRITE_API_KEY: {
 		schema: optional,

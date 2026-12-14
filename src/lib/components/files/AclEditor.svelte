@@ -122,16 +122,6 @@
 		e.id = null;
 	}
 
-	function move(i: number, by: -1 | 1) {
-		message = null;
-		const j = i + by;
-		if (j < 0 || j >= entries.length) return;
-		const next = [...entries];
-		[next[i], next[j]] = [next[j]!, next[i]!];
-		entries = next;
-		if (open === i) open = j;
-		else if (open === j) open = i;
-	}
 	function remove(i: number) {
 		message = null;
 		entries = entries.filter((_, n) => n !== i);
@@ -223,7 +213,7 @@
 		<form onsubmit={submit} oninput={() => (message = null)}>
 			<p class="muted small">
 				{#if isNfs4}
-					NFSv4 ACL{doc.trivial ? ' (equal to plain permissions)' : ''}. Entries are checked from top to bottom: put a deny above the allow it should win over.
+					NFSv4 ACL{doc.trivial ? ' (equal to plain permissions)' : ''}. TrueNAS stores the entries in its own canonical order, so they may be listed differently after saving.
 				{:else}
 					POSIX ACL{doc.trivial ? ' (equal to plain permissions)' : ''}. The mask limits what named users and groups can have.
 				{/if}
@@ -235,10 +225,6 @@
 						{@const e = nfs(i)}
 						<li class="ace" class:deny={e.type === 'DENY'}>
 							<div class="line">
-								<span class="move">
-									<button type="button" class="icon" aria-label="Move up" title="Move up" disabled={i === 0 || !!blockedBy || busy} onclick={() => move(i, -1)}>▲</button>
-									<button type="button" class="icon" aria-label="Move down" title="Move down" disabled={i === entries.length - 1 || !!blockedBy || busy} onclick={() => move(i, 1)}>▼</button>
-								</span>
 								<select bind:value={e.type} disabled={!!blockedBy || busy} aria-label="Allow or deny">
 									<option value="ALLOW">Allow</option>
 									<option value="DENY">Deny</option>
@@ -402,11 +388,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem;
-	}
-	.move {
-		display: inline-flex;
-		flex-direction: column;
-		gap: 1px;
 	}
 	.who {
 		flex: 1 1 8rem;

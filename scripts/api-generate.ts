@@ -4,6 +4,12 @@
  *   npm run api:generate                         # discover version from the box, fetch schema, generate
  *   npm run api:generate -- --api-version v25.10.5
  *   npm run api:generate -- --offline            # regenerate types from the committed schema only
+ *   npm run api:generate -- --fill-from v25.10.5 # see below
+ *
+ * TrueNAS 27 lists in `core.get_methods` only what the key may call, so a read-only key gets no write methods. `--fill-from` takes
+ * the types of the allowlisted methods that are missing from an earlier committed schema; the choice is kept in
+ * `schema/<version>/fill-from` and applied again by `--offline`. Check the method's parameters in the box's API docs for the new
+ * version before relying on one. A schema fetched with a full administrator's key needs no fill.
  *
  * Writes:
  *   schema/<version>/methods.json            raw core.get_methods output (committed)
@@ -15,6 +21,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arg, connectToBox, flag, main } from './lib/box.ts';
 import { generateTypes, type MethodEntry } from './lib/typegen.ts';
+import { isBootstrapMethod, isPowerMethod, isReadMethod, isWriteMethod } from '../src/lib/server/truenas/allowlist.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCHEMA_DIR = join(ROOT, 'schema');
@@ -66,9 +73,24 @@ await main(async () => {
 		console.log(`Wrote schema/${apiVersion}/methods.json`);
 	}
 
+	const fillFile = join(SCHEMA_DIR, apiVersion, 'fill-from');
+	const fillFrom = arg('fill-from') ?? (await readFile(fillFile, 'utf8').then((t) => t.trim()).catch(() => ''));
+	const all = { ...methods };
+	const filled: string[] = [];
+	if (fillFrom) {
+		const earlier: Record<string, MethodEntry> = JSON.parse(await readFile(join(SCHEMA_DIR, fillFrom, 'methods.json'), 'utf8'));
+		for (const [name, entry] of Object.entries(earlier)) {
+			if (name in all || !(isReadMethod(name) || isWriteMethod(name) || isBootstrapMethod(name) || isPowerMethod(name))) continue;
+			all[name] = entry;
+			filled.push(name);
+		}
+		await writeFile(fillFile, `${fillFrom}\n`);
+		console.log(`  ${filled.length} allowlisted methods not listed for this key: types taken from ${fillFrom}`);
+	}
+
 	console.log('Generating types ...');
 	const started = Date.now();
-	const result = await generateTypes(methods, apiVersion);
+	const result = await generateTypes(all, apiVersion);
 	await mkdir(GENERATED_DIR, { recursive: true });
 	await writeFile(join(GENERATED_DIR, `${apiVersion}.ts`), result.source);
 	await writeFile(

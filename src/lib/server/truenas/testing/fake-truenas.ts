@@ -19,7 +19,7 @@ export class FakeTrueNAS {
 	readonly calls: Array<{ method: string; params: unknown[] }> = [];
 	readonly handlers = new Map<string, Handler>();
 	apiKey = 'test-key';
-	path = '/api/v25.10.5';
+	path = '/api/v27.0.0';
 	#subCounter = 0;
 
 	private constructor(wss: WebSocketServer) {

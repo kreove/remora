@@ -85,6 +85,30 @@ Open items (none started):
 - Not exercised: a real expired Entra secret, recursive permission apply on a large real folder, video playback,
   desktop drag-and-drop uploads, file03 being down while an NFS mount hangs.
 
+## TrueNAS 27 API (moved 2026-12-14, user's request; built on `main`, **not yet released or deployed**)
+
+Remora is pinned to **`/api/v27.0.0`** and talks to nothing older: TrueNAS 25.10 and earlier do not serve it, so they need
+Remora 0.34.x (the server check says so). Both of the user's servers offer v27.0.0. Sections of this file that say 25.10
+describe how things were found then.
+
+- **Types for a read-only key:** on 27 `core.get_methods` lists only what the key may call (460 methods against 769), so
+  the write methods are missing. `scripts/api-generate.ts --fill-from v25.10.5` takes the 85 missing allowlisted methods'
+  types from `schema/v25.10.5/` (kept for that; `schema/v27.0.0/fill-from` records it). **So their generated types are the
+  25.10 ones: check a write method's parameters in the box's API docs, not the types.** Regenerating with a full
+  administrator's key would make the fill unnecessary.
+- **Comparing versions:** each method has a page source at `https://<host>/api/docs/<v>/_sources/api_methods_<name>.rst.txt`
+  (no login). All 157 allowlisted methods were compared that way: none is gone, no required role changed.
+- **What changed for Remora:** `filesystem.setacl` no longer takes `canonicalize` and always stores entries in its
+  canonical order, so the option is not sent and the ACL editor's move up and down buttons are gone. `pool.dataset.query`
+  keeps comments and quota levels only under `user_properties` (Remora already read them there). Not used:
+  `login_options.reconnect_token`, SCRAM login, new `tier`, `webshare` and host `description` fields.
+  `api_key.query` now returns key material (`client_key`, `server_key`): only `id, name, username` are selected, keep it so.
+  `smb.status` now exists (SMB sessions are a possible System page addition; not looked at).
+- **Verified on file03 (27.0.0), dev server:** every page and read endpoint; writes only under `minivault/remora-scratch`:
+  dataset create, change, delete, snapshot create and delete, the Files-page NFS export and its delete, an ACL change, all
+  audited `ok`, nothing left behind. **Not exercised on 27:** apps, SMB shares, users and groups, iSCSI, NVMe-oF, pool and
+  scrub changes, service controls, update, power, server setup, and anything on file02. `fixtures/v27.0.0/` recorded.
+
 ## Safety rules (phase 2)
 
 - **No write without sign-in.** If OIDC is not configured, the writer refuses every write (`writer.ts`).
@@ -198,7 +222,7 @@ Open items (none started):
   percent 0-100 or `INHERIT`; empty field = inherit, warning must be below critical) are user properties of the dataset: read from `user_properties`
   (`LOCAL` = its own number, `INHERITED` = `effective_alerts`), sent through the existing `pool.dataset.update`/`create` (no new method). Verified on
   file03 2026-12-06 on scratch (set 70/90, cleared again, audited as field names only).
-- **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, `canonicalize: false` so the arranged order is kept; max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars). The name field is a text input with a `<datalist>` of users or groups (`GET /api/accounts/names`, admins, names and a hint only, from `aclNames()`); a typed name or id still works, and TrueNAS still looks it up.
+- **ACL editor limits** (user's OK 2026-12-05: both types, every permission bit): `file-acl.ts`, `lib/acl.ts`, `GET/POST /api/files/acl`, `AclEditor.svelte`. The ACL type is never converted (what is sent must match what TrueNAS reports for that path), owner and group are never sent, `stripacl`/`traverse` never, no `canonicalize` (gone in 27, which orders entries itself); max 100 entries; a file has no default entries or inheritance flags; recursion only for folders, behind a confirmation, and a POSIX ACL needs default entries for it (TrueNAS: "Default ACL entries are required in order to apply ACL recursively"). Read with `filesystem.getacl` `[path, false, true]` (every bit explicit, ids resolved to names); a named user/group goes by id when known, else by name (names may have spaces, e.g. `ADdomain users`). One deliberate exception to "never log call parameters", like the permission editor: the audit target lists the entries in one line (who, allow/deny, level or rwx; cut at 420 chars). The name field is a text input with a `<datalist>` of users or groups (`GET /api/accounts/names`, admins, names and a hint only, from `aclNames()`); a typed name or id still works, and TrueNAS still looks it up.
 - **Permission editor limits:** only the nine rwx bits (never setuid/setgid/sticky); never an item with an ACL, a
   symlink, a pool folder or a system dataset; recursion stays inside the one dataset (`traverse` never set) and
   needs a confirmation. Plain `chown` when only owner/group change (the jobs run through TrueNAS).
@@ -342,7 +366,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 ## Development target
 
 - Primary test box: `file03`, a TrueNAS SCALE file server with pools `vault` and `minivault`.
-  It runs TrueNAS **27.0.0** since about 2026-12-11 (25.10.8 before); Remora stays on API **v25.10.5** (endpoint `/api/v25.10.5`; the format
+  It runs TrueNAS **27.0.0** since about 2026-12-11 (25.10.8 before); Remora uses API **v27.0.0** (endpoint `/api/v27.0.0`; the format
   is `vYY.MM.P`, not `vXX.Y`). The code pins the versioned endpoint, never `/api/current`.
 - Reads use a **read-only API key** from `TRUENAS_API_KEY`, writes a scoped key from `TRUENAS_WRITE_API_KEY`
   (see the safety rules), with `TRUENAS_HOST` for the host. Keep them in `.env` (gitignored). Never commit a key,

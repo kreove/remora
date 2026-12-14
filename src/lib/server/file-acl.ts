@@ -183,8 +183,8 @@ export function setAcl(writer: Writer, actor: Actor, input: AclInput) {
 		acltype: input.acltype,
 		dacl: toDacl(input),
 		...(input.acltype === 'NFS4' ? { nfs41_flags: input.flags } : {}),
-		// canonicalize off: the order the user arranged is the order that is stored (NFSv4 entries are checked in order).
-		options: { recursive: input.recursive, traverse: false, stripacl: false, canonicalize: false }
+		// no `canonicalize`: TrueNAS 27 always stores entries in its canonical order and no longer takes the option.
+		options: { recursive: input.recursive, traverse: false, stripacl: false }
 	};
 	return writer.run(actor, 'filesystem.setacl', [params as never], describeAclChange(input));
 }

@@ -8,7 +8,7 @@ files themselves. Anything rare stays in the official UI.
 
 It talks to the TrueNAS middleware over the versioned JSON-RPC 2.0 WebSocket API through a
 small server-side proxy that holds the API keys. The browser never sees a key. Remora is
-developed against TrueNAS SCALE 25.10 and pinned to one API version (see below).
+built for TrueNAS SCALE 27 and pinned to one API version (see below); it does not talk to 25.10 or older.
 
 **Status:** in use daily on one NAS. Everything that only reads works with a read-only key and no
 sign-in set up; everything that changes something needs a second key, sign-in and an admin
@@ -49,11 +49,11 @@ Pages for admins only:
 Alerts and jobs are updated from TrueNAS push events (`core.subscribe`), not polling. A job tray
 shows progress of running jobs on every page.
 
-Remora is pinned to one API version (`/api/v25.10.5`, say), with TypeScript types generated from
+Remora is pinned to one API version (`/api/v27.0.0`), with TypeScript types generated from
 that version's schema. A TrueNAS upgrade keeps the old endpoint, so nothing breaks
 silently. When the box starts offering a newer API version, Remora shows a notice until
-you regenerate the types. (API versions only change when the API does: a 25.10.8 box
-still serves v25.10.5 as its newest.)
+you regenerate the types. (API versions only change when the API does, so a new release does not always bring a new
+one.) A server must serve that version: TrueNAS 25.10 and older do not, and need Remora 0.34.x.
 
 ## Several servers
 
@@ -133,7 +133,7 @@ On the LAN, record the responses and push events Remora uses:
 npm run api:fixtures              # writes fixtures/<api version>/
 ```
 
-Then run anywhere with `REMORA_FIXTURES=fixtures/v25.10.5 npm run dev`. Serial numbers,
+Then run anywhere with `REMORA_FIXTURES=fixtures/v27.0.0 npm run dev`. Serial numbers,
 job arguments and job credentials are stripped, but pool, dataset and host names are kept,
 so `fixtures/` is gitignored. Copy the directory to another machine yourself if you need it there.
 
@@ -141,12 +141,16 @@ so `fixtures/` is gitignored. Copy the directory to another machine yourself if 
 
 ```sh
 npm run api:generate                          # version the box reports as current
-npm run api:generate -- --api-version v25.10.5
+npm run api:generate -- --api-version v27.0.0
 npm run api:generate -- --offline             # from the committed schema/ only
 ```
 
 This calls `core.get_methods` on the box, saves the raw schema to `schema/<version>/` and
 writes `src/lib/api/generated/`. Commit both. Method shapes are never written by hand.
+
+TrueNAS 27 lists only the methods a key may call, so with a read-only key the write methods are missing: their types come
+from the earlier schema named in `schema/<version>/fill-from` (check their parameters in the box's API docs after a
+version change), or regenerate with a full administrator's key and delete that file.
 
 ## Docker
 
@@ -186,7 +190,7 @@ meets the `restricted` Pod Security level.
 | `TRUENAS_API_KEY` | yes | Read-only API key. Never logged and never sent to the browser. |
 | `TRUENAS_TLS_FINGERPRINT` | recommended | SHA-256 fingerprint of the NAS certificate. Without it, the certificate must chain to a trusted CA. |
 | `TRUENAS_TLS_INSECURE` | no | `true` skips certificate checks. Only for throwaway test boxes. |
-| `TRUENAS_API_VERSION` | no | API version for `api:generate` and `api:fixtures`, e.g. `v25.10.5`. |
+| `TRUENAS_API_VERSION` | no | API version for `api:generate` and `api:fixtures`, e.g. `v27.0.0`. |
 | `REMORA_FIXTURES` | no | Serve recorded fixtures from this directory instead of a live box. |
 | `TRUENAS_WRITE_API_KEY` | no | Key for changes: a TrueNAS user with only the roles of the features you want (see [Making changes](#making-changes)). Without it Remora is read-only. |
 | `OIDC_ISSUER` | for sign-in | e.g. `https://login.microsoftonline.com/<tenant-id>/v2.0`. Setting any `OIDC_*` turns sign-in on. |
