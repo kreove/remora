@@ -1,6 +1,6 @@
 {
 	"name": "remora",
-	"version": "0.37.0",
+	"version": "0.38.0",
 	"description": "A fast, self-hosted companion UI for TrueNAS SCALE",
 	"private": true,
 	"license": "MIT",
