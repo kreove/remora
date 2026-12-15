@@ -106,7 +106,11 @@ describe how things were found then.
   `smb.status` now exists (the System page's SMB clients table uses it).
 - **Verified on file03 (27.0.0), dev server:** every page and read endpoint; writes only under `minivault/remora-scratch`:
   dataset create, change, delete, snapshot create and delete, the Files-page NFS export and its delete, an ACL change, all
-  audited `ok`, nothing left behind. **Not exercised on 27:** apps, SMB shares, users and groups, iSCSI, NVMe-oF, pool and
+  audited `ok`, nothing left behind. **Verified on file02 (27.0.0, user's OK 2026-12-16: any dataset, it is an empty test server;
+  added to the dev server through "Set it up for me", `.data/servers.json`) on throwaway `tank/rk-*` datasets, all removed again:**
+  snapshot hold (shows `truenas`), second hold refused, delete of a held snapshot refused, rename of a held snapshot, release,
+  user and group quotas (set by uid and by gid, change, remove; root refused), clone and promote (the snapshots moved to the
+  clone), rename of both datasets, volume create, make larger, shrink refused, delete. **Not exercised on 27:** apps, SMB shares, users and groups, iSCSI, NVMe-oF, pool and
   scrub changes, service controls, update, power, server setup, and anything on file02. `fixtures/v27.0.0/` recorded.
 
 ## Safety rules (phase 2)
