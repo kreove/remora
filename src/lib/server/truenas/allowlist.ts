@@ -150,7 +150,7 @@ const WRITES = {
 	'pool.snapshot.rollback': { job: false, action: 'roll back to snapshot' },
 	// Clone (user's OK 2026-12-05, same role): a new dataset from a snapshot, in the same pool. Only ever sent
 	// with the snapshot and the new dataset's name, never dataset_properties (see snapshot-writes.ts). promote
-	// stays unlisted, so a clone stays tied to its snapshot.
+	// (pool.dataset.promote, below) is listed since 2026-12-15.
 	'pool.snapshot.clone': { job: false, action: 'clone snapshot' },
 	// Periodic snapshot tasks (user's OK 2026-12-06: create and edit; 2026-12-07: delete; key role SNAPSHOT_TASK_WRITE, which would also
 	// allow run: not listed). An edit can change when snapshots are removed, so snapshot-task-writes.ts keeps existing removal dates
@@ -176,6 +176,11 @@ const WRITES = {
 	'pool.dataset.create': { job: false, action: 'create dataset' },
 	'pool.dataset.update': { job: false, action: 'change dataset' },
 	'pool.dataset.delete': { job: false, action: 'delete dataset' },
+	// Rename or move a filesystem, and promote a clone (user's OK 2026-12-15, same role). rename is only ever [name, {new_name, force: true}] (TrueNAS 27 refuses
+	// a rename without force and checks nothing itself), never recursive, and only after Remora checked that nothing uses the dataset. promote is only ever [name], for a
+	// clone (see dataset-move-writes.ts). set_quota, change_key, lock and unlock stay unlisted.
+	'pool.dataset.rename': { job: false, action: 'rename dataset' },
+	'pool.dataset.promote': { job: false, action: 'promote clone' },
 	// File permissions (user's OK 2026-12-05; key role FILESYSTEM_ATTRS_WRITE, which would also allow setacl,
 	// acltemplate changes and set_zfs_attributes: none of those are listed). Both run as jobs.
 	'filesystem.setperm': { job: true, action: 'change file permissions' },

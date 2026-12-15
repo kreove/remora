@@ -58,7 +58,7 @@ describe('snapshot input', () => {
 		expect(isWriteMethod('pool.snapshot.delete')).toBe(true);
 		expect(isWriteMethod('pool.snapshot.rollback')).toBe(true);
 		expect(isWriteMethod('pool.snapshot.clone')).toBe(true);
-		for (const m of ['pool.snapshot.rename', 'pool.snapshot.hold', 'pool.snapshot.release', 'pool.snapshot.update', 'pool.dataset.promote']) expect(isWriteMethod(m)).toBe(false);
+		for (const m of ['pool.snapshot.rename', 'pool.snapshot.hold', 'pool.snapshot.release', 'pool.snapshot.update']) expect(isWriteMethod(m)).toBe(false);
 		expect(isReadMethod('pool.snapshot.clone')).toBe(false);
 		expect(isReadMethod('pool.snapshot.create')).toBe(false);
 		expect(isReadMethod('pool.snapshot.rollback')).toBe(false);

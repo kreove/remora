@@ -13,9 +13,11 @@
 		onclose: () => void;
 		/** Switch to creating a dataset inside this one. */
 		oncreate?: (parent: string) => void;
+		/** Switch to renaming (or moving) this dataset, or promoting it when it is a clone. */
+		onmove?: (name: string, mode: 'rename' | 'promote') => void;
 	}
 
-	let { name, parent = '', onclose, oncreate }: Props = $props();
+	let { name, parent = '', onclose, oncreate, onmove }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	const creating = name === null;
@@ -463,6 +465,12 @@
 						<button type="button" class="danger-link" onclick={() => (confirmingDelete = true)} disabled={busy || !!detail.delete_blocked} title={detail.delete_blocked ?? undefined}>Delete…</button>
 						{#if oncreate}
 							<button type="button" class="link" onclick={() => oncreate(detail!.name)} disabled={busy}>New dataset inside…</button>
+						{/if}
+						{#if onmove && detail.name.includes('/') && !detail.edit_blocked}
+							<button type="button" class="link" onclick={() => onmove(detail!.name, 'rename')} disabled={busy} title="Change its name, or move it under another dataset of the same pool">Rename or move…</button>
+							{#if detail.origin}
+								<button type="button" class="link" onclick={() => onmove(detail!.name, 'promote')} disabled={busy} title="Swap it with the dataset it was cloned from">Promote…</button>
+							{/if}
 						{/if}
 					{/if}
 					<span class="spacer"></span>

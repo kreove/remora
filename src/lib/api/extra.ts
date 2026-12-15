@@ -38,6 +38,9 @@ export interface CertificateAcmeParam {
 }
 
 export interface ExtraMethods {
+	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
+	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
+	'pool.dataset.promote': { params: [string]; result: null };
 	'certificate.create': { params: [CertificateCsrParam | CertificateAcmeParam]; result: number };
 	'certificate.delete': { params: [number, false]; result: number };
 	'system.general.update': { params: [{ ui_certificate: number; ui_restart_delay: number; rollback_timeout: number }]; result: unknown };

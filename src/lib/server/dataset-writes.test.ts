@@ -82,7 +82,7 @@ describe('dataset input', () => {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['pool.dataset.rename', 'pool.dataset.set_quota', 'pool.dataset.promote', 'pool.dataset.change_key', 'pool.dataset.destroy_snapshots', 'pool.dataset.lock', 'pool.dataset.unlock']) {
+		for (const m of ['pool.dataset.set_quota', 'pool.dataset.change_key', 'pool.dataset.destroy_snapshots', 'pool.dataset.lock', 'pool.dataset.unlock']) {
 			expect(isWriteMethod(m)).toBe(false);
 			expect(isReadMethod(m)).toBe(false);
 		}

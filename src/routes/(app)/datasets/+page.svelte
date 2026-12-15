@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import DatasetEditor from '#lib/components/DatasetEditor.svelte';
+	import DatasetMoveDialog from '#lib/components/DatasetMoveDialog.svelte';
 	import ZvolDialog from '#lib/components/ZvolDialog.svelte';
 	import { allParents, buildTree, defaultExpanded, matches, revealed, toggled, visibleRows } from '#lib/dataset-tree.ts';
 	import { formatBytes, zfsParsed, zfsValue } from '#lib/format.ts';
@@ -17,6 +18,8 @@
 	let editing = $state<{ name: string | null; parent?: string } | null>(null);
 	/** The volume dialog: a volume to look at (name), or a new one inside `parent` (name null). */
 	let zvol = $state<{ name: string | null; parent?: string } | null>(null);
+	/** The rename, move or promote dialog for one dataset. */
+	let moving = $state<{ name: string; mode: 'rename' | 'promote' } | null>(null);
 
 	const ROW_HEIGHT = 34;
 	const PAGE_SIZE = 500;
@@ -267,7 +270,13 @@
 
 {#if editing}
 	{#key editing}
-		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} />
+		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} onmove={(name, mode) => ((editing = null), (moving = { name, mode }))} />
+	{/key}
+{/if}
+
+{#if moving}
+	{#key moving}
+		<DatasetMoveDialog name={moving.name} mode={moving.mode} onclose={() => (moving = null)} />
 	{/key}
 {/if}
 
