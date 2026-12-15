@@ -358,6 +358,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
 - `replication.query` returns `encryption_key` and `ssh_credentials`: never select them. There is no
   `core.get_events` on the versioned endpoint, and the read key may not subscribe to `zettarepl.state`.
 
+- **No SMART in the API on 27 either (checked 2026-12-15 on file03's own docs, `/api/docs/v27.0.0/`: the method index, the changelog and the `disk.query` page have no SMART, self-test, attribute or health method; nothing in v25.10.5 either). The disk methods are only `disk.query`, `details`, `get_instance`, `get_used`, `temperatures`, `temperature_agg`, `temperature_alerts`, `update`, `wipe` and the SED ones. A SMART view would need SSH or a shell, which Remora never has: don't build one, and look again only if a newer API version adds `smart.*`.**
 - **No SMART in the API (25.10, learned 2026-12-07):** the schema has no `smart.*` method at all (`smart.test.results`, `smart.test.disk_choices`, `disk.smart_attributes` all answer "Method does not exist" on file03), so
   Remora cannot show SMART attributes or self-test history. What exists: `disk.query`/`disk.details`/`device.get_info` (model, size, bus, rotation; the last two carry serials: do not use), `disk.temperatures`,
   `disk.temperature_agg`, `disk.temperature_alerts`, reporting graphs; smartd's own warnings arrive as alerts (Alerts page). A "Disks" page would only repeat the ZFS and Monitoring pages.
