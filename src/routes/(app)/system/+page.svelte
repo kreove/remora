@@ -117,6 +117,8 @@
 	}
 
 	const system = $derived(data.system);
+	const smb = $derived(data.smb);
+	const smbRunning = $derived(!!data.system?.services.some((s) => s.name === 'cifs' && s.running));
 
 	/** "12 s ago", "3 min ago": how long since a client last checked in. */
 	function idle(seconds: number): string {
@@ -237,7 +239,6 @@
 		{#if system.nfsClientList.length}
 			<p class="muted small">
 				{system.nfsClientList.length} connected right now, busiest first. Open files and locks are what the client holds on the server at this moment.
-				SMB sessions are not listed.
 			</p>
 			<div class="scroll">
 				<table>
@@ -269,6 +270,43 @@
 			<p class="muted small">{system.nfsClients === 0 ? 'No NFS clients are connected.' : `${system.nfsClients} NFS client${system.nfsClients === 1 ? ' is' : 's are'} connected; TrueNAS did not list them.`}</p>
 		{:else}
 			<p class="muted small">TrueNAS did not report its NFS clients.</p>
+		{/if}
+	</section>
+
+	<section class="panel block" aria-label="SMB clients">
+		<h2>SMB clients</h2>
+		{#if smb?.clients?.length}
+			<p class="muted small">
+				{smb.clients.length} session{smb.clients.length === 1 ? '' : 's'} right now, oldest first.{smb.showsUsers ? '' : ' Who is signed in is shown to admins only.'}
+			</p>
+			<div class="scroll">
+				<table>
+					<thead>
+						<tr><th>Client</th>{#if smb.showsUsers}<th>User</th>{/if}<th>Shares</th><th>Protocol</th><th>Encrypted</th><th>Signed in</th></tr>
+					</thead>
+					<tbody>
+						{#each smb.clients as c (c.id)}
+							<tr>
+								<td>
+									{c.computer ?? c.address ?? 'unknown'}
+									{#if c.computer && c.address && c.address !== c.computer}<span class="mono muted rawname">{c.address}</span>{/if}
+								</td>
+								{#if smb.showsUsers}<td>{c.user ?? '–'}</td>{/if}
+								<td>{c.shares.join(', ') || '–'}</td>
+								<td>{c.protocol ?? '–'}</td>
+								<td>{c.encryption === 'full' ? 'yes' : c.encryption === 'partial' ? 'partly' : 'no'}</td>
+								<td title={formatDateTime(c.since)}>{c.since === null ? '–' : formatRelative(c.since)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{:else if !smbRunning}
+			<p class="muted small">SMB is not running.</p>
+		{:else if smb?.clients}
+			<p class="muted small">No SMB clients are connected.</p>
+		{:else}
+			<p class="muted small">TrueNAS did not report its SMB clients{smb?.problem ? `: ${smb.problem}` : '.'}</p>
 		{/if}
 	</section>
 

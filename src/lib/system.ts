@@ -58,6 +58,31 @@ export interface NfsClient {
 	delegations: number;
 }
 
+/** One SMB session: who, from where and to which shares. No file names. */
+export interface SmbClient {
+	id: string;
+	/** The account signed in. Null when the viewer may not see accounts (not an admin), or TrueNAS names none. */
+	user: string | null;
+	/** What the client calls itself; often just its address. */
+	computer: string | null;
+	address: string | null;
+	/** "SMB 3.1.1", … */
+	protocol: string | null;
+	encryption: 'full' | 'partial' | 'none';
+	/** Names of the shares it is connected to. */
+	shares: string[];
+	/** When it signed in, in ms. */
+	since: number | null;
+}
+
+export interface SmbClients {
+	/** Null when TrueNAS could not list them (see `problem`). */
+	clients: SmbClient[] | null;
+	problem: string | null;
+	/** False for non-admins: accounts are left out. */
+	showsUsers: boolean;
+}
+
 export interface SystemResponse {
 	version: string | null;
 	services: ServiceRow[];

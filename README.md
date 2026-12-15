@@ -28,7 +28,8 @@ Pages everyone who signs in can see (read-only):
   temperature and error counters, pool properties and the root dataset's settings.
 - **Monitoring**: history of CPU, memory, ARC, load, network, disk I/O and temperatures.
 - **Shares**, **Snapshots** (periodic tasks and what they cover), **Apps**, **Alerts**, **Jobs**.
-- **System**: services, update status and the connected NFS clients.
+- **System**: services, update status and the connected NFS and SMB clients (who is signed in over
+  SMB is shown to admins only).
 - **iSCSI**, **NVMe-oF** and **S3** (TrueNAS 27's own object storage): what is configured, who
   may connect and what stands out.
 - **Network**: interfaces, addresses, name servers and certificates with their expiry.

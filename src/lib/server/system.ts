@@ -2,7 +2,8 @@
  * Turns the service list, update status and a few counts into what the System page shows (`lib/system.ts`).
  * Read defensively: a field TrueNAS leaves out or nulls must not hide the rest.
  */
-import { SHARE_SERVICE, serviceLabel, serviceNote, type NfsClient, type ServiceRow, type SystemResponse, type UpdateInfo } from '../system.ts';
+import { SHARE_SERVICE, serviceLabel, serviceNote, type NfsClient, type ServiceRow, type SmbClient, type SystemResponse, type UpdateInfo } from '../system.ts';
+import { toEpochMs } from '../format.ts';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
@@ -115,6 +116,61 @@ export function toNfsClients(v4: unknown, v3: unknown): NfsClient[] {
 		out.push({ id: `v3:${address ?? ''}:${text(c.export) ?? ''}`, name: null, address, version: 'NFSv3', status: null, idleSeconds: null, callback: null, export: text(c.export), opens: 0, writing: 0, locks: 0, delegations: 0 });
 	}
 	return out.sort((a, b) => b.opens - a.opens || (a.name ?? a.address ?? '').localeCompare(b.name ?? b.address ?? ''));
+}
+
+/** Samba writes "ipv4:10.0.0.5:51000" or "ipv6:fd00::5:51000": the last part is always the port. */
+function peerAddress(value: string | null): string | null {
+	if (!value) return null;
+	const m = /^ipv[46]:(.+):\d+$/.exec(value);
+	return m ? m[1]!.replace(/^\[(.*)\]$/, '$1') : hostOf(value);
+}
+
+/** "SMB3_11" is SMB 3.1.1. */
+function dialect(value: string | null): string | null {
+	const m = value === null ? null : /^SMB(\d)_(\d)(\d)$/.exec(value);
+	return m ? `SMB ${m[1]}.${m[2]}${m[3] === '0' ? '' : `.${m[3]}`}` : value;
+}
+
+const degree = (crypto: unknown): 'full' | 'partial' | 'none' => {
+	const d = (crypto as { degree?: unknown } | null | undefined)?.degree;
+	return d === 'full' || d === 'partial' ? d : 'none';
+};
+
+/**
+ * SMB sessions from `smb.status` SESSIONS joined with its SHARES (Samba's own field names). Accounts are passed on only when `users` is
+ * true. `IPC$`, the hidden channel every client opens, is not a share. Oldest first.
+ */
+export function toSmbClients(sessions: unknown, connections: unknown, users: boolean): SmbClient[] {
+	const shares = new Map<string, Set<string>>();
+	const encrypted = new Set<string>();
+	for (const raw of Array.isArray(connections) ? connections : []) {
+		if (!raw || typeof raw !== 'object') continue;
+		const c = raw as { session_id?: unknown; service?: unknown; encryption?: unknown };
+		const id = String(c.session_id ?? '');
+		const name = text(c.service);
+		if (degree(c.encryption) !== 'none') encrypted.add(id);
+		if (!name || name.toUpperCase() === 'IPC$') continue;
+		if (!shares.has(id)) shares.set(id, new Set());
+		shares.get(id)!.add(name);
+	}
+	const out: SmbClient[] = [];
+	for (const raw of Array.isArray(sessions) ? sessions : []) {
+		if (!raw || typeof raw !== 'object') continue;
+		const s = raw as Record<string, unknown>;
+		const id = String(s.session_id ?? '');
+		const session = degree(s.encryption);
+		out.push({
+			id,
+			user: users ? text(s.username) : null,
+			computer: text(s.remote_machine),
+			address: peerAddress(text(s.hostname)),
+			protocol: dialect(text(s.session_dialect)),
+			encryption: session === 'none' && encrypted.has(id) ? 'partial' : session,
+			shares: [...(shares.get(id) ?? [])].sort((a, b) => a.localeCompare(b)),
+			since: toEpochMs(s.creation_time)
+		});
+	}
+	return out.sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || (a.computer ?? '').localeCompare(b.computer ?? ''));
 }
 
 export interface SystemFacts {

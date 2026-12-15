@@ -84,6 +84,8 @@ import {
 	datasetsNamedQuery,
 	nvmeSubsysQuery,
 	servicesQuery,
+	smbSessionsQuery,
+	smbShareConnectionsQuery,
 	serviceStateQuery,
 	snapshotTasksQuery,
 	quotaDatasetsQuery,
@@ -112,8 +114,8 @@ import { levelAtLeast } from '../notify.ts';
 import { taskState } from '../snapshots.ts';
 import type { SummaryData, SummaryPool } from './summary.ts';
 import type { ForecastLike } from './notifier.ts';
-import { toServices, toSystem } from './system.ts';
-import type { ServiceRow, SystemResponse } from '../system.ts';
+import { toServices, toSmbClients, toSystem } from './system.ts';
+import type { ServiceRow, SmbClients, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
@@ -471,6 +473,23 @@ export class Hub {
 			enabledShares: { cifs: this.#smbShares.filter(on).length, nfs: this.#nfsShares.filter(on).length },
 			problems
 		});
+	}
+
+	/**
+	 * Who is connected over SMB, read fresh. Only the sessions and their share connections are asked for. Accounts are left out unless
+	 * `users` is true.
+	 */
+	async smbClients(users: boolean): Promise<SmbClients> {
+		const client = this.#requireClient();
+		try {
+			const [sessions, connections] = await Promise.all([
+				rpc(client, 'smb.status', smbSessionsQuery()),
+				rpc(client, 'smb.status', smbShareConnectionsQuery())
+			]);
+			return { clients: toSmbClients(sessions, connections, users), problem: null, showsUsers: users };
+		} catch (err) {
+			return { clients: null, problem: (err as Error).message, showsUsers: users };
+		}
 	}
 
 	/** Per pool, when the usable space runs out at the growth Remora has recorded (no TrueNAS call; from the history it keeps). */

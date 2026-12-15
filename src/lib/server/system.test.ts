@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { serviceNote } from '../system.ts';
-import { toNfsClients, toServices, toSystem, toUpdate } from './system.ts';
+import { toNfsClients, toServices, toSmbClients, toSystem, toUpdate } from './system.ts';
 
 const svc = (service: string, enable: boolean, state: string) => ({ id: 1, service, enable, state });
 const SHARES = { cifs: 3, nfs: 2 };
@@ -155,5 +155,43 @@ describe('toSystem NFS clients', () => {
 		const fallback = toSystem({ ...base, nfsClients: 17, nfsClients4: null, nfsClients3: null });
 		expect(fallback.nfsClients).toBe(17);
 		expect(fallback.nfsClientList).toEqual([]);
+	});
+});
+
+describe('toSmbClients', () => {
+	// Field names as Samba's smbstatus --json writes them, which is what smb.status passes on.
+	const session = (over: Record<string, unknown> = {}) => ({
+		session_id: '11', uid: 1000, username: 'AD\\kim', groupname: 'x', creation_time: '2026-12-15T09:00:00.123456+01:00',
+		remote_machine: '10.0.0.5', hostname: 'ipv4:10.0.0.5:51000', session_dialect: 'SMB3_11', encryption: { cipher: '-', degree: 'none' }, ...over
+	});
+	const tcon = (session_id: string, service: string, degree = 'none') => ({ tcon_id: `${session_id}-${service}`, session_id, service, encryption: { degree } });
+
+	it('joins each session with its shares and leaves IPC$ out', () => {
+		const [c] = toSmbClients([session()], [tcon('11', 'media'), tcon('11', 'IPC$'), tcon('11', 'backups'), tcon('99', 'other')], true);
+		expect(c).toEqual({
+			id: '11', user: 'AD\\kim', computer: '10.0.0.5', address: '10.0.0.5', protocol: 'SMB 3.1.1', encryption: 'none',
+			shares: ['backups', 'media'], since: Date.parse('2026-12-15T08:00:00.123Z')
+		});
+	});
+
+	it('drops the account for people who may not see accounts', () => {
+		const out = toSmbClients([session()], [], false);
+		expect(out[0]!.user).toBeNull();
+		expect(JSON.stringify(out)).not.toContain('kim');
+	});
+
+	it('reads IPv6 addresses, older dialects and encryption', () => {
+		const rows = toSmbClients(
+			[session({ session_id: '1', hostname: 'ipv6:fd00::5:51000', session_dialect: 'SMB2_10', encryption: { degree: 'full' } }), session({ session_id: '2', session_dialect: 'SMB3_00' })],
+			[tcon('2', 'media', 'full')],
+			true
+		);
+		expect(rows.find((r) => r.id === '1')).toMatchObject({ address: 'fd00::5', protocol: 'SMB 2.1', encryption: 'full' });
+		expect(rows.find((r) => r.id === '2')).toMatchObject({ protocol: 'SMB 3.0', encryption: 'partial' });
+	});
+
+	it('copes with junk', () => {
+		expect(toSmbClients(null, null, true)).toEqual([]);
+		expect(toSmbClients([null, 3, {}], 'x', true)).toHaveLength(1);
 	});
 });

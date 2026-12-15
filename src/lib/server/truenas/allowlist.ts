@@ -71,6 +71,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'nfs.client_count',
 	'nfs.get_nfs3_clients',
 	'nfs.get_nfs4_clients',
+	// Asked for SESSIONS and SHARES only (queries.ts): its other levels name the files people have open.
+	'smb.status',
 	'certificate.query',
 	'interface.query',
 	'network.configuration.config',

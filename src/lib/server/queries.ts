@@ -281,6 +281,16 @@ export function certificatesQuery(): Params<'certificate.query'> {
 	return [[], { select: [...CERTIFICATE_FIELDS], order_by: ['name'] }];
 }
 
+/** Who is signed in over SMB. Never another level than this and the next: the others name the files people have open. */
+export function smbSessionsQuery(): Params<'smb.status'> {
+	return ['SESSIONS'];
+}
+
+/** Which shares each SMB session is connected to. */
+export function smbShareConnectionsQuery(): Params<'smb.status'> {
+	return ['SHARES'];
+}
+
 /** The services and whether they run and start at boot. `pids` and the rest are not needed. */
 export function servicesQuery(): Params<'service.query'> {
 	return [[], { select: ['id', 'service', 'enable', 'state'], order_by: ['service'] }];
