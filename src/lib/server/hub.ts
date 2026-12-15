@@ -57,6 +57,7 @@ import {
 	smbSharesQuery,
 	scrubTasksQuery,
 	certificatesQuery,
+	dnsAuthenticatorsQuery,
 	interfacesQuery,
 	networkSettingsQuery,
 	iscsiAuthQuery,
@@ -99,7 +100,7 @@ import {
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
 import { toServiceTarget, type ServiceTarget } from './service-writes.ts';
-import { toNetwork } from './network.ts';
+import { toCertificates, toNetwork } from './network.ts';
 import { toIscsi, toIscsiService } from './iscsi.ts';
 import { toNvme, toNvmeService } from './nvmeof.ts';
 import { toS3, toS3Choices } from './s3.ts';
@@ -107,7 +108,8 @@ import type { S3Choices, S3Response } from '../s3.ts';
 import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
-import type { NetworkResponse } from '../network.ts';
+import type { CertificateRow, NetworkResponse } from '../network.ts';
+import { normalizeFingerprint } from '../cert-switch.ts';
 import { changeOver, describeDays, forecast } from '../space.ts';
 import { alertMessage } from '../format.ts';
 import { levelAtLeast } from '../notify.ts';
@@ -647,6 +649,25 @@ export class Hub {
 		return value;
 	}
 
+	/**
+	 * What getting and using a certificate needs, read fresh: the certificates (and which one the web interface presents), the DNS authenticators (id and
+	 * name only) and the ACME services TrueNAS offers. Throws when any part can't be read: nothing is decided on a partial picture.
+	 */
+	async certificateState(): Promise<{ certificates: CertificateRow[]; authenticators: Array<{ id: number; name: string }>; directories: Array<{ uri: string; label: string }> }> {
+		const client = this.#requireClient();
+		const [certs, auths, servers] = await Promise.all([
+			rpc(client, 'certificate.query', certificatesQuery()),
+			rpc(client, 'acme.dns.authenticator.query', dnsAuthenticatorsQuery()),
+			rpc(client, 'certificate.acme_server_choices', [])
+		]);
+		const authenticators = (Array.isArray(auths) ? auths : []).flatMap((a) => {
+			const r = a as { id?: unknown; name?: unknown };
+			return typeof r.id === 'number' && typeof r.name === 'string' ? [{ id: r.id, name: r.name }] : [];
+		});
+		const directories = Object.entries((servers ?? {}) as Record<string, unknown>).flatMap(([uri, label]) => (typeof label === 'string' ? [{ uri, label }] : []));
+		return { certificates: toCertificates(certs, Date.now(), normalizeFingerprint((client.certificate?.fingerprint ?? null))), authenticators, directories };
+	}
+
 	/** The Network page: interfaces, settings and certificates, read fresh (a part that fails is listed in `problems`). */
 	async network(): Promise<NetworkResponse> {
 		const client = this.#requireClient();
@@ -664,7 +685,7 @@ export class Hub {
 			optional('Network settings', rpc(client, 'network.configuration.config', networkSettingsQuery())),
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
-		return toNetwork({ interfaces, settings, certificates, problems });
+		return toNetwork({ interfaces, settings, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
 	}
 
 	/**

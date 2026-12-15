@@ -3,6 +3,7 @@
  * Read defensively: a missing field is a missing value, never a crash. Only the fields asked for in `queries.ts` ever arrive,
  * and nothing secret is among them.
  */
+import { normalizeFingerprint } from '../cert-switch.ts';
 import { certificateNote, daysUntil, interfaceNote, parseCertDate, type CertificateRow, type InterfaceKind, type NetInterface, type NetSettings, type NetworkNote, type NetworkResponse } from '../network.ts';
 
 type Obj = Record<string, unknown>;
@@ -60,7 +61,8 @@ export function toSettings(raw: unknown): NetSettings | null {
 	};
 }
 
-export function toCertificates(rows: unknown, now: number): CertificateRow[] {
+/** `uiFingerprint`: the SHA-1 fingerprint of the certificate the connection to this server was shown, to tell which one the web interface uses. */
+export function toCertificates(rows: unknown, now: number, uiFingerprint: string | null = null): CertificateRow[] {
 	const out: CertificateRow[] = [];
 	for (const raw of arr(rows)) {
 		const r = obj(raw);
@@ -70,6 +72,7 @@ export function toCertificates(rows: unknown, now: number): CertificateRow[] {
 		const validUntil = parseCertDate(r.until);
 		const type = String(r.cert_type ?? '').toUpperCase();
 		const keyType = text(r.key_type);
+		const fingerprint = normalizeFingerprint(text(r.fingerprint));
 		out.push({
 			id,
 			name,
@@ -80,7 +83,11 @@ export function toCertificates(rows: unknown, now: number): CertificateRow[] {
 			validFrom: parseCertDate(r.from),
 			validUntil,
 			expired: r.expired === true,
-			daysLeft: daysUntil(validUntil, now)
+			daysLeft: daysUntil(validUntil, now),
+			fingerprint,
+			acmeUri: text(r.acme_uri),
+			renewDays: whole(r.renew_days) !== null && text(r.acme_uri) ? whole(r.renew_days) : null,
+			usedByUi: fingerprint !== null && fingerprint === normalizeFingerprint(uiFingerprint)
 		});
 	}
 	// what ends first at the top, signing requests (no dates) last
@@ -92,11 +99,13 @@ export interface NetworkFacts {
 	settings: unknown;
 	certificates: unknown;
 	problems: string[];
+	/** SHA-1 fingerprint of the certificate Remora's connection to this server was shown. */
+	uiFingerprint?: string | null;
 }
 
 export function toNetwork(facts: NetworkFacts, now = Date.now()): NetworkResponse {
 	const interfaces = toInterfaces(facts.interfaces);
-	const certificates = toCertificates(facts.certificates, now);
+	const certificates = toCertificates(facts.certificates, now, normalizeFingerprint(facts.uiFingerprint));
 	const notes: NetworkNote[] = [];
 	for (const i of interfaces) {
 		const n = interfaceNote(i);

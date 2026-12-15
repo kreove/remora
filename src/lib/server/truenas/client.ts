@@ -7,7 +7,7 @@ export interface RpcClient extends EventEmitter<ConnectionEvents> {
 	readonly state: ConnectionState;
 	readonly lastError: ConnectionError | null;
 	/** The box's certificate expiry (epoch ms) and whether it is pinned; absent for recorded fixtures. */
-	readonly certificate?: { expiresAt: number | null; pinned: boolean };
+	readonly certificate?: { expiresAt: number | null; pinned: boolean; fingerprint?: string | null };
 	start(): void;
 	stop(): Promise<void>;
 	call<R = unknown>(method: string, params?: unknown[], options?: { timeoutMs?: number }): Promise<R>;

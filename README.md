@@ -32,7 +32,7 @@ Pages everyone who signs in can see (read-only):
   SMB is shown to admins only).
 - **iSCSI**, **NVMe-oF** and **S3** (TrueNAS 27's own object storage): what is configured, who
   may connect and what stands out.
-- **Network**: interfaces, addresses, name servers and certificates with their expiry.
+- **Network**: interfaces, addresses, name servers and certificates with their expiry. Admins can get a Let's Encrypt certificate through a DNS authenticator made in TrueNAS (TrueNAS then renews it by itself) and make it the web interface's certificate; Remora keeps its own connection working through the switch.
 - **Ctrl+K / ⌘K** command palette, and banners for a full pool and for certificates that are
   about to expire.
 
@@ -88,6 +88,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | iSCSI | create, edit and delete targets, extents, LUN links, portals, initiator groups and CHAP credentials; start, stop, restart and start at boot for the service (never the global settings) | `SHARING_ISCSI_WRITE` |
 | NVMe-oF | create, edit and delete subsystems, namespaces, TCP ports, host NQNs and the links between them; start, stop, restart and start at boot for the service (never the global settings, never a DH-HMAC-CHAP key) | `SHARING_NVME_TARGET_WRITE` |
 | S3 | create, change and remove buckets (the dataset and objects are kept); create, switch off, renew and delete access keys for ordinary accounts (the secret is shown once, never stored); the listen addresses, TLS certificate and region; start, stop, restart and start at boot | `SHARING_S3_WRITE` |
+| Certificates | get a Let's Encrypt certificate (signing request and ACME, with a DNS authenticator that already exists in TrueNAS) and use it for the web interface | `CERTIFICATE_WRITE`, `SYSTEM_GENERAL_WRITE` |
 | Apps | start, stop, upgrade, restart, update images, roll back, delete, install from the catalog | `APPS_WRITE` |
 | Snapshots | create, delete, roll back to the newest, clone; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
 | Datasets | create, edit (quotas, compression, comments…), delete an empty one; create a volume (zvol), make it larger (never smaller), delete an unused one | `DATASET_WRITE`, `DATASET_DELETE` |

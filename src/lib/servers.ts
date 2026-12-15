@@ -143,6 +143,8 @@ export interface ServerCheck {
 
 export interface CertificateInfo {
 	fingerprint256: string;
+	/** SHA-1, the one TrueNAS lists its certificates by. */
+	fingerprint?: string;
 	subject: string;
 	issuer: string;
 	validFrom: string;

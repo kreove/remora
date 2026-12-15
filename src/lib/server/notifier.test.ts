@@ -85,9 +85,9 @@ describe('conditionsOf, the other kinds', () => {
 				{ name: 'eno1', kind: 'physical' as const, description: '', up: false, media: null, mtu: 1500, addresses: [], dhcp: false, parent: null, vlan: null, members: [] }
 			],
 			certificates: [
-				{ id: 1, name: 'web', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 20 * 86_400_000, expired: false, daysLeft: 20 },
-				{ id: 2, name: 'old', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 3 * 86_400_000, expired: false, daysLeft: 3 },
-				{ id: 3, name: 'later', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 300 * 86_400_000, expired: false, daysLeft: 300 }
+				{ id: 1, name: 'web', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 20 * 86_400_000, expired: false, daysLeft: 20, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },
+				{ id: 2, name: 'old', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 3 * 86_400_000, expired: false, daysLeft: 3, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },
+				{ id: 3, name: 'later', kind: 'certificate' as const, commonName: null, san: [], key: null, validFrom: null, validUntil: NOW + 300 * 86_400_000, expired: false, daysLeft: 300, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false }
 			]
 		};
 		const c = conditionsOf(on, { ...none, network: net, now: NOW });
@@ -419,7 +419,7 @@ describe('Notifier', () => {
 	});
 
 	it('does not conclude that a certificate or port problem is gone when the network could not be read', async () => {
-		extraSources.network = async () => ({ interfaces: [], certificates: [{ id: 1, name: 'web', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: 0, expired: true, daysLeft: -1 }] });
+		extraSources.network = async () => ({ interfaces: [], certificates: [{ id: 1, name: 'web', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: 0, expired: true, daysLeft: -1, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false }] });
 		await tick(); // recorded
 		expect(Object.keys(store.active)).toContain('cert:1');
 		extraSources.network = async () => null;

@@ -278,9 +278,14 @@ export function networkSettingsQuery(): Params<'network.configuration.config'> {
 }
 
 /** Certificates for the Network page: names, dates and key sizes, **never** `certificate`, `privatekey`, `chain_list` or the signing request. */
-export const CERTIFICATE_FIELDS = ['id', 'name', 'cert_type', 'cert_type_CSR', 'common', 'san', 'from', 'until', 'expired', 'key_type', 'key_length'] as const;
+export const CERTIFICATE_FIELDS = ['id', 'name', 'cert_type', 'cert_type_CSR', 'common', 'san', 'from', 'until', 'expired', 'key_type', 'key_length', 'fingerprint', 'acme_uri', 'renew_days'] as const;
 export function certificatesQuery(): Params<'certificate.query'> {
 	return [[], { select: [...CERTIFICATE_FIELDS], order_by: ['name'] }];
+}
+
+/** The DNS authenticators TrueNAS holds, by id and name only: their settings hold a DNS provider's login, which Remora never reads. */
+export function dnsAuthenticatorsQuery(): Params<'acme.dns.authenticator.query'> {
+	return [[], { select: ['id', 'name'], order_by: ['name'] }];
 }
 
 /** Who is signed in over SMB. Never another level than this and the next: the others name the files people have open. */

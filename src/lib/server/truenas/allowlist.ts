@@ -74,6 +74,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// Asked for SESSIONS and SHARES only (queries.ts): its other levels name the files people have open.
 	'smb.status',
 	'certificate.query',
+	'certificate.acme_server_choices',
+	'acme.dns.authenticator.query',
 	'interface.query',
 	'network.configuration.config',
 	// the iSCSI page (read-only for everyone): targets, extents, portals, initiator groups, who is connected. iscsi.auth.query is only ever asked
@@ -267,7 +269,15 @@ const WRITES = {
 	// Installing a TrueNAS update (user's OK 2026-12-10: install, restart stays in TrueNAS; role SYSTEM_UPDATE_WRITE, which also allows update.update,
 	// update.download, update.manual and update.file: none listed). Only ever [{train, version, reboot: false}] for the version TrueNAS offers right now
 	// (update-writes.ts); never reboot: true, resume or dataset_name. system.reboot and system.shutdown need a full admin and stay out. A long job.
-	'update.run': { job: true, action: 'install TrueNAS update' }
+	'update.run': { job: true, action: 'install TrueNAS update' },
+	// A certificate for a server's web interface (user's OK 2026-12-15: renew through Let's Encrypt and use it; roles CERTIFICATE_WRITE and SYSTEM_GENERAL_WRITE, which also
+	// allow importing certificates and keys, deleting any certificate, and changing the web interface's ports, addresses and allow list: none of that is listed). certificate.create
+	// only as a signing request or an ACME certificate (certificate-writes.ts), certificate.delete only for the request the same run just made when the ACME step failed,
+	// system.general.update only as {ui_certificate, ui_restart_delay, rollback_timeout} (TrueNAS returns to the old certificate unless system.general.checkin confirms).
+	'certificate.create': { job: true, action: 'create certificate' },
+	'certificate.delete': { job: true, action: 'delete certificate' },
+	'system.general.update': { job: false, action: 'change the web interface certificate' },
+	'system.general.checkin': { job: false, action: 'confirm the web interface settings' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;

@@ -26,9 +26,9 @@ const network = (): NetworkResponse => ({
 	interfaces: [],
 	settings: null,
 	certificates: [
-		{ id: 1, name: 'ca', kind: 'ca', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 3 },
-		{ id: 2, name: 'truenas_default', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 20 },
-		{ id: 3, name: 'later', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 300 }
+		{ id: 1, name: 'ca', kind: 'ca', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 3, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },
+		{ id: 2, name: 'truenas_default', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 20, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },
+		{ id: 3, name: 'later', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 300, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false }
 	],
 	notes: [{ tone: 'warn', text: 'Certificate truenas_default ends in 20 days.' }],
 	problems: [],

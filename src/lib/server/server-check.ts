@@ -126,7 +126,7 @@ export function readCertificate(hostWithPort: string): Promise<CertificateInfo> 
 				Object.entries(o ?? {})
 					.map(([k, v]) => `${k}=${String(v)}`)
 					.join(', ');
-			resolve({ fingerprint256: c.fingerprint256, subject: fmt(c.subject), issuer: fmt(c.issuer), validFrom: c.valid_from, validTo: c.valid_to, selfSigned: fmt(c.subject) === fmt(c.issuer) });
+			resolve({ fingerprint256: c.fingerprint256, fingerprint: c.fingerprint, subject: fmt(c.subject), issuer: fmt(c.issuer), validFrom: c.valid_from, validTo: c.valid_to, selfSigned: fmt(c.subject) === fmt(c.issuer) });
 		});
 		socket.on('timeout', () => socket.destroy(new Error(`The TLS connection to ${cfg.host} timed out`)));
 		socket.on('error', reject);

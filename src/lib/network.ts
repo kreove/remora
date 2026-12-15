@@ -49,6 +49,14 @@ export interface CertificateRow {
 	expired: boolean;
 	/** Whole days to the end of validity; negative once expired. Null when the date is not known. */
 	daysLeft: number | null;
+	/** TrueNAS's fingerprint of the certificate (SHA-1, "AB:CD:…"): what tells a certificate apart from another, nothing secret. */
+	fingerprint: string | null;
+	/** The ACME service it came from (Let's Encrypt…), which makes TrueNAS renew it by itself; null for any other. */
+	acmeUri: string | null;
+	/** Days before the end that TrueNAS tries to renew an ACME certificate. */
+	renewDays: number | null;
+	/** The web interface of this server presents it right now (matched by fingerprint with what Remora's own connection saw). */
+	usedByUi: boolean;
 }
 
 export interface NetworkNote {

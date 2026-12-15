@@ -82,7 +82,7 @@ describe('TrueNASConnection', () => {
 	it('has no certificate expiry over a plain test connection, and is not pinned', async () => {
 		connect();
 		await conn.waitUntilReady();
-		expect(conn.certificate).toEqual({ expiresAt: null, pinned: false });
+		expect(conn.certificate).toEqual({ expiresAt: null, pinned: false, fingerprint: null });
 	});
 
 	it('blocks methods outside the read-only allowlist before they reach the server', async () => {

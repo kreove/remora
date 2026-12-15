@@ -120,6 +120,7 @@ export class TrueNASConnection extends EventEmitter<ConnectionEvents> {
 	#state: ConnectionState = 'idle';
 	#lastError: ConnectionError | null = null;
 	#certificateExpiresAt: number | null = null;
+	#certificateFingerprint: string | null = null;
 	#nextId = 1;
 	#pending = new Map<number, Pending>();
 	#inFlight = 0;
@@ -154,8 +155,8 @@ export class TrueNASConnection extends EventEmitter<ConnectionEvents> {
 	}
 
 	/** When the certificate the box presented expires (epoch ms), once seen. */
-	get certificate(): { expiresAt: number | null; pinned: boolean } {
-		return { expiresAt: this.#certificateExpiresAt, pinned: !!this.#opts.tls?.fingerprint256 };
+	get certificate(): { expiresAt: number | null; pinned: boolean; /** SHA-1 fingerprint of the certificate the box presented (TrueNAS lists certificates by that one). */ fingerprint: string | null } {
+		return { expiresAt: this.#certificateExpiresAt, pinned: !!this.#opts.tls?.fingerprint256, fingerprint: this.#certificateFingerprint };
 	}
 
 	get lastError(): ConnectionError | null {
@@ -279,6 +280,7 @@ export class TrueNASConnection extends EventEmitter<ConnectionEvents> {
 			const peer = typeof socket.getPeerCertificate === 'function' ? socket.getPeerCertificate() : undefined;
 			const validTo = peer?.valid_to ? Date.parse(peer.valid_to) : NaN;
 			if (Number.isFinite(validTo)) this.#certificateExpiresAt = validTo;
+			if (typeof peer?.fingerprint === 'string') this.#certificateFingerprint = peer.fingerprint;
 			if (!pinned) return;
 			const actual = peer?.fingerprint256;
 			if (actual?.toUpperCase() === pinned) {

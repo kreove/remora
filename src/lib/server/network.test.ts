@@ -51,6 +51,22 @@ describe('toCertificates', () => {
 		expect(rows[2]).toMatchObject({ kind: 'csr', daysLeft: null });
 	});
 
+	it('tells the certificate the web interface presents from the rest by fingerprint, whatever its spelling', () => {
+		const a = cert({ id: 1, fingerprint: '4F:31:EE:BA:4E:2B:1B:7E:CB:4D:78:EE:F0:71:88:1D:DC:7D:A0:3D' });
+		const b = cert({ id: 2, name: 'other', fingerprint: '00:31:EE:BA:4E:2B:1B:7E:CB:4D:78:EE:F0:71:88:1D:DC:7D:A0:3D' });
+		const rows = toCertificates([a, b], NOW, '4f31eeba4e2b1b7ecb4d78eef071881ddc7da03d');
+		expect(Object.fromEntries(rows.map((r) => [r.name, r.usedByUi]))).toEqual({ truenas_default: true, other: false });
+		expect(toCertificates([a], NOW, null)[0]!.usedByUi).toBe(false);
+		expect(toCertificates([cert()], NOW, '4F:31:EE:BA:4E:2B:1B:7E:CB:4D:78:EE:F0:71:88:1D:DC:7D:A0:3D')[0]!.usedByUi).toBe(false);
+	});
+
+	it('reads the ACME service and the renewal days only for a certificate that came from one', () => {
+		const [plain] = toCertificates([cert({ acme_uri: null, renew_days: 10 })], NOW);
+		expect(plain).toMatchObject({ acmeUri: null, renewDays: null });
+		const [acme] = toCertificates([cert({ acme_uri: 'https://acme-v02.api.letsencrypt.org/directory', renew_days: 10 })], NOW);
+		expect(acme).toMatchObject({ acmeUri: 'https://acme-v02.api.letsencrypt.org/directory', renewDays: 10 });
+	});
+
 	it('never carries a key or a certificate body, even if one is handed in', () => {
 		const out = JSON.stringify(toCertificates([cert({ privatekey: '-----BEGIN PRIVATE KEY-----', certificate: '-----BEGIN CERTIFICATE-----' })], NOW));
 		expect(out).not.toMatch(/BEGIN/);

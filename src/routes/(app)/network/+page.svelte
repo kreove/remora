@@ -1,11 +1,47 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { useProblem, type CertChoices } from '#lib/cert-switch.ts';
+	import CertificateDialog from '#lib/components/CertificateDialog.svelte';
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let loading = $state(false);
 	const network = $derived(data.network);
+
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	// What the certificate dialogs need (admins only): the DNS authenticators, the ACME services, and this server's host.
+	let choices = $state<CertChoices | null>(null);
+	let choicesProblem = $state<string | null>(null);
+	let cert = $state<{ use: import('#lib/network.ts').CertificateRow | null } | null>(null);
+
+	$effect(() => {
+		if (!canWrite || choices || choicesProblem) return;
+		void fetch('/api/certificates')
+			.then(async (r) => {
+				const body = await r.json().catch(() => null);
+				if (!r.ok) throw new Error(body?.message ?? `HTTP ${r.status}`);
+				choices = (body as { choices: CertChoices }).choices;
+			})
+			.catch((err: Error) => (choicesProblem = err.message));
+	});
+
+	const now = $derived(network?.readAt ?? 0);
+	const inUse = $derived(network?.certificates.find((c) => c.usedByUi)?.name ?? null);
+
+	async function closed(changed: boolean): Promise<void> {
+		cert = null;
+		if (changed) {
+			choices = null;
+			choicesProblem = null;
+			await refresh();
+		}
+	}
 
 	async function refresh(): Promise<void> {
 		loading = true;
@@ -25,7 +61,7 @@
 <header class="page-head">
 	<div>
 		<h1>Network</h1>
-		<p class="muted small">The server's network ports and addresses, how it finds other machines, and the certificates it holds. Read from the server; nothing here changes anything.</p>
+		<p class="muted small">The server's network ports and addresses, how it finds other machines, and the certificates it holds. Read from the server; admins can get a Let's Encrypt certificate and use it for the web interface.</p>
 	</div>
 	<div class="actions">
 		{#if network}<span class="muted small" title={formatDateTime(network.readAt)}>Read {formatRelative(network.readAt)}</span>{/if}
@@ -93,15 +129,23 @@
 	{/if}
 
 	<section class="panel block" aria-label="Certificates">
-		<h2>Certificates</h2>
+		<div class="sec-head">
+			<h2>Certificates</h2>
+			{#if canWrite && choices}<button type="button" onclick={() => (cert = { use: null })}>Get a certificate…</button>{/if}
+		</div>
+		{#if canWrite && choicesProblem}<p class="muted small">Certificate changes are not available: {choicesProblem}</p>{/if}
 		{#if network.certificates.length}
 			<div class="scroll">
 				<table>
-					<thead><tr><th>Name</th><th>Kind</th><th>Name on it</th><th>Key</th><th>Valid until</th><th>Time left</th></tr></thead>
+					<thead><tr><th>Name</th><th>Kind</th><th>Name on it</th><th>Key</th><th>Valid until</th><th>Time left</th>{#if canWrite && choices}<th><span class="sr-only">Actions</span></th>{/if}</tr></thead>
 					<tbody>
 						{#each network.certificates as c (c.id)}
 							<tr>
-								<td class="mono">{c.name}</td>
+								<td>
+									<span class="mono">{c.name}</span>
+									{#if c.usedByUi}<span class="badge" title="The certificate this server's web interface presents">web interface</span>{/if}
+									{#if c.acmeUri && c.renewDays}<span class="muted small" title="TrueNAS asks the ACME service for a new one by itself this many days before it ends"> renews itself {c.renewDays} days before the end</span>{/if}
+								</td>
 								<td>{CERT_KIND[c.kind]}</td>
 								<td>
 									{c.commonName ?? '–'}
@@ -110,16 +154,28 @@
 								<td class="muted">{c.key ?? '–'}</td>
 								<td>{day(c.validUntil)}</td>
 								<td class:bad={c.daysLeft !== null && c.daysLeft <= 7} class:warn={c.daysLeft !== null && c.daysLeft > 7 && c.daysLeft <= 30}>{left(c.daysLeft)}</td>
+								{#if canWrite && choices}
+									<td class="act">
+										{#if c.kind === 'certificate' && !c.usedByUi}
+											{@const why = useProblem(c, choices.host, now) ?? (choices.canSwitch ? null : choices.cannotSwitchWhy)}
+											<button type="button" onclick={() => (cert = { use: c })} disabled={why !== null} title={why ?? undefined} aria-label="Use {c.name} for the web interface">Use for the web interface…</button>
+										{/if}
+									</td>
+								{/if}
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			<p class="muted small">Remora pins the certificate TrueNAS shows to browsers and warns on every page 30 days before it ends. The private keys are never read.</p>
+			<p class="muted small">Remora warns on every page 30 days before a certificate ends. TrueNAS 27 cannot make a self-signed certificate, so a new one comes from Let's Encrypt (renewed by TrueNAS itself afterwards). The private keys are never read.</p>
 		{:else}
 			<p class="muted small">TrueNAS listed no certificates.</p>
 		{/if}
 	</section>
+{/if}
+
+{#if cert && choices}
+	{#key cert}<CertificateDialog use={cert.use} {choices} taken={network?.certificates.map((c) => c.name) ?? []} current={inUse} onclose={closed} />{/key}
 {/if}
 
 <style>
@@ -146,6 +202,35 @@
 	}
 	.small {
 		font-size: 0.8rem;
+	}
+	.sec-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.sec-head h2 {
+		margin: 0;
+	}
+	.badge {
+		font-size: 0.7rem;
+		padding: 0.05rem 0.4rem;
+		border-radius: 999px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		margin-left: 0.3rem;
+	}
+	.act {
+		text-align: right;
+		white-space: nowrap;
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
 	}
 	button {
 		font: inherit;

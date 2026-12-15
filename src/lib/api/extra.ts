@@ -16,7 +16,32 @@ export interface S3ListenerParam {
 	tls: boolean;
 }
 
+/** What Remora sends to ask TrueNAS for a signing request (RSA key, the names it is for) and then for an ACME certificate made from it. */
+export interface CertificateCsrParam {
+	create_type: 'CERTIFICATE_CREATE_CSR';
+	name: string;
+	common: string;
+	san: string[];
+	key_type: 'RSA';
+	key_length: 2048;
+	digest_algorithm: 'SHA256';
+}
+
+export interface CertificateAcmeParam {
+	create_type: 'CERTIFICATE_CREATE_ACME';
+	name: string;
+	csr_id: number;
+	tos: true;
+	acme_directory_uri: string;
+	/** Each name of the request to the id of the DNS authenticator that proves it. */
+	dns_mapping: Record<string, number>;
+}
+
 export interface ExtraMethods {
+	'certificate.create': { params: [CertificateCsrParam | CertificateAcmeParam]; result: number };
+	'certificate.delete': { params: [number, false]; result: number };
+	'system.general.update': { params: [{ ui_certificate: number; ui_restart_delay: number; rollback_timeout: number }]; result: unknown };
+	'system.general.checkin': { params: []; result: unknown };
 	'sharing.s3.create': { params: [{ name: string; layout: 'BUCKET' | 'DATASET'; owner: string; grants: S3GrantParam[]; enabled: boolean; dataset?: string }]; result: { id: number } };
 	'sharing.s3.update': { params: [number, { owner?: string; grants?: S3GrantParam[]; enabled?: boolean }]; result: unknown };
 	'sharing.s3.delete': { params: [number]; result: boolean };
