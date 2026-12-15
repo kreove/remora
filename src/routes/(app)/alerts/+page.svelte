@@ -2,9 +2,24 @@
 	import { alertMessage, formatRelative, toEpochMs } from '#lib/format.ts';
 	import { getLive, levelRank } from '#lib/live.svelte.ts';
 	import { alertTone } from '#lib/status.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 
 	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 	let showDismissed = $state(false);
+	let busyUuid = $state<string | null>(null);
+	let error = $state<string | null>(null);
+
+	/** Hides an alert, or shows a dismissed one again. TrueNAS pushes the new list; nothing else changes. */
+	async function change(action: 'alert-dismiss' | 'alert-restore', uuid: string): Promise<void> {
+		busyUuid = uuid;
+		error = null;
+		const r = await postJson('/api/alerts', { action, uuid });
+		busyUuid = null;
+		if (!r.ok) error = r.message;
+	}
 
 	const alerts = $derived(
 		(showDismissed ? live.alerts : live.alerts.filter((a) => !a.dismissed)).toSorted(
@@ -24,6 +39,7 @@
 	</label>
 </div>
 
+{#if error}<p class="notice error" role="alert">{error}</p>{/if}
 <div class="panel list">
 	{#each alerts as alert (alert.uuid ?? alert.id)}
 		<article class:dismissed={alert.dismissed}>
@@ -39,6 +55,9 @@
 					{#if alert.dismissed}<span>dismissed</span>{/if}
 				</div>
 			</div>
+			{#if canWrite && alert.uuid}
+				<button type="button" class="act" disabled={busyUuid === alert.uuid} onclick={() => change(alert.dismissed ? 'alert-restore' : 'alert-dismiss', String(alert.uuid))} title={alert.dismissed ? 'Show it among the active alerts again' : 'Hide it. TrueNAS raises it again if the problem comes back after it went away'}>{alert.dismissed ? 'Restore' : 'Dismiss'}</button>
+			{/if}
 		</article>
 	{:else}
 		<div class="empty">No {showDismissed ? '' : 'active '}alerts.</div>
@@ -73,6 +92,10 @@
 	}
 	.dismissed {
 		opacity: 0.6;
+	}
+	.act {
+		margin-left: auto;
+		align-self: center;
 	}
 	.body {
 		min-width: 0;

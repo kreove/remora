@@ -188,6 +188,9 @@ const WRITES = {
 	// clone (see dataset-move-writes.ts). set_quota, change_key, lock and unlock stay unlisted.
 	'pool.dataset.rename': { job: false, action: 'rename dataset' },
 	'pool.dataset.promote': { job: false, action: 'promote clone' },
+	// Hide an alert and show it again (user's OK 2026-12-15). Only [uuid]; ALERT_LIST_WRITE allows nothing else, and alert policies and services stay unlisted.
+	'alert.dismiss': { job: false, action: 'dismiss alert' },
+	'alert.restore': { job: false, action: 'restore alert' },
 	// File permissions (user's OK 2026-12-05; key role FILESYSTEM_ATTRS_WRITE, which would also allow setacl,
 	// acltemplate changes and set_zfs_attributes: none of those are listed). Both run as jobs.
 	'filesystem.setperm': { job: true, action: 'change file permissions' },

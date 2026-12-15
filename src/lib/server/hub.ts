@@ -1211,6 +1211,12 @@ export class Hub {
 		return rpc(this.#requireClient(), 'app.upgrade_summary', upgradeSummaryQuery(appName));
 	}
 
+	/** Reads the alerts now (after Remora dismissed or restored one) and tells the browsers. */
+	async refreshAlerts(): Promise<Alert[]> {
+		await this.#loadAlerts();
+		return this.#alerts;
+	}
+
 	#loadAlerts(): Promise<void> {
 		return this.#guard('alerts', async () => {
 			this.#alerts = (await rpc(this.#requireClient(), 'alert.list', alertsQuery())) as Alert[];

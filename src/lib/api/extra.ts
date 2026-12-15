@@ -41,6 +41,8 @@ export interface ExtraMethods {
 	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
 	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
 	'pool.dataset.promote': { params: [string]; result: null };
+	'alert.dismiss': { params: [string]; result: null };
+	'alert.restore': { params: [string]; result: null };
 	'pool.snapshot.hold': { params: [string, { recursive: false }]; result: null };
 	'pool.snapshot.release': { params: [string, { recursive: false }]; result: null };
 	// TrueNAS 27 refuses pool.snapshot.rename ("Use zfs.resource.snapshot.rename to rename snapshots"); that one takes paths and needs no force.
