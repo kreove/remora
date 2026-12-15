@@ -33,7 +33,7 @@
 				: choices
 					? free.length
 						? 'Pick a zvol.'
-						: 'TrueNAS offers no free zvol. Make one in TrueNAS first (a zvol used by iSCSI is not offered).'
+						: 'TrueNAS offers no free zvol. Make one with New volume on the Datasets page first (a zvol used by iSCSI is not offered).'
 					: 'Reading the zvols…'
 			: (extentPathProblem(path) ?? (!(sizeGiB >= 1) ? 'The file must be at least 1 GiB.' : nsFilesizeProblem(bytes)))
 	);
@@ -85,7 +85,7 @@
 					{#each free as z (z)}<option value={z}>{z}</option>{/each}
 				</select>
 			</label>
-			<p class="hint">Remora uses a zvol that exists already (it never makes or removes one) and that no other namespace or iSCSI extent uses.</p>
+			<p class="hint">The namespace uses a zvol that exists already (make one with New volume on the Datasets page) and that no other namespace or iSCSI extent uses. Removing the namespace never removes the zvol.</p>
 		{:else}
 			<div class="field">
 				<span class="muted small">Folder</span>

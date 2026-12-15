@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import DatasetEditor from '#lib/components/DatasetEditor.svelte';
+	import ZvolDialog from '#lib/components/ZvolDialog.svelte';
 	import { allParents, buildTree, defaultExpanded, matches, revealed, toggled, visibleRows } from '#lib/dataset-tree.ts';
 	import { formatBytes, zfsParsed, zfsValue } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -14,6 +15,8 @@
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 	/** The editor: a dataset to change (name), or a new one below `parent` (name null). */
 	let editing = $state<{ name: string | null; parent?: string } | null>(null);
+	/** The volume dialog: a volume to look at (name), or a new one inside `parent` (name null). */
+	let zvol = $state<{ name: string | null; parent?: string } | null>(null);
 
 	const ROW_HEIGHT = 34;
 	const PAGE_SIZE = 500;
@@ -178,6 +181,7 @@
 		<button type="button" onclick={collapseAll} disabled={!all || searching} title="Close everything: only the pools stay">Collapse all</button>
 	</div>
 	{#if canWrite}<button type="button" class="new" onclick={() => (editing = { name: null, parent: searching && matchCount === 1 ? (rows.find((r) => r.match)?.node.name ?? '') : '' })}>New dataset</button>{/if}
+	{#if canWrite}<button type="button" class="new" onclick={() => (zvol = { name: null, parent: searching && matchCount === 1 && rows.find((r) => r.match)?.node.data?.type === 'FILESYSTEM' ? (rows.find((r) => r.match)?.node.name ?? '') : '' })} title="A disk for iSCSI, NVMe-oF or a virtual machine">New volume</button>{/if}
 	<span class="muted num">
 		{#if total === null}{error ? '' : 'Loading…'}{:else if searching}{matchCount.toLocaleString()} of {total.toLocaleString()} datasets match{:else}{total.toLocaleString()} datasets{/if}
 	</span>
@@ -245,6 +249,8 @@
 							{#if canWrite && ds.type === 'FILESYSTEM'}
 								<button type="button" class="edit" onclick={() => (editing = { name: null, parent: name })} aria-label="New dataset below {name}" title="New dataset below {name}">+</button>
 								<button type="button" class="edit" onclick={() => (editing = { name })} aria-label="Edit {name}">Edit</button>
+							{:else if canWrite && ds.type === 'VOLUME'}
+								<button type="button" class="edit" onclick={() => (zvol = { name })} aria-label="Manage volume {name}">Manage</button>
 							{/if}
 						</span>
 					</div>
@@ -262,6 +268,12 @@
 {#if editing}
 	{#key editing}
 		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} />
+	{/key}
+{/if}
+
+{#if zvol}
+	{#key zvol}
+		<ZvolDialog name={zvol.name} parent={zvol.parent ?? ''} onclose={() => (zvol = null)} />
 	{/key}
 {/if}
 

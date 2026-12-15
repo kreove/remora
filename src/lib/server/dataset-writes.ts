@@ -37,7 +37,7 @@ export interface CreateDatasetInput {
 	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'quota_warning' | 'quota_critical' | 'compression'>;
 }
 
-function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
+export function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('Expected a JSON object.');
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => !allowed.includes(k));
@@ -45,7 +45,7 @@ function asObject(raw: unknown, allowed: readonly string[]): Record<string, unkn
 	return body;
 }
 
-function datasetName(value: unknown, field: string): string {
+export function datasetName(value: unknown, field: string): string {
 	const name = typeof value === 'string' ? value.trim() : '';
 	if (!isDatasetName(name) || name.includes(' ')) throw new InputError(`${field} is not a dataset name.`);
 	return name;
@@ -73,7 +73,7 @@ const ALERT_NAMES: Record<AlertKey, string> = {
 };
 
 /** Only fields present are changed. */
-function parseChanges(body: Record<string, unknown>, allowed: readonly string[]): DatasetChanges {
+export function parseChanges(body: Record<string, unknown>, allowed: readonly string[]): DatasetChanges {
 	const out: DatasetChanges = {};
 	if (allowed.includes('comments') && body.comments !== undefined) {
 		if (typeof body.comments !== 'string') throw new InputError('Comment must be text.');

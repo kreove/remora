@@ -20,7 +20,7 @@ Pages everyone who signs in can see (read-only):
 
 - **Overview**: pool tiles (usage, usable space left, health, scrub state), network and disk
   throughput, ARC hit rate, alert summary and system info.
-- **Datasets**: a collapsible tree like TrueNAS's, loaded once and drawn virtualized, with search.
+- **Datasets**: a collapsible tree like TrueNAS's, loaded once and drawn virtualized, with search. Admins can also make a volume (zvol) for iSCSI, NVMe-oF or a virtual machine, make one larger and delete an unused one.
 - **Space**: where each pool's space went, the biggest datasets, 7 and 30 day growth and a
   forecast of when the usable space runs out. TrueNAS keeps no history of this, so Remora records
   its own (`REMORA_SPACE_FILE`).
@@ -90,7 +90,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | S3 | create, change and remove buckets (the dataset and objects are kept); create, switch off, renew and delete access keys for ordinary accounts (the secret is shown once, never stored); the listen addresses, TLS certificate and region; start, stop, restart and start at boot | `SHARING_S3_WRITE` |
 | Apps | start, stop, upgrade, restart, update images, roll back, delete, install from the catalog | `APPS_WRITE` |
 | Snapshots | create, delete, roll back to the newest, clone; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
-| Datasets | create, edit (quotas, compression, comments…), delete an empty one | `DATASET_WRITE`, `DATASET_DELETE` |
+| Datasets | create, edit (quotas, compression, comments…), delete an empty one; create a volume (zvol), make it larger (never smaller), delete an unused one | `DATASET_WRITE`, `DATASET_DELETE` |
 | Files | permissions, owner and access control lists | `FILESYSTEM_ATTRS_WRITE` |
 | Users | create, edit and delete sharing accounts and groups only | `ACCOUNT_WRITE` |
 | Services | start, stop and restart SMB and NFS, and set whether they start at boot | the share roles above |

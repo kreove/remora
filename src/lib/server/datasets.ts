@@ -89,6 +89,7 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		encrypted: Boolean(d.encrypted),
 		locked: Boolean(d.locked),
 		origin: cloneOrigin(rawText(d.origin)),
+		volume: type === 'VOLUME' ? { size: bytes(d.volsize), blockSize: bytes(d.volblocksize), sparse: bytes(d.refreservation) === null } : null,
 		settings,
 		effective,
 		effective_alerts: effectiveAlerts,

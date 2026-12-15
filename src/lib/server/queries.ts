@@ -87,7 +87,9 @@ export const DATASET_DETAIL_PROPERTIES = [
 	'atime',
 	'readonly',
 	'snapdir',
-	'origin'
+	'origin',
+	'volsize',
+	'volblocksize'
 ];
 
 const datasetDetailExtra = { flat: true, retrieve_user_props: true, properties: DATASET_DETAIL_PROPERTIES };

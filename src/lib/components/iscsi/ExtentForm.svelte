@@ -50,7 +50,7 @@
 						: choices
 							? free.length
 								? 'Pick a zvol.'
-								: 'TrueNAS offers no free zvol. Create one in the dataset editor or in TrueNAS first.'
+								: 'TrueNAS offers no free zvol. Make one with New volume on the Datasets page first.'
 							: 'Reading the zvols…'
 					: (extentPathProblem(path) ?? (!(sizeGiB >= 1) ? 'The file must be at least 1 GiB.' : bytes % blocksize !== 0 ? 'The size must be a multiple of the block size.' : null)))
 	);
@@ -113,7 +113,7 @@
 						{#each free as d (d)}<option value={d}>{d}</option>{/each}
 					</select>
 				</label>
-				<p class="hint">Remora uses a zvol that exists already (it never makes or removes one) and that is not an extent yet.</p>
+				<p class="hint">The extent uses a zvol that exists already (make one with New volume on the Datasets page) and that is not an extent yet. Removing the extent never removes the zvol.</p>
 			{:else}
 				<div class="field">
 					<span class="muted small">Folder</span>
