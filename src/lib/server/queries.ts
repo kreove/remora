@@ -156,7 +156,7 @@ export const MAX_SNAPSHOTS_PER_DATASET = 5000;
 export function datasetSnapshotsQuery(dataset: string): Params<'pool.snapshot.query'> {
 	return [
 		[['dataset', '=', dataset]],
-		{ select: [...SNAPSHOT_FIELDS], limit: MAX_SNAPSHOTS_PER_DATASET, extra: { properties: SNAPSHOT_PROPERTIES, retention: true } }
+		{ select: [...SNAPSHOT_FIELDS], limit: MAX_SNAPSHOTS_PER_DATASET, extra: { properties: SNAPSHOT_PROPERTIES, retention: true, holds: true } }
 	];
 }
 

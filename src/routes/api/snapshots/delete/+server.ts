@@ -26,9 +26,13 @@ export const POST: RequestHandler = async (event) => {
 		}
 		const input = parseDeleteSnapshotsInput(body);
 		dataset = input.dataset;
-		const current = new Set((await hub.snapshots(input.dataset, { fresh: true })).snapshots.map((s) => s.name));
+		const rows = (await hub.snapshots(input.dataset, { fresh: true })).snapshots;
+		const current = new Set(rows.map((s) => s.name));
 		const missing = input.names.filter((n) => !current.has(n));
 		if (missing.length) return json({ message: `No longer there: ${missing.join(', ')}. Reload the list.`, deleted }, { status: 409 });
+		// ZFS refuses to destroy a held snapshot: say so before anything is deleted, so a list is not half done.
+		const held = rows.filter((s) => input.names.includes(s.name) && s.holds.length);
+		if (held.length) return json({ message: `Held: ${held.map((s) => s.snapshotName).join(', ')}. Release the hold first, or leave ${held.length === 1 ? 'it' : 'those'} out.`, deleted }, { status: 409 });
 		for (const name of input.names) {
 			await deleteSnapshot(writer, actor, name);
 			deleted.push(name);

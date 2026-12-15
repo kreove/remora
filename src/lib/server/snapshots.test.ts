@@ -38,6 +38,10 @@ describe('snapshot rows', () => {
 		// TrueNAS upper-cases `value` for some properties; the names come from rawvalue
 		expect(toSnapshotRow({ ...manual, properties: { ...manual.properties, clones: prop('MINIVAULT/A/X', 'minivault/a/x', 'minivault/a/x') } }).clones).toEqual(['minivault/a/x']);
 		expect(toSnapshotRow(manual).clones).toEqual([]);
+		// Hold tags come as {tag: count} only when asked for; a zero count is no hold.
+		expect(toSnapshotRow({ ...manual, holds: { truenas: 1, zettarepl: 2 } }).holds).toEqual(['truenas', 'zettarepl']);
+		expect(toSnapshotRow({ ...manual, holds: { truenas: 0 } }).holds).toEqual([]);
+		expect(toSnapshotRow(manual).holds).toEqual([]);
 	});
 
 	it('flattens the selected properties and the retention, and nothing else', () => {
@@ -52,7 +56,8 @@ describe('snapshot rows', () => {
 			expires: 1796511600000,
 			expiresBy: 'task',
 			taskId: 11,
-			clones: []
+			clones: [],
+			holds: []
 		});
 		expect(JSON.stringify(row)).not.toContain('org.freenas');
 	});

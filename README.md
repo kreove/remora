@@ -90,7 +90,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | S3 | create, change and remove buckets (the dataset and objects are kept); create, switch off, renew and delete access keys for ordinary accounts (the secret is shown once, never stored); the listen addresses, TLS certificate and region; start, stop, restart and start at boot | `SHARING_S3_WRITE` |
 | Certificates | get a Let's Encrypt certificate (signing request and ACME, with a DNS authenticator that already exists in TrueNAS) and use it for the web interface | `CERTIFICATE_WRITE`, `SYSTEM_GENERAL_WRITE` |
 | Apps | start, stop, upgrade, restart, update images, roll back, delete, install from the catalog | `APPS_WRITE` |
-| Snapshots | create, delete, roll back to the newest, clone; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
+| Snapshots | create, delete, roll back to the newest, clone, hold, release the hold, rename; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
 | Datasets | create, edit (quotas, compression, comments…), delete an empty one; create a volume (zvol), make it larger (never smaller), delete an unused one; rename or move a filesystem that nothing uses, promote a clone | `DATASET_WRITE`, `DATASET_DELETE` |
 | Files | permissions, owner and access control lists | `FILESYSTEM_ATTRS_WRITE` |
 | Users | create, edit and delete sharing accounts and groups only | `ACCOUNT_WRITE` |

@@ -23,6 +23,15 @@ function nameList(prop: unknown): string[] {
 		.filter((n) => n && n !== '-');
 }
 
+/** The hold tags of a snapshot: TrueNAS returns `{tag: count}` (only when asked with `extra.holds`). */
+export function holdTags(raw: unknown): string[] {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+	return Object.entries(raw as Record<string, unknown>)
+		.filter(([, n]) => typeof n !== 'number' || n > 0)
+		.map(([tag]) => tag)
+		.sort();
+}
+
 export function toSnapshotRow(raw: unknown): SnapshotRow {
 	const s = (raw ?? {}) as Record<string, unknown>;
 	const props = (s.properties ?? {}) as Record<string, unknown>;
@@ -39,7 +48,8 @@ export function toSnapshotRow(raw: unknown): SnapshotRow {
 		expires: retention ? toEpochMs(retention.datetime) : null,
 		expiresBy: source === 'periodic_snapshot_task' ? 'task' : source === 'property' ? 'property' : null,
 		taskId: typeof retention?.periodic_snapshot_task_id === 'number' ? retention.periodic_snapshot_task_id : null,
-		clones: nameList(props.clones)
+		clones: nameList(props.clones),
+		holds: holdTags(s.holds)
 	};
 }
 

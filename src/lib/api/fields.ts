@@ -176,7 +176,7 @@ export const SNAPSHOT_TASK_FIELDS = [
  * Snapshots of one dataset. `properties` holds only SNAPSHOT_PROPERTIES (plus user properties,
  * which TrueNAS always adds and the hub drops); `retention` says when a snapshot expires.
  */
-export const SNAPSHOT_FIELDS = ['name', 'dataset', 'snapshot_name', 'properties', 'retention'] as const;
+export const SNAPSHOT_FIELDS = ['name', 'dataset', 'snapshot_name', 'properties', 'retention', 'holds'] as const;
 
 /**
  * The ZFS page: everything about a pool including its vdev tree (`topology`), which the pool tiles leave out.

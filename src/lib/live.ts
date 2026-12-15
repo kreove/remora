@@ -34,6 +34,8 @@ export interface SnapshotRow {
 	taskId: number | null;
 	/** Datasets cloned from this snapshot. While there are any, the snapshot can't be deleted or rolled back to. */
 	clones: string[];
+	/** The hold tags on it ('truenas' is the one Remora and TrueNAS place); empty: not held. A held snapshot can't be deleted. */
+	holds: string[];
 }
 
 export interface SnapshotListResponse {

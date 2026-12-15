@@ -168,6 +168,8 @@
 	const pickedRows = $derived(shown?.filter((s) => picked.has(s.name)) ?? []);
 	/** Picked snapshots that have clones: TrueNAS refuses to delete those. */
 	const cloned = $derived(pickedRows.filter((s) => s.clones.length > 0));
+	/** Picked snapshots that are held: ZFS refuses to destroy those until the hold is released. */
+	const heldPicked = $derived(pickedRows.filter((s) => s.holds.length > 0));
 	const allPicked = $derived(!!shown && shown.length > 0 && pickedRows.length === shown.length);
 	const freesText = $derived.by(() => {
 		if (allPicked && selectedBytes !== null) return `about ${formatBytes(selectedBytes)}`;
@@ -253,6 +255,61 @@
 		cloning = null;
 		actionNote = `Cloned ${snap.name} to ${r.data.dataset}.`;
 		reloadKey++;
+	}
+
+	// --- hold, release and rename ---------------------------------------------------------------
+	let renaming = $state.raw<SnapshotRow | null>(null);
+	let renameTo = $state('');
+
+	/** Held by TrueNAS's own tag only: the one hold Remora places and releases. */
+	const ownHold = (s: SnapshotRow) => s.holds.length === 1 && s.holds[0] === 'truenas';
+	/** A snapshot held by something else (a replication) or made by a periodic task is not renamed here. */
+	function renameProblem(s: SnapshotRow): string | null {
+		if (s.taskId !== null) return 'A periodic snapshot task made it: renamed, it would stop expiring with the task';
+		const others = s.holds.filter((t) => t !== 'truenas');
+		if (others.length) return `Held by ${others.join(', ')}: something follows it by name`;
+		return null;
+	}
+
+	async function keep(action: 'snapshot-hold' | 'snapshot-release', snap: SnapshotRow): Promise<void> {
+		busy = true;
+		actionError = null;
+		actionNote = null;
+		const r = await postJson('/api/snapshots/modify', { action, name: snap.name });
+		busy = false;
+		reloadKey++;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		actionNote = action === 'snapshot-hold' ? `Holding ${snap.snapshotName}: it can't be deleted until the hold is released.` : `Released the hold on ${snap.snapshotName}.`;
+	}
+
+	function openRename(snap: SnapshotRow): void {
+		creating = false;
+		cloning = null;
+		confirming = false;
+		rollingBack = null;
+		actionError = null;
+		actionNote = null;
+		renameTo = snap.snapshotName;
+		renaming = snap;
+	}
+
+	async function rename(): Promise<void> {
+		if (!renaming) return;
+		busy = true;
+		actionError = null;
+		const snap = renaming;
+		const r = await postJson('/api/snapshots/modify', { action: 'snapshot-rename', name: snap.name, newName: renameTo.trim() });
+		busy = false;
+		reloadKey++;
+		if (!r.ok) {
+			actionError = r.message;
+			return;
+		}
+		renaming = null;
+		actionNote = `Renamed ${snap.snapshotName} to ${renameTo.trim()}.`;
 	}
 
 	// --- rollback: only to the newest snapshot, with the dataset name typed again --------------
@@ -534,6 +591,24 @@
 			</div>
 		</form>
 	{/if}
+	{#if renaming}
+		<form class="panel form" onsubmit={(e) => { e.preventDefault(); void rename(); }}>
+			<p><strong>Rename {renaming.name}?</strong></p>
+			<label class="name">
+				<span class="muted small">New name</span>
+				<span class="field"><span class="mono muted">{renaming.dataset}@</span><input bind:value={renameTo} required maxlength="200" pattern={'[A-Za-z0-9][A-Za-z0-9_.:\\-]*'} autocomplete="off" spellcheck="false" aria-label="New snapshot name" /></span>
+			</label>
+			<ul>
+				<li>Nothing else about the snapshot changes: its contents, size and date stay.</li>
+				<li>A replication that uses this snapshot as the starting point for its next run would lose it. Remora can't see replications, so check that first.</li>
+				<li>A periodic snapshot task finds its own snapshots by name: a name that matches its pattern can be taken over by it and removed when it expires.</li>
+			</ul>
+			<div class="buttons">
+				<button type="button" onclick={() => (renaming = null)} disabled={busy}>Cancel</button>
+				<button type="submit" class="primary" disabled={busy || !renameTo.trim() || renameTo.trim() === renaming.snapshotName}>{busy ? 'Renaming…' : 'Rename'}</button>
+			</div>
+		</form>
+	{/if}
 	{#if canWrite && pickedRows.length && !confirming}
 		<div class="selbar">
 			<span>{pickedRows.length} selected</span>
@@ -561,9 +636,12 @@
 					while a clone of it exists: delete the clone first (dataset editor), or leave {cloned.length === 1 ? 'it' : 'those'} out.
 				</p>
 			{/if}
+			{#if heldPicked.length}
+				<p class="error" role="alert">{heldPicked.map((s) => s.snapshotName).join(', ')} {heldPicked.length === 1 ? 'is' : 'are'} held. Release the hold first (the Release button on its row), or leave {heldPicked.length === 1 ? 'it' : 'those'} out.</p>
+			{/if}
 			<div class="buttons">
 				<button type="button" onclick={() => (confirming = false)} disabled={busy}>Keep them</button>
-				<button type="button" class="danger" onclick={remove} disabled={busy || cloned.length > 0}>{busy ? 'Deleting…' : `Delete ${pickedRows.length}`}</button>
+				<button type="button" class="danger" onclick={remove} disabled={busy || cloned.length > 0 || heldPicked.length > 0}>{busy ? 'Deleting…' : `Delete ${pickedRows.length}`}</button>
 			</div>
 		</div>
 	{/if}
@@ -595,6 +673,17 @@
 								disabled={busy || snap.clones.length > 0}
 								title={snap.clones.length ? 'Cloned: delete the clone first, TrueNAS will not roll back past a clone' : `Return ${snap.dataset} to this snapshot`}>Roll back…</button
 							>
+						{/if}
+						{#if canWrite && !snap.holds.includes('truenas')}
+							<button type="button" class="link-btn" onclick={() => keep('snapshot-hold', snap)} disabled={busy} title="Stop it from being deleted until the hold is released">Hold</button>
+						{:else if canWrite && ownHold(snap)}
+							<button type="button" class="link-btn" onclick={() => keep('snapshot-release', snap)} disabled={busy} title="Let it be deleted again">Release</button>
+						{/if}
+						{#if canWrite}
+							<button type="button" class="link-btn" onclick={() => openRename(snap)} disabled={busy || !!renameProblem(snap)} title={renameProblem(snap) ?? 'Change its name'}>Rename…</button>
+						{/if}
+						{#if snap.holds.length}
+							<span class="badge warn" title={`Held by ${snap.holds.join(', ')}: it can't be deleted until released`}>held{snap.holds.length === 1 && snap.holds[0] === 'truenas' ? '' : ` by ${snap.holds.filter((t) => t !== 'truenas').join(', ')}`}</span>
 						{/if}
 						{#if snap.clones.length}
 							<span class="badge" title={snap.clones.join(', ')}>{snap.clones.length === 1 ? '1 clone' : `${snap.clones.length} clones`}</span>

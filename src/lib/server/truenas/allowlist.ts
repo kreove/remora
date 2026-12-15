@@ -146,12 +146,19 @@ const WRITES = {
 	'pool.snapshot.delete': { job: false, action: 'delete snapshot' },
 	// Rollback (user's OK 2026-12-05, same role): it destroys everything written since the snapshot. Only ever
 	// sent with the snapshot's name and no options (no recursive, recursive_clones, recursive_rollback or
-	// force), and only for a dataset's newest snapshot (see snapshot-writes.ts). rename, hold and release stay unlisted.
+	// force), and only for a dataset's newest snapshot (see snapshot-writes.ts).
 	'pool.snapshot.rollback': { job: false, action: 'roll back to snapshot' },
 	// Clone (user's OK 2026-12-05, same role): a new dataset from a snapshot, in the same pool. Only ever sent
 	// with the snapshot and the new dataset's name, never dataset_properties (see snapshot-writes.ts). promote
 	// (pool.dataset.promote, below) is listed since 2026-12-15.
 	'pool.snapshot.clone': { job: false, action: 'clone snapshot' },
+	// Hold, release and rename a snapshot (user's OK 2026-12-15, same role). hold and release are only ever [name, {recursive: false}]; release only for a
+	// snapshot whose one hold is the 'truenas' tag (TrueNAS releases every tag, including a replication's). rename is zfs.resource.snapshot.rename (TrueNAS 27 refuses
+	// pool.snapshot.rename) and only ever [{current_name, new_name}], never recursive, never for a snapshot a periodic task made or one held by something else
+	// (see snapshot-keep-writes.ts).
+	'pool.snapshot.hold': { job: false, action: 'hold snapshot' },
+	'pool.snapshot.release': { job: false, action: 'release snapshot' },
+	'zfs.resource.snapshot.rename': { job: false, action: 'rename snapshot' },
 	// Periodic snapshot tasks (user's OK 2026-12-06: create and edit; 2026-12-07: delete; key role SNAPSHOT_TASK_WRITE, which would also
 	// allow run: not listed). An edit can change when snapshots are removed, so snapshot-task-writes.ts keeps existing removal dates
 	// fixed unless TrueNAS has said what would change and the caller accepted it.
