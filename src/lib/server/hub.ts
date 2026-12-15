@@ -28,12 +28,15 @@ import type {
 	SystemSummary
 } from '../live.ts';
 import { REALTIME_HISTORY } from '../live.ts';
+import type { AccountQuotaRow, QuotaKind } from '../quota.ts';
+import { toAccountQuotaRows } from './account-quota.ts';
 import {
 	alertsQuery,
 	appsQuery,
 	datasetCountQuery,
 	datasetDescendantsQuery,
 	datasetDetailQuery,
+	datasetQuotasQuery,
 	datasetPageQuery,
 	datasetTotal,
 	datasetSnapshotsQuery,
@@ -920,6 +923,21 @@ export class Hub {
 	 * One dataset as the editor needs it, read fresh (never cached: the editor decides on it).
 	 * Throws UnknownDataset when it doesn't exist on the box's pools.
 	 */
+	/** A dataset's user and group quotas, read now. A kind that could not be read is null. */
+	async datasetQuotas(name: string): Promise<{ users: AccountQuotaRow[] | null; groups: AccountQuotaRow[] | null }> {
+		const client = this.#requireClient();
+		this.assertDataset(name);
+		const read = async (kind: QuotaKind): Promise<AccountQuotaRow[] | null> => {
+			try {
+				return toAccountQuotaRows(await rpc(client, 'pool.dataset.get_quota', datasetQuotasQuery(name, kind)), kind);
+			} catch {
+				return null;
+			}
+		};
+		const [users, groups] = await Promise.all([read('USER'), read('GROUP')]);
+		return { users, groups };
+	}
+
 	async datasetDetail(name: string): Promise<DatasetDetail> {
 		const client = this.#requireClient();
 		this.assertDataset(name);

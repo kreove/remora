@@ -24,6 +24,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// data
 	'system.info',
 	'alert.list',
+	// per-user and per-group quotas of one dataset (names and bytes; no file names)
+	'pool.dataset.get_quota',
 	'core.get_jobs',
 	'pool.query',
 	'pool.dataset.query',
@@ -189,6 +191,8 @@ const WRITES = {
 	'pool.dataset.rename': { job: false, action: 'rename dataset' },
 	'pool.dataset.promote': { job: false, action: 'promote clone' },
 	// Hide an alert and show it again (user's OK 2026-12-15). Only [uuid]; ALERT_LIST_WRITE allows nothing else, and alert policies and services stay unlisted.
+	// One user or group quota per call, USER or GROUP only (user's OK 2026-12-15); the dataset's own quota stays pool.dataset.update, object quotas are never sent.
+	'pool.dataset.set_quota': { job: false, action: 'set user or group quota' },
 	'alert.dismiss': { job: false, action: 'dismiss alert' },
 	'alert.restore': { job: false, action: 'restore alert' },
 	// File permissions (user's OK 2026-12-05; key role FILESYSTEM_ATTRS_WRITE, which would also allow setacl,

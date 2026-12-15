@@ -14,7 +14,8 @@ describe('allowlists', () => {
 		expect(isReadMethod('sharing.smb.update')).toBe(false);
 		expect(isWriteMethod('sharing.smb.update')).toBe(true);
 		expect(isWriteMethod('sharing.smb.query')).toBe(false);
-		expect(isWriteMethod('pool.dataset.set_quota')).toBe(false);
+		expect(isWriteMethod('pool.dataset.set_quota')).toBe(true); // user and group quotas only (quota-writes.ts); the allowlist cannot tell the type, so the file does
+		expect(isWriteMethod('pool.dataset.change_key')).toBe(false);
 		expect(isWriteMethod('auth.login_with_api_key')).toBe(true);
 	});
 });

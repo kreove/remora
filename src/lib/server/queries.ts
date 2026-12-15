@@ -99,6 +99,11 @@ export function datasetDetailQuery(name: string): Params<'pool.dataset.query'> {
 	return [[['id', '=', name]], { select: [...DATASET_DETAIL_FIELDS], extra: datasetDetailExtra }];
 }
 
+/** One dataset's user or group quotas with what each owns. Only the fields shown: no object counts. */
+export function datasetQuotasQuery(name: string, kind: 'USER' | 'GROUP'): Params<'pool.dataset.get_quota'> {
+	return [name, kind, [], { select: ['quota_type', 'id', 'name', 'used_bytes', 'quota'], order_by: ['name'] }];
+}
+
 /** The datasets below this one, any depth. Listed, not counted: `count: true` ignores the filter. */
 export function datasetDescendantsQuery(name: string): Params<'pool.dataset.query'> {
 	return [[['id', '^', `${name}/`]], { select: ['id'], extra: { flat: true, retrieve_user_props: false, properties: ['type'] } }];

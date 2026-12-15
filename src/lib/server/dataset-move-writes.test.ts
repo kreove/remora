@@ -230,6 +230,6 @@ describe('allowlist', () => {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['pool.dataset.set_quota', 'pool.dataset.change_key', 'pool.dataset.lock', 'pool.dataset.unlock', 'pool.dataset.destroy_snapshots']) expect(isWriteMethod(m)).toBe(false);
+		for (const m of ['pool.dataset.change_key', 'pool.dataset.lock', 'pool.dataset.unlock', 'pool.dataset.destroy_snapshots']) expect(isWriteMethod(m)).toBe(false);
 	});
 });

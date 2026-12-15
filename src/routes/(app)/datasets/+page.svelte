@@ -4,6 +4,7 @@
 	import { onMount, untrack } from 'svelte';
 	import DatasetEditor from '#lib/components/DatasetEditor.svelte';
 	import DatasetMoveDialog from '#lib/components/DatasetMoveDialog.svelte';
+	import DatasetQuotaDialog from '#lib/components/DatasetQuotaDialog.svelte';
 	import ZvolDialog from '#lib/components/ZvolDialog.svelte';
 	import { allParents, buildTree, defaultExpanded, matches, revealed, toggled, visibleRows } from '#lib/dataset-tree.ts';
 	import { formatBytes, zfsParsed, zfsValue } from '#lib/format.ts';
@@ -19,6 +20,7 @@
 	/** The volume dialog: a volume to look at (name), or a new one inside `parent` (name null). */
 	let zvol = $state<{ name: string | null; parent?: string } | null>(null);
 	/** The rename, move or promote dialog for one dataset. */
+	let quotas = $state<string | null>(null);
 	let moving = $state<{ name: string; mode: 'rename' | 'promote' } | null>(null);
 
 	const ROW_HEIGHT = 34;
@@ -270,10 +272,15 @@
 
 {#if editing}
 	{#key editing}
-		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} onmove={(name, mode) => ((editing = null), (moving = { name, mode }))} />
+		<DatasetEditor name={editing.name} parent={editing.parent ?? ''} onclose={() => (editing = null)} oncreate={(parent) => (editing = { name: null, parent })} onmove={(name, mode) => ((editing = null), (moving = { name, mode }))} onquota={(name) => ((editing = null), (quotas = name))} />
 	{/key}
 {/if}
 
+{#if quotas}
+	{#key quotas}
+		<DatasetQuotaDialog name={quotas} onclose={() => (quotas = null)} />
+	{/key}
+{/if}
 {#if moving}
 	{#key moving}
 		<DatasetMoveDialog name={moving.name} mode={moving.mode} onclose={() => (moving = null)} />
