@@ -354,7 +354,8 @@ function grantText(grants: readonly S3GrantInput[]): string {
 export function runS3(writer: Writer, actor: Actor, input: S3Input, s: S3Response, ctx: S3Context) {
 	const bucket = (bid: number): S3Bucket => s.buckets.find((b) => b.id === bid)!;
 	const key = (kid: number): S3Key => s.keys.find((k) => k.id === kid)!;
-	const expiresAt = (date: string) => new Date(expiryOf(date)!).toISOString();
+	/** TrueNAS takes a date in the same form it sends one, {"$date": ms}: an ISO string is refused ("Input should be a valid datetime", seen on file03 2026-12-15). */
+	const expiresAt = (date: string) => ({ $date: expiryOf(date)! });
 	switch (input.action) {
 		case 'bucket-create': {
 			const resolved = resolveGrants(input.grants, ctx) as { grants: S3GrantParam[] };
@@ -393,7 +394,7 @@ export function runS3(writer: Writer, actor: Actor, input: S3Input, s: S3Respons
 		}
 		case 'key-update': {
 			const k = key(input.id);
-			const body: { name?: string; enabled?: boolean; expires_at?: string | null } = {};
+			const body: { name?: string; enabled?: boolean; expires_at?: { $date: number } | null } = {};
 			const said: string[] = [];
 			if (input.name !== undefined && input.name !== k.name) {
 				body.name = input.name;

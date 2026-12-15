@@ -20,8 +20,8 @@ export interface ExtraMethods {
 	'sharing.s3.create': { params: [{ name: string; layout: 'BUCKET' | 'DATASET'; owner: string; grants: S3GrantParam[]; enabled: boolean; dataset?: string }]; result: { id: number } };
 	'sharing.s3.update': { params: [number, { owner?: string; grants?: S3GrantParam[]; enabled?: boolean }]; result: unknown };
 	'sharing.s3.delete': { params: [number]; result: boolean };
-	's3.accesskey.create': { params: [{ name: string; username: string; enabled: boolean; expires_at?: string }]; result: { id: number; access_key: string; secret: string } };
-	's3.accesskey.update': { params: [number, { name?: string; enabled?: boolean; expires_at?: string | null; rotate?: true }]; result: { id: number; access_key: string; secret?: string } };
+	's3.accesskey.create': { params: [{ name: string; username: string; enabled: boolean; expires_at?: { $date: number } }]; result: { id: number; access_key: string; secret: string } };
+	's3.accesskey.update': { params: [number, { name?: string; enabled?: boolean; expires_at?: { $date: number } | null; rotate?: true }]; result: { id: number; access_key: string; secret?: string } };
 	's3.accesskey.delete': { params: [number]; result: boolean };
 	's3.update': { params: [{ listeners?: S3ListenerParam[]; certificate?: number | null; region?: string }]; result: unknown };
 }

@@ -240,7 +240,7 @@ describe('the calls against a fake TrueNAS', () => {
 
 	it('creates and rotates keys without the secret ever reaching the audit log', async () => {
 		const made = await send({ action: 'key-create', name: 'new', username: 'alice', expires: '2027-01-31' });
-		expect(last()).toEqual({ method: 's3.accesskey.create', params: [{ name: 'new', username: 'alice', enabled: true, expires_at: '2027-01-31T23:59:59.000Z' }] });
+		expect(last()).toEqual({ method: 's3.accesskey.create', params: [{ name: 'new', username: 'alice', enabled: true, expires_at: { $date: Date.parse('2027-01-31T23:59:59Z') } }] });
 		expect(made.result).toMatchObject({ secret: 'THE-NEW-SECRET-VALUE' });
 		await send({ action: 'key-rotate', id: 3, confirm: 'alice-laptop' });
 		expect(last()).toEqual({ method: 's3.accesskey.update', params: [3, { rotate: true }] });
