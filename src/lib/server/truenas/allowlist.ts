@@ -59,6 +59,13 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.image.query',
 	'app.registry.query',
 	'catalog.config',
+	// the System settings page: time zone, keyboard, web interface access, directory logins, NTP servers and the choices for them (no secrets in any of them)
+	'system.general.config',
+	'system.general.timezone_choices',
+	'system.general.kbdmap_choices',
+	'system.general.ui_address_choices',
+	'system.general.ui_v6address_choices',
+	'system.ntpserver.query',
 	'catalog.trains',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
@@ -243,7 +250,7 @@ const WRITES = {
 	'pool.offline': { job: false, action: 'take disk offline' },
 	'pool.online': { job: false, action: 'bring disk online' },
 	// Service control (user's OK 2026-12-07; the key's SHARING_SMB_WRITE and SHARING_NFS_WRITE already allow these, for any service: service-writes.ts
-	// restricts them to cifs and nfs). service.update is listed too (user's OK 2026-12-10: whether SMB and NFS start at boot), only ever [cifs | nfs, {enable}] (service-writes.ts); reload and every other service stay out.
+	// limits them to a service the box lists, read fresh; since 2026-12-16 that is every service: "allow to start and stop all services, and to turn on at boot", role SERVICE_WRITE on TrueNAS 27). service.update is listed too (user's OK 2026-12-10), only ever [service, {enable}] (service-writes.ts); reload and service.control stay out.
 	'service.start': { job: false, action: 'start service' },
 	'service.stop': { job: false, action: 'stop service' },
 	'service.restart': { job: false, action: 'restart service' },
@@ -311,7 +318,14 @@ const WRITES = {
 	// system.general.update only as {ui_certificate, ui_restart_delay, rollback_timeout} (TrueNAS returns to the old certificate unless system.general.checkin confirms).
 	'certificate.create': { job: true, action: 'create certificate' },
 	'certificate.delete': { job: true, action: 'delete certificate' },
-	'system.general.update': { job: false, action: 'change the web interface certificate' },
+	// System settings (user's OK 2026-12-16: time zone and keyboard, NTP servers, web interface access, usage data and directory logins, and all services): system.general.update is
+	// sent as {ui_certificate | timezone, kbdmap | usage_collection, ds_auth | ui_httpsport, ui_port, ui_httpsredirect, ui_httpsprotocols, ui_address, ui_v6address, ui_allowlist (+ ui_restart_delay and
+	// rollback_timeout for the ui_* ones)}, never ui_consolemsg, ui_x_frame_options or a certificate together with anything else (sys-settings-writes.ts). system.ntpserver.* never with `force`.
+	// Roles SYSTEM_GENERAL_WRITE and NETWORK_GENERAL_WRITE, which need Full Admin on TrueNAS 27.
+	'system.general.update': { job: false, action: 'change the system settings' },
+	'system.ntpserver.create': { job: false, action: 'add an NTP server' },
+	'system.ntpserver.update': { job: false, action: 'change an NTP server' },
+	'system.ntpserver.delete': { job: false, action: 'delete an NTP server' },
 	'system.general.checkin': { job: false, action: 'confirm the web interface settings' },
 	// Apps settings (user's OK 2026-12-16: choose or unset the apps pool, Docker address pools, registry mirrors and image update checks, the catalog's trains and a sync,
 	// pull and delete container images, manage the registries TrueNAS pulls from). docker.update needs DOCKER_WRITE, which on TrueNAS 27 only a Full Admin holds; the rest APPS_WRITE

@@ -12,13 +12,14 @@ const running = { service: 'cifs', state: 'RUNNING', enabled: true };
 const stopped = { service: 'cifs', state: 'STOPPED', enabled: true };
 
 describe('service input', () => {
-	it('takes cifs or nfs, an action and the typed confirmation, nothing else', () => {
+	it('takes any service name, an action and the typed confirmation, nothing else', () => {
 		expect(parseServiceInput({ service: 'nfs', action: 'stop', confirm: ' nfs ' })).toEqual({ service: 'nfs', action: 'stop', confirm: 'nfs' });
 		expect(parseServiceInput({ service: 'cifs', action: 'start' })).toEqual({ service: 'cifs', action: 'start', confirm: '' });
+		for (const service of ['ssh', 'ftp', 'ups', 'snmp', 'openvpn_server']) expect(parseServiceInput({ service, action: 'start' }).service).toBe(service);
 	});
 
-	it('refuses every other service, other actions and extra keys', () => {
-		for (const service of ['ssh', 'ftp', 'iscsi', 'ups', 'snmp', 'nvme', '', 'CIFS', 'cifs ', 3, null]) {
+	it('refuses a name that is not a service name, other actions and extra keys', () => {
+		for (const service of ['', 'CIFS', 'cifs ', '../x', 'a b', 'x;y', '1ssh', 'a'.repeat(41), 3, null]) {
 			expect(() => parseServiceInput({ service, action: 'start' }), String(service)).toThrow(InputError);
 		}
 		for (const action of ['reload', 'RESTART', 'enable', 'disable', '', null]) expect(() => parseServiceInput({ service: 'nfs', action })).toThrow(/start, stop or restart/);
@@ -124,10 +125,11 @@ describe('service control against a fake TrueNAS', () => {
 describe('the boot setting', () => {
 	const target = (enabled: boolean) => ({ service: 'nfs', state: 'RUNNING', enabled });
 
-	it('takes cifs or nfs and a boolean, nothing else', () => {
+	it('takes any service name and a boolean, nothing else', () => {
 		expect(parseServiceBootInput({ service: 'cifs', enable: true })).toEqual({ service: 'cifs', enable: true });
 		expect(parseServiceBootInput({ service: 'nfs', enable: false })).toEqual({ service: 'nfs', enable: false });
-		expect(() => parseServiceBootInput({ service: 'ssh', enable: true })).toThrow(/only changes the SMB/);
+		expect(parseServiceBootInput({ service: 'ssh', enable: true })).toEqual({ service: 'ssh', enable: true });
+		expect(() => parseServiceBootInput({ service: 'SSH', enable: true })).toThrow(/Name the service/);
 		expect(() => parseServiceBootInput({ service: 'nfs', enable: 'yes' })).toThrow(/true or false/);
 		expect(() => parseServiceBootInput({ service: 'nfs' })).toThrow(/true or false/);
 		expect(() => parseServiceBootInput({ service: 'nfs', enable: true, state: 'RUNNING' })).toThrow(/Not accepted here: state/);

@@ -15,6 +15,6 @@ describe('rankCommands', () => {
 	it('ranks pages by title and keywords', () => {
 		expect(rankCommands('data', PAGES)[0]?.id).toBe('page:datasets');
 		expect(rankCommands('warn', PAGES)[0]?.id).toBe('page:alerts');
-		expect(rankCommands('', PAGES)).toHaveLength(PAGES.length);
+		expect(rankCommands('', PAGES)).toHaveLength(Math.min(PAGES.length, 12));
 	});
 });

@@ -64,6 +64,7 @@ import {
 	interfacesQuery,
 	networkSettingsQuery,
 	appImagesQuery,
+	ntpServersQuery,
 	appRegistriesQuery,
 	staticRoutesQuery,
 	iscsiAuthQuery,
@@ -115,6 +116,8 @@ import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { AppsSettingsResponse } from '../apps-settings.ts';
+import type { SysSettingsResponse } from '../sys-settings.ts';
+import { toSysSettings } from './sys-settings.ts';
 import { toAppsSettings } from './apps-settings.ts';
 import type { CertificateRow, NetworkResponse } from '../network.ts';
 import { normalizeFingerprint } from '../cert-switch.ts';
@@ -695,6 +698,29 @@ export class Hub {
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
 		return toNetwork({ interfaces, settings, routes, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
+	}
+
+	/** The System settings page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
+	async sysSettings(): Promise<SysSettingsResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [config, ntp, timezones, keymaps, v4, v6] = await Promise.all([
+			optional('System settings', rpc(client, 'system.general.config', [])),
+			optional('NTP servers', rpc(client, 'system.ntpserver.query', ntpServersQuery())),
+			optional('Time zones', rpc(client, 'system.general.timezone_choices', [])),
+			optional('Keyboard layouts', rpc(client, 'system.general.kbdmap_choices', [])),
+			optional('Listen addresses', rpc(client, 'system.general.ui_address_choices', [])),
+			optional('Listen addresses (IPv6)', rpc(client, 'system.general.ui_v6address_choices', []))
+		]);
+		return toSysSettings({ config, ntp, timezones, keymaps, v4, v6, problems, now: Date.now() });
 	}
 
 	/**

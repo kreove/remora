@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
+	import { href } from '#lib/href.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -48,8 +49,7 @@
 		} else powerNote = { ok: false, text: r.message };
 	}
 
-	// --- SMB and NFS only: start, stop, restart. The server checks the state again and the typed name for stop and restart. ---
-	const CONTROLLED = ['cifs', 'nfs', 'iscsitarget', 'nvmet', 's3'];
+	// --- Every service TrueNAS lists: start, stop, restart, and whether it starts at boot. The server checks the state again and the typed name for stop and restart. ---
 	type Action = 'start' | 'stop' | 'restart';
 	let ask = $state<{ service: string; label: string; action: Action } | null>(null);
 	let typed = $state('');
@@ -131,7 +131,7 @@
 <header class="page-head">
 	<div>
 		<h1>System</h1>
-		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. SMB, NFS, iSCSI, NVMe-oF and S3 can be started, stopped and restarted, and set to start at boot or not (targets, subsystems and buckets are on their own pages), and the TrueNAS update on offer can be installed (no restart); everything else is read-only.</p>
+		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. Every service can be started, stopped and restarted, and set to start at boot or not (iSCSI targets, NVMe-oF subsystems and S3 buckets are on their own pages), and the TrueNAS update on offer can be installed (no restart). Time zone, time servers and web interface access are on the <a href={href('/system/settings')}>System settings</a> page.</p>
 	</div>
 	<div class="actions">
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
@@ -164,7 +164,7 @@
 							<td><span class="badge {s.tone || ''}">{s.running ? 'Running' : s.state === 'STOPPED' ? 'Stopped' : s.state}</span></td>
 							<td>
 								{s.atBoot ? 'Yes' : 'No'}
-								{#if canWrite && CONTROLLED.includes(s.name)}
+								{#if canWrite}
 									<button type="button" class="link-button" onclick={() => ((bootAsk = { service: s.name, label: s.label.split(' ')[0]!, enable: !s.atBoot, sharesUsing: s.sharesUsing }), (ask = null), (note = null))} disabled={busy}>{s.atBoot ? 'Turn off…' : 'Turn on…'}</button>
 								{/if}
 							</td>
@@ -172,13 +172,11 @@
 							<td class="muted small">{s.note ?? ''}</td>
 							{#if canWrite}
 								<td class="acts">
-									{#if CONTROLLED.includes(s.name)}
-										{#if s.running}
-											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'restart')} disabled={busy}>Restart…</button>
-											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'stop')} disabled={busy}>Stop…</button>
-										{:else}
-											<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'start')} disabled={busy}>Start…</button>
-										{/if}
+									{#if s.running}
+										<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'restart')} disabled={busy}>Restart…</button>
+										<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'stop')} disabled={busy}>Stop…</button>
+									{:else}
+										<button type="button" onclick={() => open(s.name, s.label.split(' ')[0]!, 'start')} disabled={busy}>Start…</button>
 									{/if}
 								</td>
 							{/if}
@@ -200,10 +198,14 @@
 							Every client logged in to an iSCSI target is disconnected: a disk or datastore on it goes offline, and a hypervisor may pause or fail the machines that use it until it reconnects  The iSCSI page lists who is connected now.
 						{:else if ask.service === 'nvmet'}
 							Every host connected to an NVMe-oF subsystem is disconnected: a disk on it goes offline until it reconnects, and the machines that use it may pause or fail. The NVMe-oF page lists who is connected now.
+						{:else if ask.service === 'ssh'}
+							Every SSH session is ended, and nobody can sign in over SSH until it is started again. If SSH is how you would fix something, make sure you have another way in (the TrueNAS web interface or the console) first.
 						{:else if ask.service === 's3'}
 							Transfers in progress are cut off, and no bucket is served while it is stopped. The S3 page lists the buckets.
-						{:else}
+						{:else if ask.service === 'cifs'}
 							Files that are open over SMB may lose unsaved changes.
+						{:else}
+							Whatever uses {ask.label} is disconnected while it is stopped or restarting.
 						{/if}
 						{ask.action === 'stop' ? 'Stopping does not change whether it starts at boot.' : ''}
 					</p>

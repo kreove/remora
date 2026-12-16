@@ -281,6 +281,12 @@ export function interfacesQuery(): Params<'interface.query'> {
 	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'vlan_pcp', 'bridge_members', 'stp', 'enable_learning', 'lag_ports', 'lag_protocol', 'xmit_hash_policy', 'lacpdu_rate', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
 }
 
+/** The System settings page. `system.general.config` takes no parameters and holds nothing secret (the certificate is by name, the read key sees it masked). */
+export const NTP_FIELDS = ['id', 'address', 'burst', 'iburst', 'prefer', 'minpoll', 'maxpoll', 'nts'] as const;
+export function ntpServersQuery(): Params<'system.ntpserver.query'> {
+	return [[], { select: [...NTP_FIELDS], order_by: ['address'] }];
+}
+
 /** The registries TrueNAS pulls images from. **Never `password`** (and the user name is masked by TrueNAS anyway). */
 export const REGISTRY_FIELDS = ['id', 'name', 'description', 'uri', 'username'] as const;
 export function appRegistriesQuery(): Params<'app.registry.query'> {

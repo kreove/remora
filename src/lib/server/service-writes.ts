@@ -1,18 +1,20 @@
 /**
- * Starting, stopping and restarting the SMB and NFS services (user's OK 2026-12-07) and, since the iSCSI page (user's OK 2026-12-11), the iSCSI service (`iscsitarget`), then NVMe-oF (`nvmet`) and S3 (`s3`). The key's existing roles
- * SHARING_SMB_WRITE and SHARING_NFS_WRITE allow it; TrueNAS gates `service.*` by method, not by service, so the allowlist
- * and these rules are what keep it to two services.
+ * Starting, stopping and restarting services, and whether they start at boot. User's OK 2026-12-07 for SMB and NFS, since the iSCSI, NVMe-oF and S3 pages for those, and
+ * **2026-12-16 ("allow to start and stop all services, and to turn on at boot") for every service TrueNAS lists** (SSH, FTP, SNMP, UPS and the rest). The role that allows it on
+ * TrueNAS 27 is SERVICE_WRITE (Full Admin); TrueNAS gates `service.*` by method, not by service, so the allowlist and these rules are the line.
  *
- * Only `service.start`, `service.stop` and `service.restart`, only for `cifs` (SMB), `nfs` and `iscsitarget`, sent as `[service, {silent: false}]`
- * (silent false so a failure is an error and is audited as one, not a quiet `false`). Never reload, never any other service (SSH included: stopping it could lock the admin out).
- * The state is read fresh first: start only a stopped service, stop or restart only a running one. Stop and restart drop every
- * connection, so the caller has to type the service's name again (checked here as well).
+ * Only `service.start`, `service.stop` and `service.restart`, for a service that a fresh `service.query` lists, sent as `[service, {silent: false}]`
+ * (silent false so a failure is an error and is audited as one, not a quiet `false`). Never reload or `service.control`. The state is read fresh first: start only a stopped
+ * service, stop or restart only a running one. Stop and restart drop every connection (and stopping SSH ends every shell, and can lock out whoever has no other way in), so the
+ * caller has to type the service's name again (checked here as well).
  */
+import { serviceLabel } from '../system.ts';
 import { InputError } from './shares.ts';
 import type { Actor, Writer } from './writer.ts';
 
-export const CONTROLLABLE = ['cifs', 'nfs', 'iscsitarget', 'nvmet', 's3'] as const;
-export type ControllableService = (typeof CONTROLLABLE)[number];
+/** A TrueNAS service name as the API writes it (`cifs`, `iscsitarget`, `openvpn_server`). Which ones exist is decided by the fresh read, not by this pattern. */
+export type ControllableService = string;
+const SERVICE_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 export type ServiceAction = 'start' | 'stop' | 'restart';
 
 export interface ServiceInput {
@@ -28,11 +30,11 @@ export interface ServiceTarget {
 	enabled: boolean;
 }
 
-const LABEL: Record<ControllableService, string> = { cifs: 'SMB', nfs: 'NFS', iscsitarget: 'iSCSI', nvmet: 'NVMe-oF', s3: 'S3' };
-export const serviceName = (s: ControllableService): string => LABEL[s];
+const labelOf = (s: ControllableService): string => serviceLabel(s).split(' (')[0]!;
+export const serviceName = labelOf;
 
 export function isControllable(v: unknown): v is ControllableService {
-	return typeof v === 'string' && (CONTROLLABLE as readonly string[]).includes(v);
+	return typeof v === 'string' && SERVICE_NAME.test(v);
 }
 
 export function parseServiceInput(raw: unknown): ServiceInput {
@@ -40,7 +42,7 @@ export function parseServiceInput(raw: unknown): ServiceInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => !['service', 'action', 'confirm'].includes(k));
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only controls the SMB (cifs), NFS (nfs), iSCSI (iscsitarget), NVMe-oF (nvmet) and S3 (s3) services.');
+	if (!isControllable(body.service)) throw new InputError('Name the service the way TrueNAS lists it, like cifs or ssh.');
 	if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') throw new InputError('The action must be start, stop or restart.');
 	return { service: body.service, action: body.action, confirm: typeof body.confirm === 'string' ? body.confirm.trim() : '' };
 }
@@ -56,7 +58,7 @@ export function toServiceTarget(rows: unknown, service: string): ServiceTarget |
 
 /** Why it can't be done right now; null when it can. */
 export function serviceBlocked(input: ServiceInput, target: ServiceTarget | null): string | null {
-	const label = LABEL[input.service];
+	const label = labelOf(input.service);
 	if (!target) return `TrueNAS lists no ${label} service.`;
 	const running = target.state === 'RUNNING';
 	if (input.action === 'start' && running) return `${label} is already running.`;
@@ -69,13 +71,13 @@ export function serviceBlocked(input: ServiceInput, target: ServiceTarget | null
 
 export function controlService(writer: Writer, actor: Actor, input: ServiceInput) {
 	const method = input.action === 'start' ? 'service.start' : input.action === 'stop' ? 'service.stop' : 'service.restart';
-	return writer.run(actor, method, [input.service, { silent: false }], `${input.action} ${LABEL[input.service]} service`);
+	return writer.run(actor, method, [input.service, { silent: false }], `${input.action} ${labelOf(input.service)} service`);
 }
 
 // --- whether the service starts at boot (user's OK 2026-12-10) ---------------------------------------------------------------
 // `service.update` only, sent as `[service, {enable}]` and nothing else, only for `cifs` and `nfs`. The same share roles that allow
-// start/stop allow it (TrueNAS gates `service.*` by method), so the allowlist and these rules are the line: never any other service
-// and never another field. It changes nothing about whether the service runs right now.
+// start/stop allow it (TrueNAS gates `service.*` by method), so the allowlist and these rules are the line: any service TrueNAS lists since 2026-12-16,
+// never another field. It changes nothing about whether the service runs right now.
 
 export interface ServiceBootInput {
 	service: ControllableService;
@@ -87,19 +89,19 @@ export function parseServiceBootInput(raw: unknown): ServiceBootInput {
 	const body = raw as Record<string, unknown>;
 	const unknown = Object.keys(body).filter((k) => k !== 'service' && k !== 'enable');
 	if (unknown.length) throw new InputError(`Not accepted here: ${unknown.join(', ')}.`);
-	if (!isControllable(body.service)) throw new InputError('Remora only changes the SMB (cifs), NFS (nfs), iSCSI (iscsitarget), NVMe-oF (nvmet) and S3 (s3) services.');
+	if (!isControllable(body.service)) throw new InputError('Name the service the way TrueNAS lists it, like cifs or ssh.');
 	if (typeof body.enable !== 'boolean') throw new InputError('enable must be true or false.');
 	return { service: body.service, enable: body.enable };
 }
 
 /** Why the boot setting can't be changed (it already is what was asked for, or the service is missing); null when it can. */
 export function serviceBootBlocked(input: ServiceBootInput, target: ServiceTarget | null): string | null {
-	const label = LABEL[input.service];
+	const label = labelOf(input.service);
 	if (!target) return `TrueNAS lists no ${label} service.`;
 	if (target.enabled === input.enable) return `${label} already ${input.enable ? 'starts' : 'does not start'} at boot.`;
 	return null;
 }
 
 export function setServiceBoot(writer: Writer, actor: Actor, input: ServiceBootInput) {
-	return writer.run(actor, 'service.update', [input.service, { enable: input.enable }], `${LABEL[input.service]} service ${input.enable ? 'starts' : 'no longer starts'} at boot`);
+	return writer.run(actor, 'service.update', [input.service, { enable: input.enable }], `${labelOf(input.service)} service ${input.enable ? 'starts' : 'no longer starts'} at boot`);
 }

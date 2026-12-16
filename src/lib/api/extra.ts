@@ -94,6 +94,34 @@ export interface RegistryParam {
 	uri?: string;
 }
 
+/** What Remora sends to change the system settings: only fields that differ; the ui_* ones come with the restart delay and the roll-back timer. */
+export interface GeneralUpdateParam {
+	ui_certificate?: number;
+	timezone?: string;
+	kbdmap?: string;
+	usage_collection?: boolean;
+	ds_auth?: boolean;
+	ui_httpsport?: number;
+	ui_port?: number;
+	ui_httpsredirect?: boolean;
+	ui_httpsprotocols?: string[];
+	ui_address?: string[];
+	ui_v6address?: string[];
+	ui_allowlist?: string[];
+	ui_restart_delay?: number;
+	rollback_timeout?: number;
+}
+
+export interface NtpParam {
+	address?: string;
+	burst?: boolean;
+	iburst?: boolean;
+	prefer?: boolean;
+	minpoll?: number;
+	maxpoll?: number;
+	nts?: boolean;
+}
+
 export interface ExtraMethods {
 	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
 	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
@@ -133,7 +161,10 @@ export interface ExtraMethods {
 	'zfs.resource.snapshot.rename': { params: [{ current_name: string; new_name: string }]; result: null };
 	'certificate.create': { params: [CertificateCsrParam | CertificateAcmeParam]; result: number };
 	'certificate.delete': { params: [number, false]; result: number };
-	'system.general.update': { params: [{ ui_certificate: number; ui_restart_delay: number; rollback_timeout: number }]; result: unknown };
+	'system.general.update': { params: [GeneralUpdateParam]; result: unknown };
+	'system.ntpserver.create': { params: [NtpParam & { address: string }]; result: unknown };
+	'system.ntpserver.update': { params: [number, NtpParam]; result: unknown };
+	'system.ntpserver.delete': { params: [number]; result: boolean };
 	'system.general.checkin': { params: []; result: unknown };
 	'sharing.s3.create': { params: [{ name: string; layout: 'BUCKET' | 'DATASET'; owner: string; grants: S3GrantParam[]; enabled: boolean; dataset?: string }]; result: { id: number } };
 	'sharing.s3.update': { params: [number, { owner?: string; grants?: S3GrantParam[]; enabled?: boolean }]; result: unknown };
