@@ -8,7 +8,8 @@ import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import type { DatasetDetail } from '#lib/datasets.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getServices } from '#lib/server/instance.ts';
+import { currentServerId } from '#lib/server/context.ts';
+import { getConsolePasswords, getServices } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
 import { parseVmCreateInput, runVmCreate, VmCreateStepFailed, vmCreateBlocked } from '#lib/server/vm-create.ts';
 import { writeFailure } from '#lib/server/write-routes.ts';
@@ -19,8 +20,8 @@ const NO_STORE = { 'cache-control': 'no-store' };
 export const GET: RequestHandler = async (event) => {
 	requireAdmin(event);
 	const { hub } = await getServices();
-	const [read, nics] = await Promise.all([hub.vms(), hub.vmNicChoices().catch(() => null)]);
-	return json({ names: (read.vms ?? []).map((v) => v.name), namesKnown: read.vms !== null, host: read.host, nics }, { headers: NO_STORE });
+	const [read, nics, binds, store] = await Promise.all([hub.vms(), hub.vmNicChoices().catch(() => null), hub.vmBindChoices().catch(() => null), getConsolePasswords()]);
+	return json({ names: (read.vms ?? []).map((v) => v.name), namesKnown: read.vms !== null, host: read.host, nics, binds, canKeepPasswords: !!store && !store.problem }, { headers: NO_STORE });
 };
 
 export const POST: RequestHandler = async (event) => {
@@ -43,15 +44,19 @@ export const POST: RequestHandler = async (event) => {
 			}
 		};
 		const read = await hub.vms();
+		const store = draft.display ? await getConsolePasswords() : null;
+		const keepable = !!store && !store.problem;
 		const blocked = vmCreateBlocked(draft, {
 			vms: read.vms,
 			host: read.host,
 			nicChoices: draft.nic ? await hub.vmNicChoices().catch(() => null) : [],
 			parent: draft.disk ? await detail(draft.disk.parent) : null,
-			target: draft.disk ? await detail(`${draft.disk.parent}/${draft.disk.name}`) : null
+			target: draft.disk ? await detail(`${draft.disk.parent}/${draft.disk.name}`) : null,
+			bindChoices: draft.display ? await hub.vmBindChoices().catch(() => null) : [],
+			canKeepPasswords: keepable
 		});
 		if (blocked) return json({ message: `Not done: ${blocked}` }, { status: 409, headers: NO_STORE });
-		const made = await runVmCreate(writer, actor, draft);
+		const made = await runVmCreate(writer, actor, draft, keepable ? { passwords: store, server: currentServerId() } : null);
 		if (draft.disk) hub.datasetsChangedByWrite();
 		return json({ done: 'vm-create', id: made.id, added: made.added }, { headers: NO_STORE });
 	} catch (err) {

@@ -17,7 +17,10 @@ import { InputError } from './shares.ts';
 import { asObject } from './user-writes.ts';
 import type { Actor, Writer } from './writer.ts';
 
-const TOP = ['name', 'description', 'vcpus', 'cores', 'threads', 'memoryMiB', 'bootloader', 'secureBoot', 'tpm', 'cpuMode', 'time', 'autostart', 'shutdownTimeout', 'disk', 'nic', 'cdrom'] as const;
+import { DISPLAY_RESOLUTIONS, displayProblems, type DisplaySettings } from '../vm-edit.ts';
+import { generateDisplayPassword, type ConsolePasswords } from './console-passwords.ts';
+
+const TOP = ['name', 'description', 'vcpus', 'cores', 'threads', 'memoryMiB', 'bootloader', 'secureBoot', 'tpm', 'cpuMode', 'time', 'autostart', 'shutdownTimeout', 'disk', 'nic', 'cdrom', 'display'] as const;
 
 function oneOf<T extends string>(v: unknown, list: readonly T[], what: string): T {
 	if (typeof v !== 'string' || !list.includes(v as T)) throw new InputError(`Pick ${what} from the list.`);
@@ -57,6 +60,18 @@ export function parseVmCreateInput(raw: unknown): VmCreateDraft {
 		const c = asObject(body.cdrom, ['path']);
 		cdrom = { path: text(c.path, 'The image path') };
 	}
+	let display: VmCreateDraft['display'] = null;
+	if (body.display !== undefined && body.display !== null) {
+		const x = asObject(body.display, ['resolution', 'bind', 'port', 'password', 'remember']);
+		if (x.password !== undefined && x.password !== null && typeof x.password !== 'string') throw new InputError('The password must be text.');
+		display = {
+			resolution: oneOf(x.resolution ?? '1024x768', DISPLAY_RESOLUTIONS, 'the resolution'),
+			bind: text(x.bind, 'The address'),
+			port: x.port === undefined || x.port === null ? null : whole(x.port, 'The display port'),
+			password: typeof x.password === 'string' && x.password !== '' ? x.password : null,
+			remember: flag(x.remember, 'Remember the password')
+		};
+	}
 	const draft: VmCreateDraft = {
 		name: text(body.name, 'The name'),
 		description: body.description === undefined ? '' : text(body.description, 'The description'),
@@ -73,7 +88,8 @@ export function parseVmCreateInput(raw: unknown): VmCreateDraft {
 		shutdownTimeout: whole(body.shutdownTimeout ?? 90, 'The shutdown wait'),
 		disk,
 		nic,
-		cdrom
+		cdrom,
+		display
 	};
 	const problems = draftProblems(draft, null);
 	if (problems[0]) throw new InputError(problems[0]);
@@ -89,6 +105,10 @@ export interface VmCreateContext {
 	/** The filesystem a new disk goes in, and the dataset it would be named (null: none), when a disk is asked for. */
 	parent: DatasetDetail | null;
 	target: DatasetDetail | null;
+	/** The addresses TrueNAS offers for a display; null when they could not be read. */
+	bindChoices?: readonly string[] | null;
+	/** Remora can keep a password it chooses (there is a file for it). */
+	canKeepPasswords?: boolean;
 }
 
 /** Why the VM can't be made (null: it can). */
@@ -114,6 +134,15 @@ export function vmCreateBlocked(d: VmCreateDraft, ctx: VmCreateContext): string 
 		if (ctx.nicChoices === null) return 'The network attachments TrueNAS offers could not be read.';
 		if (!ctx.nicChoices.includes(d.nic.attach)) return `${d.nic.attach} is not one of the interfaces or bridges TrueNAS offers.`;
 	}
+	if (d.display) {
+		const x = d.display;
+		const s: DisplaySettings = { type: 'VNC', resolution: x.resolution as DisplaySettings['resolution'], bind: x.bind, port: x.port, web: false };
+		const problems = displayProblems(s, x.password);
+		if (problems[0]) return problems[0];
+		if (x.password === null && !ctx.canKeepPasswords) return 'This Remora has no place to keep a password it chooses (set REMORA_CONSOLE_FILE or REMORA_SERVERS_FILE). Type one instead.';
+		if (ctx.bindChoices === null || ctx.bindChoices === undefined) return 'The addresses TrueNAS offers for a display could not be read.';
+		if (!ctx.bindChoices.includes(x.bind)) return `${x.bind} is not one of the addresses TrueNAS offers for a display.`;
+	}
 	return null;
 }
 
@@ -129,7 +158,7 @@ export interface VmCreated {
 }
 
 /** The calls, in this exact shape. */
-export async function runVmCreate(writer: Writer, actor: Actor, d: VmCreateDraft): Promise<VmCreated> {
+export async function runVmCreate(writer: Writer, actor: Actor, d: VmCreateDraft, keep: { passwords: ConsolePasswords | null; server: string } | null = null): Promise<VmCreated> {
 	const made = await writer.run(
 		actor,
 		'vm.create',
@@ -148,7 +177,7 @@ export async function runVmCreate(writer: Writer, actor: Actor, d: VmCreateDraft
 				time: d.time,
 				autostart: d.autostart,
 				shutdown_timeout: d.shutdownTimeout,
-				ensure_display_device: true
+				ensure_display_device: !d.display
 			}
 		],
 		`create virtual machine ${d.name} (${describeDraft(d)}${d.autostart ? ', starts at boot' : ''}${d.tpm ? ', TPM' : ''}${d.secureBoot ? ', secure boot' : ''})`
@@ -189,6 +218,33 @@ export async function runVmCreate(writer: Writer, actor: Actor, d: VmCreateDraft
 			added.push('the installation image');
 		} catch (err) {
 			fail('the installation image', err);
+		}
+	}
+	if (d.display) {
+		const x = d.display;
+		const chosen = x.password === null;
+		const password = x.password ?? generateDisplayPassword();
+		const keepIt = !!keep?.passwords && (chosen || x.remember);
+		// Kept first, so a password TrueNAS holds is never one Remora has not written down; put back if TrueNAS refuses.
+		if (keepIt) {
+			try {
+				await keep!.passwords!.save(actor, keep!.server, { id, name: d.name }, password);
+			} catch (err) {
+				fail('the display (its password could not be kept)', err);
+			}
+		}
+		try {
+			await writer.run(
+				actor,
+				'vm.device.create',
+				[{ vm: id, attributes: { dtype: 'DISPLAY', type: 'VNC', resolution: x.resolution, bind: x.bind, port: x.port, web: false, wait: false, password } }],
+				`add a VNC display (${x.resolution}, listening on ${x.bind}, with a password${chosen ? ' chosen by Remora' : ''}) to virtual machine ${d.name}`,
+				[password]
+			);
+			added.push(keepIt ? 'a display (its password is kept for the console)' : 'a display');
+		} catch (err) {
+			if (keepIt) await keep!.passwords!.remove(actor, keep!.server, { id, name: d.name }).catch(() => {});
+			fail('the display', err);
 		}
 	}
 	return { id, added };

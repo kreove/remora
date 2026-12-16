@@ -1,7 +1,8 @@
 /**
  * Creating a virtual machine (user's OK 2026-12-16: "add create vm to remora"): the draft the form builds and the rules the form and the server share.
  * A VM is made with `vm.create` and then, one call each, a disk (a new volume), a network card and a CD-ROM. Nothing else is configurable here:
- * no CPU pinning, command-line arguments, firmware file, machine type, PCI, USB or raw-disk passthrough, and no display password.
+ * no CPU pinning, command-line arguments, firmware file, machine type, PCI, USB or raw-disk passthrough. A VNC display can be added (0.54.0): its password is
+ * chosen by Remora and kept for the console, unless the person types one.
  */
 
 export const VM_BOOTLOADERS = ['UEFI', 'UEFI_CSM'] as const;
@@ -30,6 +31,19 @@ export interface VmDiskDraft {
 	bus: VmDiskBus;
 }
 
+/** A VNC display for the new VM. TrueNAS needs a password on every display. */
+export interface VmDisplayDraft {
+	resolution: string;
+	/** The address it listens on (one TrueNAS offers). */
+	bind: string;
+	/** Blank: TrueNAS chooses. */
+	port: number | null;
+	/** null: Remora chooses a random one and keeps it for the console. */
+	password: string | null;
+	/** A typed password is also kept for the console (a Remora-chosen one always is). */
+	remember: boolean;
+}
+
 export interface VmCreateDraft {
 	name: string;
 	description: string;
@@ -50,6 +64,8 @@ export interface VmCreateDraft {
 	nic: { attach: string; type: VmNicType } | null;
 	/** The path of an installation image under /mnt. */
 	cdrom: { path: string } | null;
+	/** A VNC display (the console needs one). */
+	display?: VmDisplayDraft | null;
 }
 
 /** TrueNAS refuses a hyphen (the user found this on file03); letters, digits and underscore are what it accepts. */

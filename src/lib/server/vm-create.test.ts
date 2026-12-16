@@ -5,6 +5,10 @@ import { isReadMethod, isWriteMethod } from './truenas/allowlist.ts';
 import { TrueNASConnection, type Logger } from './truenas/connection.ts';
 import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
 import { Writer } from './writer.ts';
+import { ConsolePasswords } from './console-passwords.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { draftProblems, isoPathProblem, vmNameProblem, GIB, MIB, type VmCreateDraft } from '../vm-create.ts';
 import type { DatasetDetail } from '../datasets.ts';
 
@@ -118,6 +122,67 @@ describe('against a fake TrueNAS', () => {
 		const targets = audit.map((l) => JSON.parse(l.slice(8)).target as string).filter(Boolean);
 		expect(targets.some((t) => t.startsWith('create virtual machine test_vm (2 vCPUs, 2 GiB, UEFI, TPM)'))).toBe(true);
 		expect(targets.join('\n')).not.toMatch(/a test/);
+	});
+
+	describe('a display', () => {
+		const disp = (over: Record<string, unknown> = {}) => ({ resolution: '1024x768', bind: '0.0.0.0', port: null, password: null, remember: false, ...over });
+		let dir: string;
+		let store: ConsolePasswords;
+		beforeEach(async () => {
+			dir = await mkdtemp(path.join(os.tmpdir(), 'remora-vc-'));
+			store = await ConsolePasswords.open(path.join(dir, 'p.json'));
+		});
+		afterEach(async () => {
+			await rm(dir, { recursive: true, force: true });
+		});
+		const displayCall = () => server.calls.filter((c) => c.method === 'vm.device.create').map((c) => (c.params as [{ vm: number; attributes: Record<string, unknown> }])[0]).find((p) => p.attributes.dtype === 'DISPLAY');
+
+		it('Remora chooses the password, keeps it first, sends it once, and the audit never shows it', async () => {
+			const made = await runVmCreate(writer, actor, draft({ display: disp() }), { passwords: store, server: 'primary' });
+			expect(made.added).toEqual(['a display (its password is kept for the console)']);
+			const sentVm = server.calls.find((c) => c.method === 'vm.create')!.params as [Record<string, unknown>];
+			expect(sentVm[0].ensure_display_device).toBe(false);
+			const call = displayCall()!;
+			expect(call.vm).toBe(9);
+			expect(call.attributes).toMatchObject({ dtype: 'DISPLAY', type: 'VNC', resolution: '1024x768', bind: '0.0.0.0', port: null, web: false, wait: false });
+			const pw = call.attributes.password as string;
+			expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{8}$/);
+			expect(store.secret('primary', 9)).toBe(pw);
+			expect(audit.join('\n')).not.toContain(pw);
+			expect(audit.map((l) => JSON.parse(l.slice(8)).target as string).join('\n')).toMatch(/with a password chosen by Remora\) to virtual machine test_vm/);
+		});
+		it('a typed password is sent as typed and kept only when asked', async () => {
+			await runVmCreate(writer, actor, draft({ display: disp({ password: 'hunter22', remember: false }) }), { passwords: store, server: 'primary' });
+			expect(displayCall()!.attributes.password).toBe('hunter22');
+			expect(store.has('primary', 9)).toBe(false);
+			expect(audit.join('\n')).not.toContain('hunter22');
+			server.calls.length = 0;
+			await runVmCreate(writer, actor, draft({ display: disp({ password: 'hunter22', remember: true }) }), { passwords: store, server: 'primary' });
+			expect(store.secret('primary', 9)).toBe('hunter22');
+		});
+		it('when TrueNAS refuses the display the kept password is taken back and the VM is left, undoing nothing else', async () => {
+			server.handlers.set('vm.device.create', () => {
+				throw new Error('[EINVAL] bad display');
+			});
+			const err = await runVmCreate(writer, actor, draft({ display: disp() }), { passwords: store, server: 'primary' }).catch((e) => e);
+			expect(err).toBeInstanceOf(VmCreateStepFailed);
+			expect(err.message).toMatch(/the display could not be added/);
+			expect(store.has('primary', 9)).toBe(false);
+		});
+		it('is parsed strictly and checked against what TrueNAS offers', () => {
+			expect(parseVmCreateInput(body({ display: { bind: '0.0.0.0' } })).display).toEqual({ resolution: '1024x768', bind: '0.0.0.0', port: null, password: null, remember: false });
+			expect(() => parseVmCreateInput(body({ display: { bind: '0.0.0.0', wait: true } }))).toThrow();
+			expect(() => parseVmCreateInput(body({ display: { bind: '0.0.0.0', resolution: '3x3' } }))).toThrow(/resolution/);
+			const c = (over: Partial<VmCreateContext> = {}): VmCreateContext => ({ vms: [], host: { maxVcpus: 16, supported: true }, nicChoices: [], parent: null, target: null, bindChoices: ['0.0.0.0', '10.0.0.5'], canKeepPasswords: true, ...over });
+			const d = (over: Record<string, unknown> = {}) => draft({ display: disp(over) });
+			expect(vmCreateBlocked(d(), c())).toBeNull();
+			expect(vmCreateBlocked(d({ bind: '1.2.3.4' }), c())).toMatch(/not one of the addresses/);
+			expect(vmCreateBlocked(d(), c({ bindChoices: null }))).toMatch(/could not be read/);
+			expect(vmCreateBlocked(d(), c({ canKeepPasswords: false }))).toMatch(/no place to keep a password/);
+			expect(vmCreateBlocked(d({ password: 'typed123' }), c({ canKeepPasswords: false }))).toBeNull();
+			expect(vmCreateBlocked(d({ port: 80 }), c())).not.toBeNull();
+			expect(vmCreateBlocked(d({ password: 'x'.repeat(64) }), c())).toMatch(/63 characters/);
+		});
 	});
 
 	it('a failing device leaves the VM and says what exists, undoing nothing', async () => {

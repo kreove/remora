@@ -160,7 +160,7 @@ export interface ExtraMethods {
 				time: 'LOCAL' | 'UTC';
 				autostart: boolean;
 				shutdown_timeout: number;
-				ensure_display_device: true;
+				ensure_display_device: boolean;
 			}
 		];
 		result: { id: number; name: string };

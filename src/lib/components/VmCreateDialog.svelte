@@ -4,6 +4,7 @@
 	import { draftProblems, GIB, isoPathProblem, MIB, MIN_VM_DISK, totalVcpus, VM_BOOTLOADERS, VM_DISK_BUSES, VM_NIC_TYPES, type VmBootloader, type VmCreateDraft, type VmDiskBus, type VmNicType } from '#lib/vm-create.ts';
 	import { joinVolumeSize, ZVOL_UNITS, zvolFitProblem, type ZvolUnit } from '#lib/zvol.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
+	import { DISPLAY_RESOLUTIONS, displayProblems, type DisplayResolution } from '#lib/vm-edit.ts';
 
 	interface Props {
 		onclose: () => void;
@@ -58,7 +59,19 @@
 	let withIso = $state(false);
 	let isoPath = $state('');
 
+	// A VNC display, so the console works. Remora chooses its password and keeps it, unless one is typed.
+	let withDisplay = $state(true);
+	let binds = $state<string[] | null>(null);
+	let canKeep = $state(false);
+	let dispBind = $state('0.0.0.0');
+	let dispRes = $state<DisplayResolution>('1024x768');
+	let dispPort = $state('');
+	let pwMode = $state<'generate' | 'set'>('generate');
+	let dispPassword = $state('');
+	let remember = $state(true);
+
 	const num = (s: string) => (/^\s*\d+\s*$/.test(s) ? Number(s) : NaN);
+	const dispPortNum = $derived(dispPort.trim() === '' ? null : num(dispPort));
 	const memoryMiB = $derived.by(() => {
 		const n = Number(memAmount.replace(',', '.'));
 		if (!Number.isFinite(n) || n <= 0) return NaN;
@@ -87,7 +100,8 @@
 		shutdownTimeout: num(shutdownTimeout),
 		disk: withDisk ? { parent: diskParent.trim(), name: diskName.trim(), size: typeof diskBytes === 'number' ? diskBytes : NaN, bus: diskBus } : null,
 		nic: withNic ? { attach: nicAttach, type: nicType } : null,
-		cdrom: withIso ? { path: isoPath.trim() } : null
+		cdrom: withIso ? { path: isoPath.trim() } : null,
+		display: withDisplay ? { resolution: dispRes, bind: dispBind, port: dispPortNum, password: pwMode === 'set' ? dispPassword : null, remember } : null
 	});
 
 	const problem = $derived.by(() => {
@@ -105,6 +119,12 @@
 		}
 		if (withNic && nics !== null && !nics.includes(nicAttach)) return 'Pick what the network card attaches to.';
 		if (withNic && nics === null) return 'The network attachments could not be read, so a card cannot be added here.';
+		if (withDisplay) {
+			const own2 = displayProblems({ type: 'VNC', resolution: dispRes, bind: dispBind, port: dispPortNum !== null && Number.isNaN(dispPortNum) ? -1 : dispPortNum, web: false }, pwMode === 'set' ? dispPassword : null);
+			if (own2[0]) return own2[0];
+			if (binds === null) return 'The addresses TrueNAS offers for a display could not be read, so a display cannot be added here.';
+			if (!binds.includes(dispBind)) return `${dispBind} is not one of the addresses TrueNAS offers for a display.`;
+		}
 		return null;
 	});
 
@@ -119,8 +139,12 @@
 		try {
 			const [c, ds] = await Promise.all([fetch('/api/vms/create'), fetch('/api/datasets?limit=500')]);
 			if (!c.ok) throw new Error(`The server answered ${c.status}.`);
-			const d = (await c.json()) as { names: string[]; namesKnown: boolean; host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean }; nics: string[] | null };
+			const d = (await c.json()) as { names: string[]; namesKnown: boolean; host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean }; nics: string[] | null; binds: string[] | null; canKeepPasswords: boolean };
 			names = d.names;
+			binds = d.binds;
+			canKeep = d.canKeepPasswords;
+			if (!d.canKeepPasswords) pwMode = 'set';
+			if (d.binds) dispBind = d.binds.includes('0.0.0.0') ? '0.0.0.0' : (d.binds[0] ?? '0.0.0.0');
 			namesKnown = d.namesKnown;
 			maxVcpus = d.host.maxVcpus;
 			availableMemory = d.host.availableMemory;
@@ -173,6 +197,7 @@
 		if (draft.disk) body.disk = draft.disk;
 		if (draft.nic) body.nic = draft.nic;
 		if (draft.cdrom) body.cdrom = draft.cdrom;
+		if (draft.display) body.display = { resolution: draft.display.resolution, bind: draft.display.bind, port: draft.display.port, ...(draft.display.password !== null ? { password: draft.display.password, remember: draft.display.remember } : {}) };
 		const result = await postJson('/api/vms/create', body);
 		busy = false;
 		if (!result.ok) {
@@ -307,6 +332,28 @@
 					<input type="text" bind:value={isoPath} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" />
 				</label>
 				{#if isoPath && isoPathProblem(isoPath.trim())}<p class="muted small">{isoPathProblem(isoPath.trim())}</p>{/if}
+			{/if}
+		</fieldset>
+
+		<fieldset>
+			<legend><label class="check"><input type="checkbox" bind:checked={withDisplay} /> A display (VNC), so the console works</label></legend>
+			{#if withDisplay}
+				<div class="grid">
+					<label>Listens on <select bind:value={dispBind}>{#each binds ?? [] as b (b)}<option value={b}>{b}</option>{/each}</select></label>
+					<label>Resolution <select bind:value={dispRes}>{#each DISPLAY_RESOLUTIONS as r (r)}<option value={r}>{r}</option>{/each}</select></label>
+					<label>Port <span class="muted">(blank: TrueNAS chooses)</span> <input type="text" inputmode="numeric" bind:value={dispPort} autocomplete="off" /></label>
+				</div>
+				{#if dispBind === '127.0.0.1'}<p class="muted small">On 127.0.0.1 only the server itself can reach the display, so the console button cannot connect.</p>{/if}
+				<span class="small">Password (TrueNAS needs one on every display)</span>
+				{#if canKeep}
+					<label class="check small"><input type="radio" bind:group={pwMode} value="generate" /> Let Remora choose it (recommended): a random password that Remora keeps, so the console opens without asking</label>
+				{/if}
+				<label class="check small"><input type="radio" bind:group={pwMode} value="set" /> I will type one</label>
+				{#if pwMode === 'set'}
+					<input type="password" bind:value={dispPassword} autocomplete="new-password" aria-label="Display password" />
+					<span class="muted small">Sent once to TrueNAS and never logged or shown by Remora. A VNC client only checks the first 8 characters.</span>
+					{#if canKeep}<label class="check small"><input type="checkbox" bind:checked={remember} /> Also remember it for the console, so it opens without asking</label>{/if}
+				{/if}
 			{/if}
 		</fieldset>
 

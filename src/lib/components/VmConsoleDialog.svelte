@@ -57,6 +57,27 @@
 		dialog.style.left = `${Math.max(8, (window.innerWidth - r.width) / 2)}px`;
 		dialog.style.top = `${Math.max(8, (window.innerHeight - r.height) / 2)}px`;
 	}
+	// Drag the window by its title bar (buttons, the tick box and the text in it stay usable). It never leaves the screen.
+	let drag: { dx: number; dy: number; id: number } | null = null;
+	function dragStart(e: PointerEvent): void {
+		if (!dialog || e.button !== 0) return;
+		if ((e.target as HTMLElement).closest('button, input, label, a, select')) return;
+		const r = dialog.getBoundingClientRect();
+		drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		e.preventDefault();
+	}
+	function dragMove(e: PointerEvent): void {
+		if (!drag || !dialog || e.pointerId !== drag.id) return;
+		const r = dialog.getBoundingClientRect();
+		const left = Math.min(Math.max(e.clientX - drag.dx, 40 - r.width), window.innerWidth - 40);
+		const top = Math.min(Math.max(e.clientY - drag.dy, 0), window.innerHeight - 40);
+		dialog.style.left = `${left}px`;
+		dialog.style.top = `${top}px`;
+	}
+	function dragEnd(e: PointerEvent): void {
+		if (drag && e.pointerId === drag.id) drag = null;
+	}
 	onDestroy(() => teardown());
 
 	async function connect(useSaved = true): Promise<void> {
@@ -178,7 +199,8 @@
 
 <dialog bind:this={dialog} oncancel={(e) => (e.preventDefault(), close())} aria-labelledby="vmcon-title">
 	<div class="body">
-		<div class="head">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="head" onpointerdown={dragStart} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} title="Drag to move the window">
 			<h2 id="vmcon-title">Console: {vm.name}</h2>
 			<span class="muted small" role="status">{status === 'opening' ? 'Connecting…' : status === 'connected' ? 'Connected' : status === 'closed' ? 'Closed' : 'Not connected'}</span>
 			<span class="spacer"></span>
@@ -240,10 +262,17 @@
 		padding: 1rem;
 	}
 	.head {
+		cursor: move;
+		touch-action: none;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.6rem;
+	}
+	.head :global(button),
+	.head :global(label),
+	.head :global(input) {
+		cursor: pointer;
 	}
 	.spacer {
 		flex: 1;
