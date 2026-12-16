@@ -45,6 +45,8 @@ export const ICON_PATHS: Record<IconName, string[]> = {
 	network: [circle(12, 12, 9), 'M3 12h18', 'M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9z'],
 	// a cube
 	apps: ['M12 2.5 20.5 7v10L12 21.5 3.5 17V7z', 'M3.5 7 12 12l8.5-5', 'M12 12v9.5'],
+	// a monitor on a stand
+	vms: [box(3, 4, 18, 12, 2), 'M8 20h8', 'M12 16v4'],
 	// two people
 	users: [circle(9, 8, 3.5), 'M2.5 20a6.5 6.5 0 0 1 13 0', circle(17.5, 9, 2.5), 'M17 14.5a5 5 0 0 1 4.5 5'],
 	// an envelope

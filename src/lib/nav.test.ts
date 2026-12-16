@@ -17,8 +17,8 @@ describe('buildNav', () => {
 	it('shows every page exactly once', () => {
 		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(21);
-		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(20);
+		expect(all).toHaveLength(22);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(21);
 	});
 
 	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {

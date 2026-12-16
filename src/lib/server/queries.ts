@@ -281,6 +281,22 @@ export function interfacesQuery(): Params<'interface.query'> {
 	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'vlan_pcp', 'bridge_members', 'stp', 'enable_learning', 'lag_ports', 'lag_protocol', 'xmit_hash_policy', 'lacpdu_rate', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
 }
 
+/**
+ * The virtual machines: everything but `devices` (the display device holds a password) and `command_line_args`, `uuid`. A VM's status comes inside the query.
+ */
+export const VM_FIELDS = ['id', 'name', 'description', 'vcpus', 'cores', 'threads', 'memory', 'min_memory', 'autostart', 'bootloader', 'enable_secure_boot', 'trusted_platform_module', 'cpu_mode', 'cpu_model', 'machine_type', 'shutdown_timeout', 'display_available', 'status'] as const;
+export function vmsQuery(): Params<'vm.query'> {
+	return [[], { select: [...VM_FIELDS], order_by: ['name'] }];
+}
+
+/**
+ * The devices of every VM, by sub-key: **never `attributes.password`** (a display device's password) and no PCI or USB identifiers beyond the host address that is the point of a passthrough.
+ */
+export const VM_DEVICE_FIELDS = ['id', 'vm', 'order', 'attributes.dtype', 'attributes.path', 'attributes.type', 'attributes.boot', 'attributes.mac', 'attributes.nic_attach', 'attributes.pptdev', 'attributes.device', 'attributes.zvol_name', 'attributes.create_zvol', 'attributes.bind', 'attributes.port', 'attributes.web', 'attributes.web_port', 'attributes.resolution'] as const;
+export function vmDevicesQuery(): Params<'vm.device.query'> {
+	return [[], { select: [...VM_DEVICE_FIELDS], order_by: ['vm', 'order'] }];
+}
+
 /** The System settings page. `system.general.config` takes no parameters and holds nothing secret (the certificate is by name, the read key sees it masked). */
 export const NTP_FIELDS = ['id', 'address', 'burst', 'iburst', 'prefer', 'minpoll', 'maxpoll', 'nts'] as const;
 export function ntpServersQuery(): Params<'system.ntpserver.query'> {

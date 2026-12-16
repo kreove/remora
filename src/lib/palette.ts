@@ -59,6 +59,7 @@ export const PAGES: Command[] = [
 	{ id: 'page:monitoring', title: 'Monitoring', group: 'Page', keywords: 'reporting graphs charts history cpu memory ram network traffic disk io temperature load performance', href: '/monitoring' },
 	{ id: 'page:shares', title: 'Shares', group: 'Page', keywords: 'smb nfs cifs exports', href: '/shares' },
 	{ id: 'page:snapshots', title: 'Snapshots', group: 'Page', keywords: 'zfs snapshot tasks periodic retention backup', href: '/snapshots' },
+	{ id: 'page:vms', title: 'Virtual machines', group: 'Page', keywords: 'vm kvm guest hypervisor cpu memory console display zvol nic', href: '/vms' },
 	{ id: 'page:apps', title: 'Apps', group: 'Page', keywords: 'applications containers docker upgrades', href: '/apps' },
 	{ id: 'page:alerts', title: 'Alerts', group: 'Page', keywords: 'warnings errors notifications', href: '/alerts' },
 	{ id: 'page:jobs', title: 'Jobs', group: 'Page', keywords: 'tasks running progress', href: '/jobs' }

@@ -60,6 +60,15 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.registry.query',
 	'catalog.config',
 	// the System settings page: time zone, keyboard, web interface access, directory logins, NTP servers and the choices for them (no secrets in any of them)
+	// the Virtual machines page (read-only first draft): the VMs, their devices and the host's capacity. `vm.query` is never asked for `devices` (a display device holds its password), and
+	// `vm.device.query` is selected by sub-key and never for `attributes.password`; `vm.get_display_devices`, `vm.get_console`, `vm.get_display_web_uri` and `vm.log_file_*` stay unlisted.
+	'vm.query',
+	'vm.device.query',
+	'vm.supports_virtualization',
+	'vm.virtualization_details',
+	'vm.get_available_memory',
+	'vm.get_memory_usage',
+	'vm.maximum_supported_vcpus',
 	'system.general.config',
 	'system.general.timezone_choices',
 	'system.general.kbdmap_choices',

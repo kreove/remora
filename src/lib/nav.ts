@@ -21,6 +21,7 @@ export type IconName =
 	| 'system'
 	| 'network'
 	| 'apps'
+	| 'vms'
 	| 'servers'
 	| 'users'
 	| 'notifications'
@@ -106,7 +107,8 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 		items: [
 			{ href: '/system', label: 'System', icon: 'system' },
 			{ href: '/network', label: 'Network', icon: 'network' },
-			{ href: '/apps', label: 'Apps', icon: 'apps' }
+			{ href: '/apps', label: 'Apps', icon: 'apps' },
+			{ href: '/vms', label: 'Virtual machines', icon: 'vms' }
 		]
 	},
 	{
