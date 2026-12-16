@@ -208,6 +208,49 @@
 		return null;
 	});
 
+	// --- the console password Remora keeps for this machine ---
+	let rememberConsole = $state(false);
+	let consolePw = $state('');
+
+	async function setConsolePassword(password: string): Promise<boolean> {
+		const r = await postJson('/api/vms/console-password', { action: 'save', id: vm.id, password });
+		if (!r.ok) {
+			message = r.message;
+			return false;
+		}
+		changed = true;
+		return true;
+	}
+
+	async function saveConsolePassword(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy || !consolePw) return;
+		busy = true;
+		message = null;
+		const ok = await setConsolePassword(consolePw);
+		busy = false;
+		consolePw = '';
+		if (ok) {
+			notice = 'The console password is saved. The console opens without asking.';
+			await load();
+		}
+	}
+
+	async function forgetConsolePassword() {
+		if (busy) return;
+		busy = true;
+		message = null;
+		const r = await postJson('/api/vms/console-password', { action: 'remove', id: vm.id });
+		busy = false;
+		if (!r.ok) {
+			message = r.message;
+			return;
+		}
+		changed = true;
+		notice = 'The saved console password was removed.';
+		await load();
+	}
+
 	async function submitPanel(e: SubmitEvent) {
 		e.preventDefault();
 		const p = panel;
@@ -234,7 +277,14 @@
 					...(f.passwordMode === 'set' ? { password: f.password } : {})
 				};
 			}
+			const typed = f.passwordMode === 'set' && rememberConsole ? f.password : null;
 			const ok = await send({ action: 'device-update', deviceId: d.id, change }, 'Device changed.');
+			if (ok && typed) {
+				if (await setConsolePassword(typed)) {
+					notice = 'Device changed. The console password is saved too.';
+					await load();
+				}
+			}
 			if (ok) f.password = '';
 			return;
 		}
@@ -243,12 +293,20 @@
 		else if (p.what === 'NIC') device = { kind: 'NIC', attach: f.attach, type: f.nicType };
 		else if (p.what === 'CDROM') device = { kind: 'CDROM', path: f.path.trim() };
 		else device = { kind: 'DISPLAY', type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum, web: f.web, password: f.password };
+		const typedAdd = p.what === 'DISPLAY' && rememberConsole ? f.password : null;
 		const ok = await send({ action: 'device-add', device }, 'Device added.');
+		if (ok && typedAdd) {
+			if (await setConsolePassword(typedAdd)) {
+				notice = 'Device added. The console password is saved too.';
+				await load();
+			}
+		}
 		if (ok) f.password = '';
 	}
 
 	function close() {
 		f.password = '';
+		consolePw = '';
 		if (changed) ondone(`${vm.name} was changed.`);
 		else onclose();
 	}
@@ -301,6 +359,20 @@
 				{#if generalProblem}<p class="muted small" role="status">Not ready: {generalProblem}</p>{/if}
 				<div class="buttons"><button type="submit" class="primary" disabled={busy || !!generalProblem || !Object.keys(diff).length}>{busy ? 'Saving…' : 'Save settings'}</button></div>
 			</form>
+
+			<section class="sec">
+				<h3>Console password</h3>
+				{#if st.consolePassword === 'unavailable'}
+					<p class="muted small">This Remora has no place to keep a console password (it needs REMORA_CONSOLE_FILE or REMORA_SERVERS_FILE), so the console asks for it each time.</p>
+				{:else}
+					<p class="muted small">{st.consolePassword === 'saved' ? 'A password is saved: the console opens without asking, and Remora logs in to the display with it.' : 'None saved: the console asks for the display\'s password each time.'} It is kept in a file on Remora\'s own disk, not shown again, and never sent to your browser. Remora cannot check it against TrueNAS here: it is tried when the console opens. Saving it does not change the display\'s own password.</p>
+					<form class="pwrow" onsubmit={saveConsolePassword}>
+						<input type="password" bind:value={consolePw} autocomplete="new-password" aria-label="Console password to save" placeholder={st.consolePassword === 'saved' ? 'New password' : 'Display password'} />
+						<button type="submit" class="primary" disabled={busy || !consolePw}>{st.consolePassword === 'saved' ? 'Replace' : 'Save'}</button>
+						{#if st.consolePassword === 'saved'}<button type="button" onclick={forgetConsolePassword} disabled={busy}>Forget it</button>{/if}
+					</form>
+				{/if}
+			</section>
 
 			<section class="sec">
 				<h3>Devices</h3>
@@ -423,7 +495,10 @@
 		{/if}
 		{#if f.passwordMode === 'set'}
 			<input type="password" bind:value={f.password} autocomplete="new-password" aria-label="Display password" />
-			<span class="muted small">Sent once to TrueNAS and never kept, logged or shown by Remora. A VNC client only checks the first 8 characters.</span>
+			<span class="muted small">Sent once to TrueNAS and never logged or shown by Remora. A VNC client only checks the first 8 characters.</span>
+			{#if st?.consolePassword !== 'unavailable'}
+				<label class="check small"><input type="checkbox" bind:checked={rememberConsole} /> Also remember it for the console (Remora keeps it on its own disk and logs in with it)</label>
+			{/if}
 		{/if}
 	</fieldset>
 	{#if f.bind === '127.0.0.1'}<p class="muted small">On 127.0.0.1 only the server itself can reach the display, so the console button cannot connect.</p>{/if}
@@ -520,6 +595,12 @@
 		display: grid;
 		grid-template-columns: 1fr auto;
 		gap: 0.4rem;
+	}
+	.pwrow {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
 	}
 	.check {
 		display: flex;

@@ -105,6 +105,8 @@ export interface VmEditState {
 	host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean };
 	nics: string[] | null;
 	binds: string[] | null;
+	/** Remora's own saved console password for this VM: saved, none, or nowhere to keep one. */
+	consolePassword: 'saved' | 'none' | 'unavailable';
 }
 
 /** An address a display may listen on: an IPv4 or IPv6 literal. The server also checks it is one TrueNAS offers. */

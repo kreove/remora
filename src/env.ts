@@ -82,6 +82,11 @@ export const variables = defineEnvVars({
 		description:
 			'File Remora keeps the email notification settings in (e.g. /data/notify.json), on a persistent volume: the mail server, who gets the messages, and the SMTP password (mode 0600, never shown again). Unset: the Notifications page says notifications are not set up.'
 	},
+	REMORA_CONSOLE_FILE: {
+		schema: optional,
+		description:
+			'File Remora keeps the saved virtual-console (VNC) passwords in (e.g. /data/console-passwords.json), on a persistent volume, mode 0600; they are never shown again. Unset: a file beside REMORA_SERVERS_FILE (or REMORA_NOTIFY_FILE), and when neither is set, console passwords cannot be saved and each console asks for one.'
+	},
 	REMORA_SERVERS_FILE: {
 		schema: optional,
 		description:

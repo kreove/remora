@@ -17,6 +17,13 @@
 	let password = $state('');
 	let viewOnly = $state(false);
 	let scale = $state(true);
+	// A password Remora keeps for this machine: used on the server's side when the console opens, so this page never has it.
+	let canSave = $state(false);
+	let savedUsed = $state(false);
+	let refused = $state(false);
+	let remember = $state(false);
+	let pendingPassword: string | null = null;
+	let busy = $state(false);
 
 	// noVNC is loaded only when a console is opened: it is a large library most visits never need.
 	type Rfb = {
@@ -37,21 +44,36 @@
 
 	onMount(() => {
 		dialog?.showModal();
+		place();
 		void connect();
 	});
+
+	/** The window is centred once and then stays where it is, so dragging its corner to resize it follows the pointer. */
+	function place(): void {
+		if (!dialog) return;
+		const r = dialog.getBoundingClientRect();
+		dialog.style.inset = 'auto';
+		dialog.style.margin = '0';
+		dialog.style.left = `${Math.max(8, (window.innerWidth - r.width) / 2)}px`;
+		dialog.style.top = `${Math.max(8, (window.innerHeight - r.height) / 2)}px`;
+	}
 	onDestroy(() => teardown());
 
-	async function connect(): Promise<void> {
+	async function connect(useSaved = true): Promise<void> {
 		status = 'opening';
 		message = null;
 		needsPassword = false;
-		const opened = await postJson<{ session: string }>('/api/vms/console', { id: vm.id });
+		refused = false;
+		const opened = await postJson<{ session: string; savedPasswordUsed: boolean; canSavePassword: boolean }>('/api/vms/console', { id: vm.id, useSaved });
 		if (!opened.ok) {
 			status = 'failed';
 			message = opened.message;
+			refused = (opened.data as { code?: string } | undefined)?.code === 'password-refused';
 			return;
 		}
 		sessionId = opened.data.session;
+		savedUsed = opened.data.savedPasswordUsed;
+		canSave = opened.data.canSavePassword;
 		try {
 			const { default: RFB } = (await import('@novnc/novnc')) as unknown as { default: new (target: HTMLElement, channel: unknown, options?: unknown) => Rfb };
 			if (ended || !screen) return;
@@ -63,6 +85,17 @@
 			rfb.addEventListener('connect', () => {
 				status = 'connected';
 				rfb?.focus();
+				// The password was accepted: keep it if the person asked to.
+				if (pendingPassword !== null) {
+					const pw = pendingPassword;
+					pendingPassword = null;
+					void postJson('/api/vms/console-password', { action: 'save', id: vm.id, password: pw }).then((r) => {
+						if (r.ok) {
+							savedUsed = true;
+							message = 'The password is saved: the console opens without asking next time.';
+						} else message = `Connected, but the password was not saved: ${r.message}`;
+					});
+				}
 			});
 			rfb.addEventListener('credentialsrequired', () => {
 				needsPassword = true;
@@ -86,6 +119,7 @@
 	function submitPassword(e: SubmitEvent): void {
 		e.preventDefault();
 		rfb?.sendCredentials({ password });
+		pendingPassword = remember && canSave ? password : null;
 		password = '';
 		needsPassword = false;
 	}
@@ -106,6 +140,23 @@
 			sessionId = null;
 			await fetch(`/api/vms/console/${id}/close`, { method: 'POST', keepalive: true }).catch(() => {});
 		}
+	}
+
+	/** Forgets the saved password and, when the console could not open with it, starts again so the display asks. */
+	async function forget(reconnect: boolean): Promise<void> {
+		busy = true;
+		const r = await postJson('/api/vms/console-password', { action: 'remove', id: vm.id });
+		busy = false;
+		if (!r.ok) {
+			message = r.message;
+			return;
+		}
+		savedUsed = false;
+		if (reconnect) {
+			await end();
+			ended = false;
+			await connect(false);
+		} else message = 'The saved password was removed.';
 	}
 
 	function teardown(): void {
@@ -137,32 +188,54 @@
 			<button type="button" onclick={close}>Close</button>
 		</div>
 		{#if message}<p class={status === 'failed' ? 'error' : 'muted small'} role="alert">{message}</p>{/if}
+		{#if refused}
+			<div class="password">
+				<button type="button" class="primary" onclick={() => forget(true)} disabled={busy}>Forget it and type the password</button>
+			</div>
+		{/if}
 		{#if needsPassword}
 			<form class="password" onsubmit={submitPassword}>
 				<label>The display asks for a password <input type="password" bind:value={password} autocomplete="off" required /></label>
 				<button type="submit" class="primary">Connect</button>
 			</form>
+			{#if canSave}<label class="remember small"><input type="checkbox" bind:checked={remember} /> Remember it for this machine</label>{/if}
+			{#if canSave}<p class="muted small">A remembered password is kept by Remora on its own disk (not shown again), and Remora logs in with it so this page never holds it.</p>{/if}
 		{/if}
 		<div class="screen" bind:this={screen} class:hidden={status === 'failed' || status === 'closed'}></div>
+		{#if status === 'connected' && savedUsed}<p class="muted small">Logged in with the saved password. <button type="button" class="link" onclick={() => forget(false)} disabled={busy}>Forget it</button></p>{/if}
 		{#if status === 'connected'}<p class="muted small">The keyboard goes to the virtual machine while the pointer is over the screen. Opening and closing a console is recorded in the audit log; what you type is not.</p>{/if}
 	</div>
 </dialog>
 
 <style>
 	dialog {
+		/* Resizable: drag the bottom right corner. */
+		resize: both;
+		overflow: auto;
 		width: min(1100px, calc(100vw - 2rem));
-		max-height: calc(100vh - 2rem);
+		height: min(86vh, 860px);
+		min-width: 420px;
+		min-height: 320px;
+		max-width: calc(100vw - 1rem);
+		max-height: calc(100vh - 1rem);
 		padding: 0;
 		border: 1px solid var(--border);
 		border-radius: 10px;
 		background: var(--panel);
 		color: var(--text);
 	}
+	dialog[open] {
+		display: flex;
+		flex-direction: column;
+	}
 	dialog::backdrop {
 		background: #0008;
 	}
 	.body {
-		display: grid;
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-height: 0;
 		gap: 0.6rem;
 		padding: 1rem;
 	}
@@ -189,7 +262,8 @@
 	}
 	.screen {
 		position: relative;
-		height: min(70vh, 720px);
+		flex: 1;
+		min-height: 160px;
 		background: #000;
 		border-radius: 6px;
 		overflow: hidden;
@@ -199,8 +273,23 @@
 	}
 	.password {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.6rem;
 		align-items: end;
+	}
+	.remember {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 400;
+	}
+	.link {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent);
+		cursor: pointer;
+		font: inherit;
 	}
 	.password label {
 		display: grid;

@@ -251,7 +251,7 @@ export function generalOf(vm: VmRow): VmGeneral {
 	};
 }
 
-export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawDevice[], host: VmHost, nics: string[] | null, binds: string[] | null): VmEditState {
+export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawDevice[], host: VmHost, nics: string[] | null, binds: string[] | null, consolePassword: VmEditState['consolePassword'] = 'unavailable'): VmEditState {
 	return {
 		id: vm.id,
 		state: vm.state,
@@ -260,7 +260,8 @@ export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawD
 		names: vms.filter((v) => v.id !== vm.id).map((v) => v.name),
 		host: { maxVcpus: host.maxVcpus, availableMemory: host.availableMemory, supported: host.supported },
 		nics,
-		binds
+		binds,
+		consolePassword
 	};
 }
 

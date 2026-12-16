@@ -8,7 +8,7 @@ import { json } from '@sveltejs/kit';
 import { requireWriteAccess } from '#lib/server/auth/require.ts';
 import { AuditUnavailable } from '#lib/server/audit.ts';
 import { currentServerId } from '#lib/server/context.ts';
-import { connectionTarget, getConsoles, getServices } from '#lib/server/instance.ts';
+import { connectionTarget, getConsolePasswords, getConsoles, getServices } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
 import { ConsoleError } from '#lib/server/vm-console.ts';
 import { asObject } from '#lib/server/user-writes.ts';
@@ -28,9 +28,10 @@ export const POST: RequestHandler = async (event) => {
 		} catch {
 			throw new InputError('The request body must be JSON.');
 		}
-		const raw = asObject(body, ['id']);
+		const raw = asObject(body, ['id', 'useSaved']);
 		const id = raw.id;
 		if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) throw new InputError('Which virtual machine?');
+		if (raw.useSaved !== undefined && typeof raw.useSaved !== 'boolean') throw new InputError('useSaved must be true or false.');
 		const read = await hub.vms();
 		const vm = read.vms?.find((x) => x.id === id);
 		if (!vm) return json({ message: 'Not done: that virtual machine does not exist (any more).' }, { status: 409, headers: noStore });
@@ -41,10 +42,13 @@ export const POST: RequestHandler = async (event) => {
 		const display = displays.find((d) => d.type === 'VNC') ?? displays[0] ?? null;
 		const planned = consoleTarget(vm, display, target?.host ?? '');
 		if ('problem' in planned) return json({ message: `Not done: ${planned.problem}` }, { status: 409, headers: noStore });
-		const info = await getConsoles().open({ server: serverId, actor, vmId: id, vmName: vm.name, host: planned.host, port: planned.port });
-		return json({ session: info.id, vm: vm.name }, { headers: noStore });
+		const passwords = await getConsolePasswords();
+		// A saved password is used unless the page says otherwise (after the person chose to type the current one).
+		const password = raw.useSaved === false ? null : (passwords?.secret(serverId, id) ?? null);
+		const info = await getConsoles().open({ server: serverId, actor, vmId: id, vmName: vm.name, host: planned.host, port: planned.port, password });
+		return json({ session: info.id, vm: vm.name, savedPasswordUsed: info.savedPassword, canSavePassword: !!passwords && !passwords.problem }, { headers: noStore });
 	} catch (err) {
-		if (err instanceof ConsoleError) return json({ message: `Not done: ${err.message}` }, { status: err.status, headers: noStore });
+		if (err instanceof ConsoleError) return json({ message: `Not done: ${err.message}`, ...(err.code ? { code: err.code } : {}) }, { status: err.status, headers: noStore });
 		if (err instanceof AuditUnavailable) return json({ message: err.message }, { status: 503, headers: noStore });
 		return writeFailure(err);
 	}

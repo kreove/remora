@@ -15,6 +15,7 @@ import {
 	REMORA_FILES_ROOT,
 	REMORA_FILES_WRITABLE_SEED,
 	REMORA_NOTIFY_FILE,
+	REMORA_CONSOLE_FILE,
 	REMORA_SERVERS_FILE,
 	REMORA_SETTINGS_FILE,
 	REMORA_SPACE_FILE,
@@ -33,6 +34,7 @@ import { API_VERSION } from '../api/generated/index.ts';
 import { PRIMARY_ID, type ServerInfo } from '../servers.ts';
 import { audit, auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
 import { ConsoleSessions } from './vm-console.ts';
+import { ConsolePasswords } from './console-passwords.ts';
 import { currentServerId } from './context.ts';
 import { ServersStore, type StoredServer } from './servers-store.ts';
 import { parseExpiryDate } from '../secret.ts';
@@ -564,6 +566,26 @@ export async function disposeServices(): Promise<void> {
 	closeAuditLog();
 }
 
+const CONSOLE_PASSWORDS_KEY = Symbol.for('remora.consolePasswords');
+
+/** Where the saved console passwords live: REMORA_CONSOLE_FILE, else beside the servers file or the notification file, else nowhere. */
+function consolePasswordsFile(): string | null {
+	if (REMORA_CONSOLE_FILE) return REMORA_CONSOLE_FILE;
+	const beside = REMORA_SERVERS_FILE || REMORA_NOTIFY_FILE;
+	return beside ? join(dirname(resolve(beside)), 'console-passwords.json') : null;
+}
+
+/** The saved console passwords, or null when there is no place to keep them. */
+export function getConsolePasswords(): Promise<ConsolePasswords | null> {
+	const g = globalThis as typeof globalThis & { [CONSOLE_PASSWORDS_KEY]?: Promise<ConsolePasswords | null> };
+	g[CONSOLE_PASSWORDS_KEY] ??= (async () => {
+		const file = consolePasswordsFile();
+		if (!file) return null;
+		return ConsolePasswords.open(file, (m) => consoleLogger.error(m));
+	})();
+	return g[CONSOLE_PASSWORDS_KEY];
+}
+
 const CONSOLES_KEY = Symbol.for('remora.consoles');
 
 /**
@@ -578,7 +600,7 @@ export function getConsoles(): ConsoleSessions {
 			user: info.actor,
 			method: 'remora.console',
 			action: event === 'open' ? 'open console' : 'close console',
-			target: event === 'open' ? `open the console of virtual machine ${info.vmName}` : `close the console of virtual machine ${info.vmName} (${detail.reason ?? 'closed'}; ${kib(detail.down)} from the display, ${kib(detail.up)} to it)`,
+			target: event === 'open' ? `open the console of virtual machine ${info.vmName}${info.savedPassword ? ' (with its saved password)' : ''}` : `close the console of virtual machine ${info.vmName} (${detail.reason ?? 'closed'}; ${kib(detail.down)} from the display, ${kib(detail.up)} to it)`,
 			outcome: 'ok',
 			...(info.server === PRIMARY_ID ? {} : { server: info.server })
 		});

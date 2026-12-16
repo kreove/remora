@@ -9,7 +9,8 @@ import { json } from '@sveltejs/kit';
 import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import type { DatasetDetail } from '#lib/datasets.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
-import { getServices } from '#lib/server/instance.ts';
+import { currentServerId } from '#lib/server/context.ts';
+import { getConsolePasswords, getServices } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
 import { parseVmEditInput, runVmEdit, toEditState, toRawDevices, vmEditBlocked, type VmEditContext } from '#lib/server/vm-edit.ts';
 import { writeFailure } from '#lib/server/write-routes.ts';
@@ -27,7 +28,9 @@ export const GET: RequestHandler = async (event) => {
 	const vm = read.vms?.find((v) => v.id === id);
 	if (!vm) return json({ message: 'That virtual machine does not exist (any more).' }, { status: 404, headers: NO_STORE });
 	if (rows === null) return json({ message: 'TrueNAS did not give the devices of this virtual machine.' }, { status: 502, headers: NO_STORE });
-	return json(toEditState(vm, read.vms ?? [], toRawDevices(rows), read.host, nics, binds), { headers: NO_STORE });
+	const store = await getConsolePasswords();
+	const consolePassword = !store || store.problem ? 'unavailable' : store.has(currentServerId(), id) ? 'saved' : 'none';
+	return json(toEditState(vm, read.vms ?? [], toRawDevices(rows), read.host, nics, binds, consolePassword), { headers: NO_STORE });
 };
 
 export const POST: RequestHandler = async (event) => {
