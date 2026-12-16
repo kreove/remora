@@ -7,6 +7,7 @@
  * a console is opened, and the person is told. Every change is audited the way the other settings are (`requested` first, refused if the audit
  * log can't be written); the audit target names the virtual machine, never the password.
  */
+import { randomInt } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PRIMARY_ID } from '../servers.ts';
@@ -132,4 +133,16 @@ export class ConsolePasswords {
 		this.#chain = run.catch(() => {});
 		return run;
 	}
+}
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+/**
+ * A password Remora chooses for a display. VNC only looks at the first eight characters, so it is exactly eight, drawn from 55 letters and digits
+ * (no look-alikes) with the system's random number generator: about 46 bits, which is all a VNC password can hold.
+ */
+export function generateDisplayPassword(): string {
+	let out = '';
+	for (let i = 0; i < 8; i++) out += ALPHABET[randomInt(ALPHABET.length)];
+	return out;
 }

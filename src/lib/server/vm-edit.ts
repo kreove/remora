@@ -9,7 +9,9 @@
  *   device-remove  `vm.device.delete [deviceId, {force: false, raw_file: false, zvol: false}]` for a disk, NIC, CD-ROM or display of a stopped VM. With a typed volume name the volume is
  *                  then deleted through the existing, separately checked `pool.dataset.delete` (never `zvol: true`).
  * **Never** `vm.delete`, `vm.clone`, PCI, USB or raw-disk devices, a display's `wait` (the VM would not start until a client connected), a MAC address, boot order, `force`.
- * The display password is write-only: typed once, passed to `Writer.run` as `redact`, never stored, logged, audited or returned; the audit target names fields only.
+ * The display password is write-only: typed once, passed to `Writer.run` as `redact`, never logged, audited or returned; the audit target names fields only.
+ * `generatePassword: true` (instead of a typed `password`) lets Remora choose one: the route makes it (`generateDisplayPassword`), keeps it in the saved console passwords
+ * and sends it to TrueNAS, so nobody has to know it; it is refused on a running VM, where TrueNAS applies a new password only at the next start.
  */
 import { formatBytes } from '../format.ts';
 import { isProtectedDataset, type DatasetDetail } from '../datasets.ts';
@@ -48,13 +50,13 @@ export interface RawDevice {
 export type DeviceChange =
 	| { kind: 'NIC'; attach?: string; type?: (typeof VM_NIC_TYPES)[number] }
 	| { kind: 'CDROM'; path?: string }
-	| { kind: 'DISPLAY'; type?: DisplaySettings['type']; resolution?: DisplaySettings['resolution']; bind?: string; port?: number | null; web?: boolean; password?: string };
+	| { kind: 'DISPLAY'; type?: DisplaySettings['type']; resolution?: DisplaySettings['resolution']; bind?: string; port?: number | null; web?: boolean; password?: string; generatePassword?: true };
 
 export type DeviceAdd =
 	| { kind: 'DISK'; parent: string; name: string; size: number; bus: (typeof VM_DISK_BUSES)[number] }
 	| { kind: 'NIC'; attach: string; type: (typeof VM_NIC_TYPES)[number] }
 	| { kind: 'CDROM'; path: string }
-	| { kind: 'DISPLAY'; type: DisplaySettings['type']; resolution: DisplaySettings['resolution']; bind: string; port: number | null; web: boolean; password?: string };
+	| { kind: 'DISPLAY'; type: DisplaySettings['type']; resolution: DisplaySettings['resolution']; bind: string; port: number | null; web: boolean; password?: string; generatePassword?: true };
 
 export type VmEditInput =
 	| { action: 'vm-update'; id: number; changes: Partial<VmGeneral> }
@@ -110,7 +112,7 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 		case 'device-update': {
 			only(['deviceId', 'change']);
 			const deviceId = whole(probe.deviceId, 'Which device?');
-			const c0 = asObject(probe.change, ['kind', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password']);
+			const c0 = asObject(probe.change, ['kind', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword']);
 			const kind = oneOf(c0.kind, ['NIC', 'CDROM', 'DISPLAY'] as const, 'a device kind');
 			if (kind === 'NIC') {
 				const c = asObject(c0, ['kind', 'attach', 'type']);
@@ -120,7 +122,9 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 				const c = asObject(c0, ['kind', 'path']);
 				return { action, id, deviceId, change: { kind, ...(c.path !== undefined ? { path: str(c.path, 'The image path') } : {}) } };
 			}
-			const c = asObject(c0, ['kind', 'type', 'resolution', 'bind', 'port', 'web', 'password']);
+			const c = asObject(c0, ['kind', 'type', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword']);
+			if (c.generatePassword !== undefined && c.generatePassword !== true) throw new InputError('generatePassword can only be true.');
+			if (c.generatePassword && c.password !== undefined) throw new InputError('Type a password or let Remora choose one, not both.');
 			return {
 				action,
 				id,
@@ -132,13 +136,14 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 					...(c.bind !== undefined ? { bind: str(c.bind, 'The address') } : {}),
 					...(c.port !== undefined ? { port: portOf(c.port) } : {}),
 					...(c.web !== undefined ? { web: flag(c.web, 'Web access') } : {}),
-					...(c.password !== undefined ? { password: secret(c.password) } : {})
+					...(c.password !== undefined ? { password: secret(c.password) } : {}),
+					...(c.generatePassword ? { generatePassword: true as const } : {})
 				}
 			};
 		}
 		case 'device-add': {
 			only(['device']);
-			const d0 = asObject(probe.device, ['kind', 'parent', 'name', 'size', 'bus', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password']);
+			const d0 = asObject(probe.device, ['kind', 'parent', 'name', 'size', 'bus', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword']);
 			const kind = oneOf(d0.kind, ['DISK', 'NIC', 'CDROM', 'DISPLAY'] as const, 'a device kind');
 			if (kind === 'DISK') {
 				const d = asObject(d0, ['kind', 'parent', 'name', 'size', 'bus']);
@@ -154,7 +159,9 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 				const d = asObject(d0, ['kind', 'path']);
 				return { action, id, device: { kind, path: str(d.path, 'The image path') } };
 			}
-			const d = asObject(d0, ['kind', 'type', 'resolution', 'bind', 'port', 'web', 'password']);
+			const d = asObject(d0, ['kind', 'type', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword']);
+			if (d.generatePassword !== undefined && d.generatePassword !== true) throw new InputError('generatePassword can only be true.');
+			if (d.generatePassword && d.password !== undefined && d.password !== '') throw new InputError('Type a password or let Remora choose one, not both.');
 			return {
 				action,
 				id,
@@ -165,7 +172,8 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 					bind: str(d.bind, 'The address'),
 					port: d.port === undefined ? null : portOf(d.port),
 					web: d.web === undefined ? false : flag(d.web, 'Web access'),
-					...(d.password !== undefined && d.password !== '' ? { password: secret(d.password) } : {})
+					...(d.password !== undefined && d.password !== '' ? { password: secret(d.password) } : {}),
+					...(d.generatePassword ? { generatePassword: true as const } : {})
 				}
 			};
 		}
@@ -325,7 +333,8 @@ export function vmEditBlocked(input: VmEditInput, ctx: VmEditContext): string | 
 			const now = settingsOf(dev.attributes);
 			const next: DisplaySettings = { type: c.type ?? now.type, resolution: c.resolution ?? now.resolution, bind: c.bind ?? now.bind, port: c.port === undefined ? now.port : c.port, web: c.web ?? now.web };
 			const same = (Object.keys(next) as Array<keyof DisplaySettings>).every((k) => now[k] === next[k]);
-			if (same && c.password === undefined) return 'Nothing to change.';
+			if (same && c.password === undefined && !c.generatePassword) return 'Nothing to change.';
+			if (c.generatePassword && vm.state !== 'STOPPED') return 'Shut the virtual machine down first: TrueNAS applies a new display password only when the machine starts, so a password Remora chose now would not work until then.';
 			const problems = displayProblems(next, c.password ?? null);
 			if (problems[0]) return problems[0];
 			if (next.bind !== now.bind) {
@@ -356,7 +365,7 @@ export function vmEditBlocked(input: VmEditInput, ctx: VmEditContext): string | 
 			}
 			if (d.kind === 'CDROM') return isoPathProblem(d.path);
 			if (ctx.devices.some((x) => x.vm === vm.id && x.attributes.dtype === 'DISPLAY')) return 'This virtual machine has a display already. Change that one.';
-			if (!d.password) return 'TrueNAS needs a password on every display.';
+			if (!d.password && !d.generatePassword) return 'TrueNAS needs a password on every display.';
 			const problems = displayProblems({ type: d.type, resolution: d.resolution, bind: d.bind, port: d.port, web: d.web }, d.password ?? null);
 			if (problems[0]) return problems[0];
 			if (ctx.bindChoices === null) return 'The addresses TrueNAS offers could not be read.';
@@ -395,6 +404,21 @@ export interface VmEditResult {
 	volume?: { deleted: boolean; reason?: string };
 	/** The change only applies at the next start of a running VM. */
 	appliesAtNextStart: boolean;
+}
+
+/** What the display's password is to be: Remora's own choice (no one types it). */
+export const wantsGeneratedPassword = (input: VmEditInput): boolean =>
+	(input.action === 'device-update' && input.change.kind === 'DISPLAY' && input.change.generatePassword === true) || (input.action === 'device-add' && input.device.kind === 'DISPLAY' && input.device.generatePassword === true);
+
+/** The same request with the password Remora chose filled in (the flag stays, so the audit entry can say who chose it). */
+export function withPassword(input: VmEditInput, password: string): VmEditInput {
+	if (input.action === 'device-update' && input.change.kind === 'DISPLAY') {
+		return { ...input, change: { ...input.change, password } };
+	}
+	if (input.action === 'device-add' && input.device.kind === 'DISPLAY') {
+		return { ...input, device: { ...input.device, password } };
+	}
+	return input;
 }
 
 const KIND_WORD = { NIC: 'network card', CDROM: 'CD-ROM', DISPLAY: 'display', DISK: 'disk' } as const;
@@ -470,7 +494,7 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 				if (c.password !== undefined) {
 					attributes.password = c.password;
 					redact.push(c.password);
-					fields.push('password set');
+					fields.push(c.generatePassword ? 'password chosen by Remora' : 'password set');
 				}
 			}
 			await writer.run(actor, 'vm.device.update', [dev.id, { attributes }], `change the ${KIND_WORD[c.kind]} of virtual machine ${vm.name} (${fields.join(', ')})`, redact);
@@ -490,7 +514,7 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 					actor,
 					'vm.device.create',
 					[{ vm: vm.id, attributes: { dtype: 'DISPLAY', type: d.type, resolution: d.resolution, bind: d.bind, port: d.port, web: d.web, wait: false, ...(d.password ? { password: d.password } : {}) } }],
-					`add a ${d.type} display (${d.resolution}, listening on ${d.bind}${d.password ? ', with a password' : ''}) to virtual machine ${vm.name}`,
+					`add a ${d.type} display (${d.resolution}, listening on ${d.bind}${d.password ? (d.generatePassword ? ', with a password chosen by Remora' : ', with a password') : ''}) to virtual machine ${vm.name}`,
 					d.password ? [d.password] : []
 				);
 			}

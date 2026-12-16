@@ -107,7 +107,7 @@
 		port: '',
 		web: false,
 		password: '',
-		passwordMode: 'keep' as 'keep' | 'set',
+		passwordMode: 'keep' as 'keep' | 'generate' | 'set',
 		parent: '',
 		volName: '',
 		amount: '20',
@@ -125,13 +125,13 @@
 		message = null;
 		notice = null;
 		if (!st || !p) return;
-		const base = { password: '', passwordMode: 'keep' as const, confirm: '', deleteVolume: false, volumeTyped: '' };
+		const base = { password: '', passwordMode: 'keep' as 'keep' | 'generate' | 'set', confirm: '', deleteVolume: false, volumeTyped: '' };
 		if (p.kind === 'edit') {
 			const d = st.devices.find((x) => x.id === p.id);
 			if (!d) return;
 			f = { ...f, ...base, attach: d.attach ?? st.nics?.[0] ?? '', nicType: d.nicType ?? 'VIRTIO', path: d.path ?? '', dType: d.display?.type ?? 'VNC', resolution: d.display?.resolution ?? '1024x768', bind: d.display?.bind ?? '0.0.0.0', port: d.display?.port === null || d.display?.port === undefined ? '' : String(d.display.port), web: d.display?.web ?? false };
 		} else if (p.kind === 'add') {
-			f = { ...f, ...base, attach: st.nics?.[0] ?? '', nicType: 'VIRTIO', path: '', dType: 'VNC', resolution: '1024x768', bind: st.binds?.includes('0.0.0.0') ? '0.0.0.0' : (st.binds?.[0] ?? '0.0.0.0'), port: '', web: false, passwordMode: 'set', parent: '', volName: `${st.general.name}_disk${st.devices.filter((x) => x.kind === 'DISK').length + 1}`, amount: '20', unit: 'GiB', bus: 'VIRTIO' };
+			f = { ...f, ...base, attach: st.nics?.[0] ?? '', nicType: 'VIRTIO', path: '', dType: 'VNC', resolution: '1024x768', bind: st.binds?.includes('0.0.0.0') ? '0.0.0.0' : (st.binds?.[0] ?? '0.0.0.0'), port: '', web: false, passwordMode: (st.consolePassword === 'unavailable' ? 'set' : 'generate') as 'generate' | 'set', parent: '', volName: `${st.general.name}_disk${st.devices.filter((x) => x.kind === 'DISK').length + 1}`, amount: '20', unit: 'GiB', bus: 'VIRTIO' };
 			if (p.what === 'DISK' && !parents.length) void loadParents();
 		} else {
 			f = { ...f, ...base };
@@ -191,7 +191,7 @@
 		if (kind === 'NIC') return st.nics?.includes(f.attach) ? null : st.nics === null ? 'The network attachments could not be read.' : 'Pick what the network card attaches to.';
 		if (kind === 'CDROM') return isoPathProblem(f.path.trim());
 		if (kind === 'DISPLAY') {
-			const pw = p.kind === 'add' || f.passwordMode === 'set' ? f.password : null;
+			const pw = f.passwordMode === 'set' ? f.password : null;
 			const own = displayProblems({ type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum !== null && Number.isNaN(portNum) ? -1 : portNum, web: f.web }, pw);
 			if (own[0]) return own[0];
 			if (st.binds && !st.binds.includes(f.bind.trim())) return `${f.bind.trim()} is not one of the addresses TrueNAS offers.`;
@@ -209,7 +209,7 @@
 	});
 
 	// --- the console password Remora keeps for this machine ---
-	let rememberConsole = $state(false);
+	let rememberConsole = $state(true);
 	let consolePw = $state('');
 
 	async function setConsolePassword(password: string): Promise<boolean> {
@@ -234,6 +234,12 @@
 			notice = 'The console password is saved. The console opens without asking.';
 			await load();
 		}
+	}
+
+	async function generateConsolePassword() {
+		const d = st?.devices.find((x) => x.kind === 'DISPLAY');
+		if (!d || busy) return;
+		await send({ action: 'device-update', deviceId: d.id, change: { kind: 'DISPLAY', generatePassword: true } }, 'Remora chose a new display password, set it on the display and saved it. The console opens without asking.');
 	}
 
 	async function forgetConsolePassword() {
@@ -274,7 +280,8 @@
 					...(f.bind.trim() !== o.bind ? { bind: f.bind.trim() } : {}),
 					...(portNum !== o.port ? { port: portNum } : {}),
 					...(f.web !== o.web ? { web: f.web } : {}),
-					...(f.passwordMode === 'set' ? { password: f.password } : {})
+					...(f.passwordMode === 'set' ? { password: f.password } : {}),
+					...(f.passwordMode === 'generate' ? { generatePassword: true } : {})
 				};
 			}
 			const typed = f.passwordMode === 'set' && rememberConsole ? f.password : null;
@@ -292,8 +299,8 @@
 		if (p.what === 'DISK') device = { kind: 'DISK', parent: f.parent.trim(), name: f.volName.trim(), size: diskBytes, bus: f.bus };
 		else if (p.what === 'NIC') device = { kind: 'NIC', attach: f.attach, type: f.nicType };
 		else if (p.what === 'CDROM') device = { kind: 'CDROM', path: f.path.trim() };
-		else device = { kind: 'DISPLAY', type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum, web: f.web, password: f.password };
-		const typedAdd = p.what === 'DISPLAY' && rememberConsole ? f.password : null;
+		else device = { kind: 'DISPLAY', type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum, web: f.web, ...(f.passwordMode === 'generate' ? { generatePassword: true } : { password: f.password }) };
+		const typedAdd = p.what === 'DISPLAY' && f.passwordMode === 'set' && rememberConsole ? f.password : null;
 		const ok = await send({ action: 'device-add', device }, 'Device added.');
 		if (ok && typedAdd) {
 			if (await setConsolePassword(typedAdd)) {
@@ -365,12 +372,18 @@
 				{#if st.consolePassword === 'unavailable'}
 					<p class="muted small">This Remora has no place to keep a console password (it needs REMORA_CONSOLE_FILE or REMORA_SERVERS_FILE), so the console asks for it each time.</p>
 				{:else}
-					<p class="muted small">{st.consolePassword === 'saved' ? 'A password is saved: the console opens without asking, and Remora logs in to the display with it.' : 'None saved: the console asks for the display\'s password each time.'} It is kept in a file on Remora\'s own disk, not shown again, and never sent to your browser. Remora cannot check it against TrueNAS here: it is tried when the console opens. Saving it does not change the display\'s own password.</p>
+					<p class="muted small">{st.consolePassword === 'saved' ? 'A password is saved: the console opens without asking, and Remora logs in to the display with it.' : "None saved: the console asks for the display's password each time."} It is kept in a file on Remora's own disk, not shown again, and never sent to your browser. Remora cannot check it against TrueNAS here: it is tried when the console opens. Saving one here does not change the display's own password; the button below sets a new one on the display.</p>
 					<form class="pwrow" onsubmit={saveConsolePassword}>
 						<input type="password" bind:value={consolePw} autocomplete="new-password" aria-label="Console password to save" placeholder={st.consolePassword === 'saved' ? 'New password' : 'Display password'} />
 						<button type="submit" class="primary" disabled={busy || !consolePw}>{st.consolePassword === 'saved' ? 'Replace' : 'Save'}</button>
 						{#if st.consolePassword === 'saved'}<button type="button" onclick={forgetConsolePassword} disabled={busy}>Forget it</button>{/if}
 					</form>
+					{#if st.devices.some((d) => d.kind === 'DISPLAY')}
+						<div class="buttons">
+							<button type="button" onclick={generateConsolePassword} disabled={busy || st.state !== 'STOPPED'}>Let Remora choose a new one and set it on the display</button>
+						</div>
+						{#if st.state !== 'STOPPED'}<p class="muted small">Shut the machine down first: TrueNAS applies a new display password when the machine starts.</p>{/if}
+					{/if}
 				{/if}
 			</section>
 
@@ -489,15 +502,19 @@
 		<legend class="small">Password</legend>
 		{#if panel?.kind === 'edit'}
 			<label class="check small"><input type="radio" bind:group={f.passwordMode} value="keep" /> Keep the current password</label>
-			<label class="check small"><input type="radio" bind:group={f.passwordMode} value="set" /> Set a new password</label>
 		{:else}
 			<span class="muted small">TrueNAS needs a password on every display.</span>
 		{/if}
+		{#if st?.consolePassword !== 'unavailable'}
+			<label class="check small"><input type="radio" bind:group={f.passwordMode} value="generate" disabled={st?.state !== 'STOPPED'} /> Let Remora choose it (recommended)</label>
+			{#if f.passwordMode === 'generate'}<span class="muted small">Remora makes a random password, sets it on the display and keeps it, so the console opens without asking and nobody has to know it. {panel?.kind === 'edit' ? 'It takes effect when the machine next starts, so this is for a stopped machine.' : ''}</span>{/if}
+		{/if}
+		<label class="check small"><input type="radio" bind:group={f.passwordMode} value="set" /> {panel?.kind === 'edit' ? 'Set a new password myself' : 'I will type one'}</label>
 		{#if f.passwordMode === 'set'}
 			<input type="password" bind:value={f.password} autocomplete="new-password" aria-label="Display password" />
 			<span class="muted small">Sent once to TrueNAS and never logged or shown by Remora. A VNC client only checks the first 8 characters.</span>
 			{#if st?.consolePassword !== 'unavailable'}
-				<label class="check small"><input type="checkbox" bind:checked={rememberConsole} /> Also remember it for the console (Remora keeps it on its own disk and logs in with it)</label>
+				<label class="check small"><input type="checkbox" bind:checked={rememberConsole} /> Also remember it for the console, so it opens without asking (Remora keeps it on its own disk)</label>
 			{/if}
 		{/if}
 	</fieldset>

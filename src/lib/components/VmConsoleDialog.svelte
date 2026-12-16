@@ -21,7 +21,7 @@
 	let canSave = $state(false);
 	let savedUsed = $state(false);
 	let refused = $state(false);
-	let remember = $state(false);
+	let remember = $state(true);
 	let pendingPassword: string | null = null;
 	let busy = $state(false);
 

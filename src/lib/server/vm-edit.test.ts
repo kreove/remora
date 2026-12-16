@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setAuditSink } from './audit.ts';
-import { parseVmEditInput, runVmEdit, toEditDevice, toEditState, toRawDevices, vmEditBlocked, type RawDevice, type VmEditContext, type VmEditInput } from './vm-edit.ts';
+import { generateDisplayPassword } from './console-passwords.ts';
+import { parseVmEditInput, runVmEdit, toEditDevice, toEditState, toRawDevices, vmEditBlocked, wantsGeneratedPassword, withPassword, type RawDevice, type VmEditContext, type VmEditInput } from './vm-edit.ts';
 import { isReadMethod, isWriteMethod } from './truenas/allowlist.ts';
 import { TrueNASConnection, type Logger } from './truenas/connection.ts';
 import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
@@ -248,6 +249,14 @@ describe('against a fake TrueNAS', () => {
 		expect(audit.join('\n')).not.toMatch(/hunter2/);
 		expect(targets().join('\n')).toMatch(/change the display of virtual machine web \(address, password set\)/);
 	});
+	it('a password Remora chose is sent once, without the flag, and the audit says who chose it and never shows it', async () => {
+		await run({ action: 'device-update', id: 3, deviceId: 13, change: { kind: 'DISPLAY', generatePassword: true, password: 'Zx9kQm2P' } });
+		const attrs = (server.calls.find((c) => c.method === 'vm.device.update')!.params as [number, { attributes: Record<string, unknown> }])[1].attributes;
+		expect(attrs.password).toBe('Zx9kQm2P');
+		expect('generatePassword' in attrs).toBe(false);
+		expect(targets().join('\n')).toMatch(/\(password chosen by Remora\)/);
+		expect(audit.join('\n')).not.toMatch(/Zx9kQm2P/);
+	});
 	it('an unchanged password is left out (the stars the read key sees are never sent back)', async () => {
 		await run({ action: 'device-update', id: 3, deviceId: 13, change: { kind: 'DISPLAY', resolution: '1280x720' } });
 		const attrs = (server.calls.find((c) => c.method === 'vm.device.update')!.params as [number, { attributes: Record<string, unknown> }])[1].attributes;
@@ -302,5 +311,42 @@ describe('allowlist', () => {
 	});
 	it('MiB helper sanity', () => {
 		expect(2 * GIB / MIB).toBe(2048);
+	});
+});
+
+describe('a password Remora chooses', () => {
+	const add = (device: Record<string, unknown>, c = ctx()) => vmEditBlocked(parse({ action: 'device-add', device }), c);
+	it('is asked for with generatePassword, instead of a typed password, never both', () => {
+		expect(wantsGeneratedPassword(parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', generatePassword: true } }))).toBe(true);
+		expect(wantsGeneratedPassword(parse({ action: 'device-add', device: { kind: 'DISPLAY', type: 'VNC', bind: '0.0.0.0', generatePassword: true } }))).toBe(true);
+		expect(wantsGeneratedPassword(parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', web: false } }))).toBe(false);
+		expect(() => parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', generatePassword: true, password: 'abcdefgh' } })).toThrow(/not both/);
+		expect(() => parse({ action: 'device-add', device: { kind: 'DISPLAY', type: 'VNC', bind: '0.0.0.0', generatePassword: true, password: 'abcdefgh' } })).toThrow(/not both/);
+		expect(() => parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', generatePassword: false } })).toThrow(/only be true/);
+		expect(() => parse({ action: 'device-update', deviceId: 12, change: { kind: 'CDROM', generatePassword: true } })).toThrow();
+	});
+	it('a display can be added without a password when Remora chooses one, and is still refused without either', () => {
+		const noDisplay = ctx({ devices: [nic, cd, diskDev] });
+		expect(add({ kind: 'DISPLAY', type: 'VNC', bind: '0.0.0.0', generatePassword: true }, noDisplay)).toBeNull();
+		expect(add({ kind: 'DISPLAY', type: 'VNC', bind: '0.0.0.0' }, noDisplay)).toMatch(/needs a password/);
+	});
+	it('changing a display’s password this way is only for a stopped machine (TrueNAS applies it at the next start)', () => {
+		const upd = parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', generatePassword: true } });
+		expect(vmEditBlocked(upd, ctx())).toBeNull();
+		expect(vmEditBlocked(upd, ctx({ vms: [vm({ state: 'RUNNING' }), vm({ id: 4, name: 'other' })] }))).toMatch(/Shut the virtual machine down first/);
+	});
+	it('withPassword puts the password in and keeps the flag; the audit says Remora chose it and never shows it', async () => {
+		const input = withPassword(parse({ action: 'device-update', deviceId: 13, change: { kind: 'DISPLAY', generatePassword: true } }), 'Zx9kQm2P');
+		expect(input).toMatchObject({ change: { kind: 'DISPLAY', password: 'Zx9kQm2P', generatePassword: true } });
+		expect(withPassword(parse({ action: 'vm-update', changes: {} }), 'x')).toMatchObject({ action: 'vm-update' });
+	});
+	it('generateDisplayPassword is eight characters from the safe alphabet and differs each time', () => {
+		const seen = new Set<string>();
+		for (let i = 0; i < 50; i++) {
+			const p = generateDisplayPassword();
+			expect(p).toMatch(/^[A-HJ-NP-Za-km-z2-9]{8}$/);
+			seen.add(p);
+		}
+		expect(seen.size).toBeGreaterThan(45);
 	});
 });

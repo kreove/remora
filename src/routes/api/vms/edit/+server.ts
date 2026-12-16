@@ -10,9 +10,10 @@ import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
 import type { DatasetDetail } from '#lib/datasets.ts';
 import { UnknownDataset } from '#lib/server/hub.ts';
 import { currentServerId } from '#lib/server/context.ts';
+import { ConsolePasswordError, generateDisplayPassword } from '#lib/server/console-passwords.ts';
 import { getConsolePasswords, getServices } from '#lib/server/instance.ts';
 import { InputError } from '#lib/server/shares.ts';
-import { parseVmEditInput, runVmEdit, toEditState, toRawDevices, vmEditBlocked, type VmEditContext } from '#lib/server/vm-edit.ts';
+import { parseVmEditInput, runVmEdit, toEditState, toRawDevices, vmEditBlocked, wantsGeneratedPassword, withPassword, type VmEditContext } from '#lib/server/vm-edit.ts';
 import { writeFailure } from '#lib/server/write-routes.ts';
 import { zvolUsage, type ZvolContext } from '#lib/server/zvol-writes.ts';
 import type { RequestHandler } from './$types';
@@ -43,7 +44,10 @@ export const POST: RequestHandler = async (event) => {
 		} catch {
 			throw new InputError('The request body must be JSON.');
 		}
-		const input = parseVmEditInput(body);
+		let input = parseVmEditInput(body);
+		const generate = wantsGeneratedPassword(input);
+		const store = generate ? await getConsolePasswords() : null;
+		if (generate && (!store || store.problem)) return json({ message: 'Not done: this Remora has no place to keep a password it chooses (set REMORA_CONSOLE_FILE or REMORA_SERVERS_FILE). Type one instead.' }, { status: 409, headers: NO_STORE });
 		const detail = async (name: string): Promise<DatasetDetail | null> => {
 			try {
 				return await hub.datasetDetail(name);
@@ -78,11 +82,32 @@ export const POST: RequestHandler = async (event) => {
 		};
 		const blocked = vmEditBlocked(input, ctx);
 		if (blocked) return json({ message: `Not done: ${blocked}` }, { status: 409, headers: NO_STORE });
+		// A password Remora chose is kept first, so it can never be lost between TrueNAS taking it and Remora writing it down; if TrueNAS then refuses, the old state comes back.
+		const server = currentServerId();
+		const vmRow = read.vms?.find((v) => v.id === input.id);
+		let undo: (() => Promise<void>) | null = null;
+		if (generate && store && vmRow) {
+			const password = generateDisplayPassword();
+			const previous = store.secret(server, vmRow.id);
+			await store.save(actor, server, { id: vmRow.id, name: vmRow.name }, password);
+			undo = async () => {
+				if (previous) await store.save(actor, server, { id: vmRow.id, name: vmRow.name }, previous);
+				else await store.remove(actor, server, { id: vmRow.id, name: vmRow.name });
+			};
+			input = withPassword(input, password);
+		}
 		const readVolume = async (name: string): Promise<ZvolContext> => ({ parent: null, target: await detail(name), usage: await zvolUsage(name, hub) });
-		const result = await runVmEdit(writer, actor, input, { ...ctx, readVolume });
+		let result;
+		try {
+			result = await runVmEdit(writer, actor, input, { ...ctx, readVolume });
+		} catch (err) {
+			await undo?.().catch(() => {});
+			throw err;
+		}
 		if (device?.kind === 'DISK' || result.volume?.deleted) hub.datasetsChangedByWrite();
-		return json(result, { headers: NO_STORE });
+		return json({ ...result, ...(generate ? { passwordChosen: true } : {}) }, { headers: NO_STORE });
 	} catch (err) {
+		if (err instanceof ConsolePasswordError) return json({ message: err.message }, { status: 409, headers: NO_STORE });
 		return writeFailure(err);
 	}
 };
