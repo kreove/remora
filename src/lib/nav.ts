@@ -14,6 +14,7 @@ export type IconName =
 	| 'nvmeof'
 	| 's3'
 	| 'snapshots'
+	| 'replication'
 	| 'files'
 	| 'monitoring'
 	| 'alerts'
@@ -79,6 +80,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 			{ href: '/space', label: 'Space', icon: 'space' },
 			{ href: '/zfs', label: 'ZFS', icon: 'zfs' },
 			{ href: '/snapshots', label: 'Snapshots', icon: 'snapshots' },
+			{ href: '/replication', label: 'Replication', icon: 'replication' },
 			{ href: '/files', label: 'Files', icon: 'files', needs: 'files' }
 		]
 	},

@@ -1,0 +1,202 @@
+<script lang="ts">
+	import { invalidateAll } from '$app/navigation';
+	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
+	import { href } from '#lib/href.ts';
+	import { route } from '#lib/replication.ts';
+	import { taskStateTone } from '#lib/snapshots.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	const r = $derived(data.replication);
+	let loading = $state(false);
+	let open = $state<Record<number, boolean>>({});
+
+	async function refresh(): Promise<void> {
+		loading = true;
+		try {
+			await invalidateAll();
+		} finally {
+			loading = false;
+		}
+	}
+	// A run changes state on its own: look again every half minute while the page is open.
+	$effect(() => {
+		const t = setInterval(() => void invalidateAll(), 30_000);
+		return () => clearInterval(t);
+	});
+
+	const running = $derived(r?.tasks?.filter((t) => t.run !== null).length ?? 0);
+</script>
+
+<header class="page-head">
+	<div>
+		<h1>Replication</h1>
+		<p class="muted small">
+			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Read-only for now. The snapshots themselves are on the
+			<a href={href('/snapshots')}>Snapshots</a> page.
+		</p>
+	</div>
+	<div class="actions">
+		{#if r}<span class="muted small" title={formatDateTime(r.readAt)}>Read {formatRelative(r.readAt)}</span>{/if}
+		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
+	</div>
+</header>
+
+{#if data.problem}<p class="panel error" role="alert">Could not read the replication tasks: {data.problem}</p>{/if}
+
+{#if r}
+	{#each r.problems as p (p)}<p class="panel error" role="alert">{p}</p>{/each}
+	{#each r.notes as n (n.text)}<p class="panel note {n.tone}" role={n.tone === 'bad' ? 'alert' : 'status'}>{n.text}</p>{/each}
+
+	{#if r.tasks === null}
+		<p class="muted">The replication tasks could not be read.</p>
+	{:else if r.tasks.length === 0}
+		<section class="panel block">
+			<p class="muted">No replication task is set up on this server, so nothing is copied elsewhere. Snapshots on this server are the only copy of the data they hold.</p>
+		</section>
+	{:else}
+		<p class="muted small">
+			{r.tasks.length} task{r.tasks.length === 1 ? '' : 's'}{running ? `, ${running} running` : ''}{r.config?.maxParallel ? `; at most ${r.config.maxParallel} run at once` : ''}.
+		</p>
+		<section class="panel block" aria-label="Replication tasks">
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr><th></th><th>Name</th><th>Route</th><th>Runs</th><th>Last run</th></tr>
+					</thead>
+					<tbody>
+						{#each r.tasks as t (t.id)}
+							<tr class:off={!t.enabled}>
+								<td class="chev">
+									<button type="button" class="link" aria-expanded={!!open[t.id]} aria-label={`${open[t.id] ? 'Hide' : 'Show'} the details of ${t.name}`} onclick={() => (open[t.id] = !open[t.id])}>{open[t.id] ? '▾' : '▸'}</button>
+								</td>
+								<td>
+									<strong>{t.name}</strong>
+									<div class="muted small">{t.direction === 'PUSH' ? 'sends' : 'receives'} over {t.transport === 'LOCAL' ? 'this server' : t.transport}{t.enabled ? '' : ' · switched off'}</div>
+								</td>
+								<td class="mono small">{route(t)}</td>
+								<td class="small">{t.trigger}</td>
+								<td>
+									{#if t.run}
+										<span class="badge info">{t.run.state.toLowerCase()}{t.run.percent !== null ? ` ${Math.round(t.run.percent)}%` : ''}</span>
+									{:else}
+										<span class="badge {taskStateTone(t.state.state)}">{t.state.state.toLowerCase()}</span>
+									{/if}
+									{#if t.state.at !== null}<div class="muted small" title={formatDateTime(t.state.at)}>{formatRelative(t.state.at)}</div>{/if}
+								</td>
+							</tr>
+							{#if open[t.id]}
+								<tr class="detail">
+									<td></td>
+									<td colspan="4">
+										<dl>
+											{#if t.peer.host}<dt>Remote</dt><dd class="mono">{t.peer.username ? `${t.peer.username}@` : ''}{t.peer.host}{t.peer.port ? `:${t.peer.port}` : ''}{t.peer.credential ? ` (connection “${t.peer.credential}”)` : ''}</dd>{/if}
+											<dt>Sources</dt><dd class="mono small">{t.sourceDatasets.join(', ') || '–'}{t.recursive ? ' and everything below' : ''}</dd>
+											{#if t.exclude.length}<dt>Excluded</dt><dd class="mono small">{t.exclude.join(', ')}</dd>{/if}
+											<dt>Target</dt><dd class="mono small">{t.targetDataset || '–'}</dd>
+											<dt>Snapshots sent</dt>
+											<dd class="small">
+												{#if t.nameRegex}names matching <span class="mono">{t.nameRegex}</span>
+												{:else if t.namingSchemas.length}naming <span class="mono">{t.namingSchemas.join(', ')}</span>
+												{:else}all of them{/if}
+											</dd>
+											{#if t.snapshotTasks.length}
+												<dt>Bound to</dt>
+												<dd class="small">{t.snapshotTasks.map((s) => `${s.dataset}${s.enabled ? '' : ' (off)'}`).join(', ')}</dd>
+											{/if}
+											<dt>Old snapshots on the target</dt><dd class="small">{t.retention}</dd>
+											<dt>Options</dt>
+											<dd class="small">
+												{[
+													t.properties ? 'sends dataset properties' : '',
+													t.fullReplication ? 'full replication stream' : '',
+													`target read-only: ${t.readonly.toLowerCase()}`,
+													t.encrypted ? 'encrypted on the target' : '',
+													t.compression ? `${t.compression} compression` : '',
+													t.speedLimit ? `limited to ${formatBytes(t.speedLimit)}/s` : '',
+													t.holdPending ? 'holds snapshots it has not sent yet' : '',
+													t.allowFromScratch ? 'may start over from scratch' : '',
+													`${t.retries} retries`
+												].filter(Boolean).join(' · ')}
+											</dd>
+											{#if t.state.lastSnapshot}<dt>Last snapshot sent</dt><dd class="mono small">{t.state.lastSnapshot}</dd>{/if}
+											{#if t.state.error}<dt>Error</dt><dd class="small bad-text">{t.state.error}</dd>{/if}
+											{#if t.run?.description}<dt>Now</dt><dd class="small">{t.run.description}</dd>{/if}
+										</dl>
+									</td>
+								</tr>
+							{/if}
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	{/if}
+{/if}
+
+<style>
+	.page-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.8rem;
+	}
+	.page-head h1 {
+		margin: 0;
+	}
+	.page-head p {
+		margin: 0.2rem 0 0;
+		max-width: 68ch;
+	}
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	.small {
+		font-size: 0.8rem;
+	}
+	.note.warn {
+		border-left: 3px solid var(--warn, #b80);
+	}
+	.note.bad {
+		border-left: 3px solid var(--bad, #c00);
+	}
+	.table-wrap {
+		overflow-x: auto;
+	}
+	.chev {
+		width: 1.6rem;
+	}
+	.link {
+		background: none;
+		border: 0;
+		cursor: pointer;
+		padding: 0.1rem 0.3rem;
+		color: inherit;
+	}
+	tr.off td {
+		opacity: 0.65;
+	}
+	.detail td {
+		background: var(--surface-2, transparent);
+	}
+	dl {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 0.25rem 1.2rem;
+		margin: 0.4rem 0;
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd {
+		margin: 0;
+	}
+	.bad-text {
+		color: var(--bad, #c00);
+	}
+</style>

@@ -282,6 +282,21 @@ export function interfacesQuery(): Params<'interface.query'> {
 }
 
 /**
+ * The replication tasks, by field. **Never** `encryption_key`, `encryption_key_location`, `encryption_key_format`, `ssh_credentials` as a whole (its attributes hold the SSH key pair: only the
+ * connection's name, host, port and user name are asked for, by sub-key) or the job as a whole (its arguments): only its id, state, progress and start time.
+ */
+export const REPLICATION_FIELDS = [
+	'id', 'name', 'enabled', 'direction', 'transport', 'source_datasets', 'target_dataset', 'recursive', 'exclude', 'auto', 'schedule', 'restrict_schedule', 'only_matching_schedule',
+	'periodic_snapshot_tasks', 'naming_schema', 'also_include_naming_schema', 'name_regex', 'retention_policy', 'lifetime_value', 'lifetime_unit', 'properties', 'replicate', 'readonly',
+	'compression', 'speed_limit', 'retries', 'encryption', 'allow_from_scratch', 'hold_pending_snapshots', 'state', 'sudo',
+	'ssh_credentials.name', 'ssh_credentials.attributes.host', 'ssh_credentials.attributes.port', 'ssh_credentials.attributes.username',
+	'job.id', 'job.state', 'job.progress', 'job.time_started'
+] as const;
+export function replicationQuery(): Params<'replication.query'> {
+	return [[], { select: [...REPLICATION_FIELDS], order_by: ['name'] }];
+}
+
+/**
  * The virtual machines: everything but `devices` (the display device holds a password) and `command_line_args`, `uuid`. A VM's status comes inside the query.
  */
 export const VM_FIELDS = ['id', 'name', 'description', 'vcpus', 'cores', 'threads', 'memory', 'min_memory', 'autostart', 'bootloader', 'enable_secure_boot', 'trusted_platform_module', 'cpu_mode', 'cpu_model', 'machine_type', 'shutdown_timeout', 'display_available', 'status'] as const;

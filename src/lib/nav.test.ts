@@ -10,15 +10,15 @@ describe('buildNav', () => {
 		const g = buildNav({ filesEnabled: true, isAdmin: true, multiServer: true });
 		expect(g.map((x) => [x.id, x.label])).toEqual([['main', null], ['storage', 'Storage'], ['sharing', 'Sharing'], ['health', 'Health'], ['server', 'Server'], ['admin', 'Admin']]);
 		expect(g[0]!.items.map((i) => i.href)).toEqual(['/', '/fleet']);
-		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Snapshots', 'Files']);
+		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Snapshots', 'Replication', 'Files']);
 		expect(g[2]!.items.map((i) => i.label)).toEqual(['Shares', 'iSCSI', 'NVMe-oF', 'S3']);
 	});
 
 	it('shows every page exactly once', () => {
 		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(22);
-		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(21);
+		expect(all).toHaveLength(23);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(22);
 	});
 
 	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {

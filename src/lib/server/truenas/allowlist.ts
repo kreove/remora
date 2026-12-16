@@ -60,6 +60,11 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.registry.query',
 	'catalog.config',
 	// the System settings page: time zone, keyboard, web interface access, directory logins, NTP servers and the choices for them (no secrets in any of them)
+	// the Replication page (read-only first draft). `replication.query` is selected by field and **never** for `encryption_key`, `encryption_key_location`, `encryption_key_format`,
+	// `ssh_credentials` as a whole (it holds the SSH key pair) or the job's arguments; every write (`replication.create|update|delete|run|run_onetime|restore`, the keychain credential methods,
+	// `replication.config.update`) stays unlisted.
+	'replication.query',
+	'replication.config.config',
 	// the Virtual machines page (read-only first draft): the VMs, their devices and the host's capacity. `vm.query` is never asked for `devices` (a display device holds its password), and
 	// `vm.device.query` is selected by sub-key and never for `attributes.password`; `vm.get_display_devices`, `vm.get_console`, `vm.get_display_web_uri` and `vm.log_file_*` stay unlisted.
 	'vm.query',
