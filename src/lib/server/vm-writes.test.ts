@@ -102,6 +102,6 @@ describe('allowlist', () => {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['vm.suspend', 'vm.resume', 'vm.delete', 'vm.clone']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['vm.suspend', 'vm.resume', 'vm.clone']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });

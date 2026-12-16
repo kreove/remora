@@ -4,6 +4,7 @@
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
 	import VmConsoleDialog from '#lib/components/VmConsoleDialog.svelte';
 	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
+	import VmDeleteDialog from '#lib/components/VmDeleteDialog.svelte';
 	import IsoFolderDialog from '#lib/components/IsoFolderDialog.svelte';
 	import VmEditDialog from '#lib/components/VmEditDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
@@ -25,6 +26,7 @@
 	let isoSetup = $state(false);
 	let consoleOf = $state<{ id: number; name: string } | null>(null);
 	let editing = $state<{ id: number; name: string } | null>(null);
+	let deleting = $state<{ id: number; name: string } | null>(null);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
 	let typed = $state('');
 	let acting = $state(false);
@@ -81,7 +83,7 @@
 <header class="page-head">
 	<div>
 		<h1>Virtual machines</h1>
-		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can make a VM, and start, shut down, restart and power off one; changing or deleting one is done in TrueNAS.</p>
+		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can make, change and delete a VM (a stopped one), and start, shut down, restart and power off one.</p>
 	</div>
 	<div class="actions">
 		{#if v}<span class="muted small" title={formatDateTime(v.readAt)}>Read {formatRelative(v.readAt)}</span>{/if}
@@ -156,6 +158,7 @@
 											<button type="button" class="link" onclick={() => ((editing = { id: vm.id, name: vm.name }), (note = null))}>Edit…</button>
 											{#if vm.state === 'STOPPED'}
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
+												<button type="button" class="link" onclick={() => ((deleting = { id: vm.id, name: vm.name }), (note = null))}>Delete…</button>
 											{:else if vm.state === 'RUNNING'}
 												<button type="button" class="link" onclick={() => (consoleOf = { id: vm.id, name: vm.name })}>Console</button>
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
@@ -234,6 +237,20 @@
 			onclose={() => (editing = null)}
 			ondone={async (text) => {
 				editing = null;
+				note = { tone: 'ok', text };
+				await invalidateAll();
+			}}
+		/>
+	{/key}
+{/if}
+
+{#if deleting}
+	{#key deleting.id}
+		<VmDeleteDialog
+			vm={deleting}
+			onclose={() => (deleting = null)}
+			ondone={async (text) => {
+				deleting = null;
 				note = { tone: 'ok', text };
 				await invalidateAll();
 			}}

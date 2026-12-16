@@ -143,6 +143,8 @@ export interface ExtraMethods {
 	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };
 	'vm.restart': { params: [number]; result: number };
 	'vm.poweroff': { params: [number]; result: null };
+	// Deleting a VM (user's request 2026-12-17): never `zvols: true` or `force: true`.
+	'vm.delete': { params: [number, { zvols: false; force: false }]; result: boolean };
 	// Creating a VM (user's OK 2026-12-16): only these fields, then a disk (new volume), a NIC and a CD-ROM one call each. Never pinning, firmware files, command-line arguments, passthrough or a display password.
 	'vm.create': {
 		params: [

@@ -363,6 +363,8 @@ const WRITES = {
 	'vm.update': { job: false, action: 'change a virtual machine' },
 	'vm.device.update': { job: false, action: 'change a device of a virtual machine' },
 	'vm.device.delete': { job: false, action: 'remove a device from a virtual machine' },
+	// Deleting a VM (user's request 2026-12-17): `vm.delete` only ever as `[id, {zvols: false, force: false}]` (vm-delete.ts is the line; volumes go through the checked volume delete). `vm.clone` stays unlisted.
+	'vm.delete': { job: false, action: 'delete a virtual machine' },
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
 	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,

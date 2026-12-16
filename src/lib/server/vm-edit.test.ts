@@ -306,7 +306,7 @@ describe('against a fake TrueNAS', () => {
 describe('allowlist', () => {
 	it('update and the device calls are writes; delete, clone and the rest are not', () => {
 		for (const m of ['vm.update', 'vm.device.update', 'vm.device.delete']) expect(isWriteMethod(m), m).toBe(true);
-		for (const m of ['vm.delete', 'vm.clone', 'vm.suspend', 'vm.resume']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['vm.clone', 'vm.suspend', 'vm.resume']) expect(isWriteMethod(m), m).toBe(false);
 		expect(isReadMethod('vm.device.bind_choices')).toBe(true);
 	});
 	it('MiB helper sanity', () => {
