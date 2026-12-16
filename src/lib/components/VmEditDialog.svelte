@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
+	import IsoPicker from '#lib/components/IsoPicker.svelte';
 	import { GIB, isoPathProblem, MIB, MIN_VM_DISK, totalVcpus, VM_BOOTLOADERS, VM_DISK_BUSES, VM_NIC_TYPES } from '#lib/vm-create.ts';
 	import {
 		DISPLAY_RESOLUTIONS,
@@ -419,7 +420,7 @@
 											<label>Card <select bind:value={f.nicType}>{#each VM_NIC_TYPES as t (t)}<option value={t}>{t === 'VIRTIO' ? 'VirtIO (fast)' : 'Intel E1000'}</option>{/each}</select></label>
 										</div>
 									{:else if d.kind === 'CDROM'}
-										<label>Path of the .iso file <input type="text" bind:value={f.path} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" /></label>
+										<IsoPicker bind:path={f.path} />
 									{:else if d.kind === 'DISPLAY'}
 										{@render displayFields()}
 									{/if}
@@ -464,7 +465,7 @@
 								<label>Card <select bind:value={f.nicType}>{#each VM_NIC_TYPES as t (t)}<option value={t}>{t === 'VIRTIO' ? 'VirtIO (fast)' : 'Intel E1000'}</option>{/each}</select></label>
 							</div>
 						{:else if panel.what === 'CDROM'}
-							<label>Path of the .iso file <input type="text" bind:value={f.path} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" /></label>
+							<IsoPicker bind:path={f.path} />
 						{:else}
 							{@render displayFields()}
 						{/if}

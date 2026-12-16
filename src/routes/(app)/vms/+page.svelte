@@ -4,6 +4,7 @@
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
 	import VmConsoleDialog from '#lib/components/VmConsoleDialog.svelte';
 	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
+	import IsoFolderDialog from '#lib/components/IsoFolderDialog.svelte';
 	import VmEditDialog from '#lib/components/VmEditDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -21,6 +22,7 @@
 	// Start, stop, restart, power off: one VM at a time, after a confirmation (the VM's name typed for everything but a start). The server reads the state again.
 	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
 	let creating = $state(false);
+	let isoSetup = $state(false);
 	let consoleOf = $state<{ id: number; name: string } | null>(null);
 	let editing = $state<{ id: number; name: string } | null>(null);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
@@ -84,6 +86,7 @@
 	<div class="actions">
 		{#if v}<span class="muted small" title={formatDateTime(v.readAt)}>Read {formatRelative(v.readAt)}</span>{/if}
 		{#if canWrite}<button type="button" class="primary" onclick={() => ((creating = true), (note = null))}>New virtual machine…</button>{/if}
+		{#if canWrite}<button type="button" onclick={() => ((isoSetup = true), (note = null))}>ISO folder…</button>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
@@ -236,6 +239,16 @@
 			}}
 		/>
 	{/key}
+{/if}
+
+{#if isoSetup}
+	<IsoFolderDialog
+		onclose={() => (isoSetup = false)}
+		ondone={(folder) => {
+			isoSetup = false;
+			note = { tone: 'ok', text: folder ? `The ISO folder is ${folder}. A CD-ROM can now be picked from the images in it.` : 'No ISO folder is used now.' };
+		}}
+	/>
 {/if}
 
 {#if creating}

@@ -125,6 +125,8 @@ import { toS3, toS3Choices } from './s3.ts';
 import type { S3Choices, S3Response } from '../s3.ts';
 import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
+import { isoOptions, joinIsos, subfolderLimit, toIsoRead } from './iso-list.ts';
+import type { IsoFile } from '../iso-folder.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { AppsSettingsResponse } from '../apps-settings.ts';
 import type { SysSettingsResponse } from '../sys-settings.ts';
@@ -1030,6 +1032,21 @@ export class Hub {
 	async listFolders(path: string): Promise<BrowseResponse> {
 		const rows = await rpc(this.#requireClient(), 'filesystem.listdir', [path, folderFilters(), folderOptions()] as never);
 		return toBrowse(path, rows);
+	}
+
+	/** The .iso files of the chosen folder and of its direct sub-folders, read fresh. The caller has checked the folder (`isoFolderProblem`). */
+	async listIsos(folder: string): Promise<{ isos: IsoFile[]; truncated: boolean }> {
+		const client = this.#requireClient();
+		const first = toIsoRead(folder, '', await rpc(client, 'filesystem.listdir', [folder, [], isoOptions()] as never));
+		const parts: IsoFile[][] = [first.files];
+		for (const sub of first.folders.slice(0, subfolderLimit)) {
+			try {
+				parts.push(toIsoRead(`${folder}/${sub}`, sub, await rpc(client, 'filesystem.listdir', [`${folder}/${sub}`, [], isoOptions()] as never)).files);
+			} catch {
+				// a sub-folder that can't be read (permissions) is left out
+			}
+		}
+		return joinIsos(parts);
 	}
 
 	/** The zvols that can become an extent and the addresses a portal may listen on, read fresh (the forms and the checks before a change use them). */

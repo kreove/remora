@@ -4,6 +4,7 @@
 	import { draftProblems, GIB, isoPathProblem, MIB, MIN_VM_DISK, totalVcpus, VM_BOOTLOADERS, VM_DISK_BUSES, VM_NIC_TYPES, type VmBootloader, type VmCreateDraft, type VmDiskBus, type VmNicType } from '#lib/vm-create.ts';
 	import { joinVolumeSize, ZVOL_UNITS, zvolFitProblem, type ZvolUnit } from '#lib/zvol.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
+	import IsoPicker from '#lib/components/IsoPicker.svelte';
 	import { DISPLAY_RESOLUTIONS, displayProblems, type DisplayResolution } from '#lib/vm-edit.ts';
 
 	interface Props {
@@ -327,11 +328,7 @@
 		<fieldset>
 			<legend><label class="check"><input type="checkbox" bind:checked={withIso} /> An installation image (CD-ROM)</label></legend>
 			{#if withIso}
-				<label>
-					Path of the .iso file
-					<input type="text" bind:value={isoPath} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" />
-				</label>
-				{#if isoPath && isoPathProblem(isoPath.trim())}<p class="muted small">{isoPathProblem(isoPath.trim())}</p>{/if}
+				<IsoPicker bind:path={isoPath} />
 			{/if}
 		</fieldset>
 
