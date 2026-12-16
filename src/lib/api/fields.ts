@@ -211,7 +211,8 @@ export const S3_KEY_FIELDS = ['id', 'name', 'username', 'access_key', 'enabled',
 
 /**
  * NVMe-oF hosts. **Never `dhchap_key` or `dhchap_ctrl_key`** (the DH-HMAC-CHAP secrets, which TrueNAS returns in clear) and not the hash and group either: Remora has no use
- * for them. `nvmet.host_subsys.query` embeds the whole host object, so it is only asked for the ids (NVME_LINK_FIELDS).
+ * for them. `nvmet.host_subsys.query` embeds the whole host object, so it is asked for one host at a time (filter `host.id`) and only for the subsystem's id (NVME_LINK_FIELDS).
+ * **Selecting `host.id` makes TrueNAS 27 fail with a bare `'dhchap_dhgroup'` as soon as a link exists (seen on file02, 2026-12-16)**; filtering by it works.
  */
 export const NVME_HOST_FIELDS = ['id', 'hostnqn'] as const;
-export const NVME_LINK_FIELDS = ['id', 'host.id', 'subsys.id'] as const;
+export const NVME_LINK_FIELDS = ['id', 'subsys.id'] as const;

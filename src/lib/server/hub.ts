@@ -735,7 +735,7 @@ export class Hub {
 				return null;
 			}
 		};
-		const [service, global, subsystems, namespaces, ports, hosts, portLinks, hostLinks, sessions] = await Promise.all([
+		const [service, global, subsystems, namespaces, ports, hosts, portLinks, sessions] = await Promise.all([
 			optional('Service', rpc(client, 'service.query', serviceStateQuery('nvmet'))),
 			optional('Settings', rpc(client, 'nvmet.global.config', nvmeConfigQuery())),
 			optional('Subsystems', rpc(client, 'nvmet.subsys.query', nvmeSubsysQuery())),
@@ -743,9 +743,18 @@ export class Hub {
 			optional('Ports', rpc(client, 'nvmet.port.query', nvmePortsQuery())),
 			optional('Hosts', rpc(client, 'nvmet.host.query', nvmeHostsQuery())),
 			optional('Port links', rpc(client, 'nvmet.port_subsys.query', nvmePortLinksQuery())),
-			optional('Host links', rpc(client, 'nvmet.host_subsys.query', nvmeHostLinksQuery())),
 			optional('Sessions', rpc(client, 'nvmet.global.sessions', nvmeSessionsQuery()))
 		]);
+		// a host's links one host at a time: asking for them all makes TrueNAS return the hosts' keys or fail (see nvmeHostLinksQuery)
+		const hostIds = (Array.isArray(hosts) ? hosts : []).map((h) => (h as { id?: unknown }).id).filter((n): n is number => typeof n === 'number');
+		let hostLinks: unknown[] | null = null;
+		if (hosts !== null) {
+			if (hostIds.length > 200) problems.push('Host links: more than 200 hosts, the links are not read');
+			else {
+				const perHost = await Promise.all(hostIds.map(async (hostId) => ((((await optional('Host links', rpc(client, 'nvmet.host_subsys.query', nvmeHostLinksQuery(hostId))))) ?? []) as unknown[]).map((row) => ({ ...(row as object), host: hostId }))));
+				hostLinks = perHost.flat();
+			}
+		}
 		return toNvme({ service: toNvmeService(service), global, subsystems, namespaces, ports, hosts, portLinks, hostLinks, sessions, problems, now: Date.now() });
 	}
 

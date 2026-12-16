@@ -69,8 +69,13 @@ describe('no secret can come out', () => {
 	it('never asks for the DH-HMAC-CHAP keys', () => {
 		expect([...NVME_HOST_FIELDS, ...NVME_LINK_FIELDS].join(' ')).not.toMatch(/dhchap|key/);
 		expect(JSON.stringify(nvmeHostsQuery())).not.toMatch(/dhchap/);
-		expect(JSON.stringify(nvmeHostLinksQuery())).not.toMatch(/dhchap/);
+		expect(JSON.stringify(nvmeHostLinksQuery(1))).not.toMatch(/dhchap/);
 		expect(NVME_HOST_FIELDS).toEqual(['id', 'hostnqn']);
+	});
+
+	it('asks for the links of one host at a time, never by selecting host.id (TrueNAS 27 fails on it once a link exists)', () => {
+		expect(nvmeHostLinksQuery(7)).toEqual([[['host.id', '=', 7]], { select: ['id', 'subsys.id'], order_by: ['id'] }]);
+		expect(NVME_LINK_FIELDS.join(' ')).not.toContain('host');
 	});
 
 	it('drops any key TrueNAS might send anyway', () => {

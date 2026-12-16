@@ -373,8 +373,11 @@ export const nvmePortsQuery = (): Params<'nvmet.port.query'> => [[], { order_by:
 export const nvmeHostsQuery = (): Params<'nvmet.host.query'> => [[], { select: [...NVME_HOST_FIELDS], order_by: ['id'] }];
 /** A port's link to a subsystem carries no secret. */
 export const nvmePortLinksQuery = (): Params<'nvmet.port_subsys.query'> => [[], { order_by: ['id'] }];
-/** The host's link embeds the whole host (with its keys), so only the ids are asked for (see NVME_LINK_FIELDS). */
-export const nvmeHostLinksQuery = (): Params<'nvmet.host_subsys.query'> => [[], { select: [...NVME_LINK_FIELDS], order_by: ['id'] }];
+/**
+ * The host's link embeds the whole host (with its keys), so it is asked for one host at a time and only for the subsystem's id (see NVME_LINK_FIELDS):
+ * the host is the one filtered on. Selecting `host.id` fails on TrueNAS 27 once a link exists.
+ */
+export const nvmeHostLinksQuery = (hostId: number): Params<'nvmet.host_subsys.query'> => [[['host.id', '=', hostId]], { select: [...NVME_LINK_FIELDS], order_by: ['id'] }];
 export const nvmeAddressChoicesQuery = (): Params<'nvmet.port.transport_address_choices'> => ['TCP'];
 
 /** The S3 page: the service's settings, the buckets and the access keys (never a secret), and the addresses a listener may use. */
