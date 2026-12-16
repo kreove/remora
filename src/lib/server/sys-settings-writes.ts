@@ -226,6 +226,18 @@ export function sysBlocked(input: SysInput, state: SysState): string | null {
 
 const target = (what: string, server: string) => `${what} on ${server}`;
 
+/** TrueNAS checks that a time server answers and says to "check Force": Remora never sends that, so say what it means here. */
+async function ntpCall<T>(call: () => Promise<T>, address: string): Promise<T> {
+	try {
+		return await call();
+	} catch (err) {
+		if (err instanceof TrueNASError && /could not be reached/i.test(err.message)) {
+			throw new Error(`TrueNAS could not reach ${address}, so nothing was saved. Check the address, and that this server can reach it (DNS and the firewall).`);
+		}
+		throw err;
+	}
+}
+
 export async function runSimple(writer: Writer, actor: Actor, input: Exclude<SysInput, { action: 'web-access' }>, state: SysState, server: string): Promise<void> {
 	const g = state.settings.general;
 	switch (input.action) {
@@ -240,14 +252,14 @@ export async function runSimple(writer: Writer, actor: Actor, input: Exclude<Sys
 		case 'switches': {
 			const p: GeneralUpdateParam = {};
 			const fields: string[] = [];
-			if (input.usageCollection !== undefined && input.usageCollection !== g!.usageCollection) (p.usage_collection = input.usageCollection), fields.push(`usage data ${input.usageCollection ? 'on' : 'off'}`);
-			if (input.dsAuth !== undefined && input.dsAuth !== g!.dsAuth) (p.ds_auth = input.dsAuth), fields.push(`directory logins ${input.dsAuth ? 'on' : 'off'}`);
-			await writer.run(actor, 'system.general.update', [p], target(`set ${fields.join(' and ')}`, server));
+			if (input.usageCollection !== undefined && input.usageCollection !== g!.usageCollection) (p.usage_collection = input.usageCollection), fields.push(`switch ${input.usageCollection ? 'on' : 'off'} usage data`);
+			if (input.dsAuth !== undefined && input.dsAuth !== g!.dsAuth) (p.ds_auth = input.dsAuth), fields.push(`switch ${input.dsAuth ? 'on' : 'off'} directory logins`);
+			await writer.run(actor, 'system.general.update', [p], target(fields.join(' and '), server));
 			return;
 		}
 		case 'ntp-create': {
 			const p: NtpParam & { address: string } = { address: input.address, burst: input.burst, iburst: input.iburst, prefer: input.prefer, minpoll: input.minpoll, maxpoll: input.maxpoll, nts: input.nts };
-			await writer.run(actor, 'system.ntpserver.create', [p], target(`add NTP server ${input.address}`, server));
+			await ntpCall(() => writer.run(actor, 'system.ntpserver.create', [p], target(`add NTP server ${input.address}`, server)), input.address);
 			return;
 		}
 		case 'ntp-update': {
@@ -255,7 +267,7 @@ export async function runSimple(writer: Writer, actor: Actor, input: Exclude<Sys
 			const p: NtpParam = {};
 			const fields = ntpChanged(ntpDraftOf(was), { ...ntpDraftOf(was), ...input.changes });
 			for (const f of fields) (p as Record<string, unknown>)[f] = input.changes[f];
-			await writer.run(actor, 'system.ntpserver.update', [input.id, p], target(`change NTP server ${was.address}: ${fields.join(', ')}`, server));
+			await ntpCall(() => writer.run(actor, 'system.ntpserver.update', [input.id, p], target(`change NTP server ${was.address}: ${fields.join(', ')}`, server)), input.changes.address ?? was.address);
 			return;
 		}
 		case 'ntp-delete': {
@@ -334,7 +346,7 @@ export async function runWebAccess(writer: Writer, actor: Actor, input: Extract<
 	};
 	// 1. apply with the roll-back timer (the connection may drop while the interface restarts)
 	try {
-		await writer.run(actor, 'system.general.update', [p], target(`change the web interface access (${changed.join(', ')}; restarts in ${timing.restartDelaySeconds} seconds, ${undoAt})`, server));
+		await writer.run(actor, 'system.general.update', [p], target(`change the web interface access (${changed.join(', ')}; it restarts in ${timing.restartDelaySeconds} seconds and is undone after ${timing.rollbackSeconds} seconds unless confirmed)`, server));
 	} catch (err) {
 		if (err instanceof TrueNASError) throw new Error(`TrueNAS did not apply the change: ${err.reason ?? err.message}. Nothing is changed.`);
 		if (!transportError(err)) throw err;

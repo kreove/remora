@@ -430,7 +430,7 @@
 			<form onsubmit={saveSwitches} class="form">
 				<fieldset disabled={!canWrite || swBusy}>
 					<label class="check"><input type="checkbox" bind:checked={usage} /><span>Send anonymous usage statistics to iXsystems{#if g.usageCollection === null} <span class="muted small">(never chosen on this server)</span>{/if}</span></label>
-					<label class="check"><input type="checkbox" bind:checked={dsAuth} /><span>Let directory users sign in to TrueNAS and its API (directory logins)</span></label>
+					<label class="check"><input type="checkbox" bind:checked={dsAuth} /><span>Let directory users sign in to TrueNAS and its API (directory logins; TrueNAS asks for an Enterprise licence for this)</span></label>
 					{#if dsOff}
 						<label class="check warn"><input type="checkbox" bind:checked={acceptDs} /><span>Directory users that hold privileges can no longer sign in to TrueNAS or use its API.</span></label>
 					{/if}

@@ -198,3 +198,21 @@ describe('allowlist', () => {
 		}
 	});
 });
+
+describe('NTP reachability message', () => {
+	it('does not tell the person to tick a Force box that Remora never sends', async () => {
+		const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+		const server = await FakeTrueNAS.start();
+		server.apiKey = 'k';
+		server.handlers.set('system.ntpserver.create', () => { throw new Error('[EINVAL] ntpserver_create.address: Server could not be reached. Check "Force" to continue regardless.'); });
+		const conn = new TrueNASConnection({ url: server.url, apiKey: 'k', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
+		conn.start();
+		await conn.waitUntilReady(2000);
+		const w = new Writer({ client: conn, authConfigured: true });
+		setAuditSink(() => {});
+		await expect(runSimple(w, { id: 'a', name: 'K' }, { action: 'ntp-create', address: 'nope.example', burst: false, iburst: true, prefer: false, minpoll: 6, maxpoll: 10, nts: false, acceptNts: false }, state(), 'nas')).rejects.toThrow(/could not reach nope.example.*nothing was saved/);
+		await conn.stop();
+		await server.close();
+		setAuditSink((l) => console.log(l));
+	});
+});
