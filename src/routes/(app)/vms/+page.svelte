@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
+	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -17,6 +18,7 @@
 
 	// Start, stop, restart, power off: one VM at a time, after a confirmation (the VM's name typed for everything but a start). The server reads the state again.
 	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
+	let creating = $state(false);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
 	let typed = $state('');
 	let acting = $state(false);
@@ -73,10 +75,11 @@
 <header class="page-head">
 	<div>
 		<h1>Virtual machines</h1>
-		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can start, shut down, restart and power off a VM; making or changing one is done in TrueNAS.</p>
+		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can make a VM, and start, shut down, restart and power off one; changing or deleting one is done in TrueNAS.</p>
 	</div>
 	<div class="actions">
 		{#if v}<span class="muted small" title={formatDateTime(v.readAt)}>Read {formatRelative(v.readAt)}</span>{/if}
+		{#if canWrite}<button type="button" class="primary" onclick={() => ((creating = true), (note = null))}>New virtual machine…</button>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
@@ -203,6 +206,17 @@
 	{/if}
 {/if}
 
+{#if creating}
+	<VmCreateDialog
+		onclose={() => (creating = false)}
+		ondone={async (made) => {
+			creating = false;
+			note = { tone: 'ok', text: `${made} was made. It is not started yet.` };
+			await invalidateAll();
+		}}
+	/>
+{/if}
+
 <style>
 	.page-head {
 		display: flex;
@@ -279,6 +293,7 @@
 		display: flex;
 		gap: 0.5rem;
 	}
+	.page-head .primary,
 	.ask .primary {
 		background: var(--accent);
 		border-color: var(--accent);

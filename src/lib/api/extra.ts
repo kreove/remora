@@ -143,6 +143,40 @@ export interface ExtraMethods {
 	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };
 	'vm.restart': { params: [number]; result: number };
 	'vm.poweroff': { params: [number]; result: null };
+	// Creating a VM (user's OK 2026-12-16): only these fields, then a disk (new volume), a NIC and a CD-ROM one call each. Never pinning, firmware files, command-line arguments, passthrough or a display password.
+	'vm.create': {
+		params: [
+			{
+				name: string;
+				description: string;
+				vcpus: number;
+				cores: number;
+				threads: number;
+				memory: number;
+				bootloader: 'UEFI' | 'UEFI_CSM';
+				enable_secure_boot: boolean;
+				trusted_platform_module: boolean;
+				cpu_mode: 'HOST-MODEL' | 'CUSTOM';
+				time: 'LOCAL' | 'UTC';
+				autostart: boolean;
+				shutdown_timeout: number;
+				ensure_display_device: true;
+			}
+		];
+		result: { id: number; name: string };
+	};
+	'vm.device.create': {
+		params: [
+			{
+				vm: number;
+				attributes:
+					| { dtype: 'DISK'; type: 'VIRTIO' | 'AHCI'; create_zvol: true; zvol_name: string; zvol_volsize: number }
+					| { dtype: 'NIC'; type: 'VIRTIO' | 'E1000'; nic_attach: string }
+					| { dtype: 'CDROM'; path: string };
+			}
+		];
+		result: { id: number };
+	};
 	'docker.update': { params: [DockerUpdateParam]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };

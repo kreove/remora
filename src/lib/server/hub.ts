@@ -72,6 +72,7 @@ import {
 	rsyncQuery,
 	vmDevicesQuery,
 	vmsQuery,
+	vmNicChoicesQuery,
 	appRegistriesQuery,
 	staticRoutesQuery,
 	iscsiAuthQuery,
@@ -786,6 +787,12 @@ export class Hub {
 	}
 
 	/** The Virtual machines page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
+	/** The names a VM's network card may attach to (host bridges, then interfaces for a MACVLAN), read fresh. Throws when TrueNAS can't say. */
+	async vmNicChoices(): Promise<string[]> {
+		const c = await rpc(this.#requireClient(), 'vm.device.nic_attach_choices', vmNicChoicesQuery());
+		return [...new Set([...(c.BRIDGE ?? []), ...(c.MACVLAN ?? [])])];
+	}
+
 	async vms(): Promise<VmsResponse> {
 		const client = this.#requireClient();
 		const problems: string[] = [];

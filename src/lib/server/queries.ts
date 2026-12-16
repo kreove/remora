@@ -337,6 +337,9 @@ export function replicationQuery(): Params<'replication.query'> {
  * The virtual machines: everything but `devices` (the display device holds a password) and `command_line_args`, `uuid`. A VM's status comes inside the query.
  */
 export const VM_FIELDS = ['id', 'name', 'description', 'vcpus', 'cores', 'threads', 'memory', 'min_memory', 'autostart', 'bootloader', 'enable_secure_boot', 'trusted_platform_module', 'cpu_mode', 'cpu_model', 'machine_type', 'shutdown_timeout', 'display_available', 'status'] as const;
+/** The host bridges and interfaces a VM's network card may attach to. */
+export const vmNicChoicesQuery = (): Params<'vm.device.nic_attach_choices'> => [];
+
 export function vmsQuery(): Params<'vm.query'> {
 	return [[], { select: [...VM_FIELDS], order_by: ['name'] }];
 }

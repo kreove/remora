@@ -80,6 +80,7 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'vm.get_available_memory',
 	'vm.get_memory_usage',
 	'vm.maximum_supported_vcpus',
+	'vm.device.nic_attach_choices',
 	'system.general.config',
 	'system.general.timezone_choices',
 	'system.general.kbdmap_choices',
@@ -353,6 +354,9 @@ const WRITES = {
 	'vm.stop': { job: true, action: 'stop a virtual machine' },
 	'vm.restart': { job: true, action: 'restart a virtual machine' },
 	'vm.poweroff': { job: false, action: 'power off a virtual machine' },
+	// Creating a VM (user's OK 2026-12-16): vm.create and three kinds of device. Roles VM_WRITE and VM_DEVICE_WRITE also allow update, delete, clone, PCI/USB/RAW devices: none listed (vm-create.ts is the line).
+	'vm.create': { job: false, action: 'create a virtual machine' },
+	'vm.device.create': { job: false, action: 'add a device to a virtual machine' },
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
 	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,
