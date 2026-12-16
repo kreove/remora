@@ -7,6 +7,7 @@
 	import ReplicateDialog from '#lib/components/ReplicateDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -14,6 +15,33 @@
 	const viewer = getViewer();
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 	let replicating = $state(false);
+
+	// Run now, switch on, switch off: one task at a time, after a confirmation. The server reads the task again and refuses what no longer fits.
+	type Ask = { id: number; name: string; action: 'replication-run' | 'replication-enable' | 'replication-disable' };
+	let ask = $state<Ask | null>(null);
+	let acting = $state(false);
+	let actionNote = $state<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+	const ASK_TEXT = {
+		'replication-run': (n: string) => `Run ${n} now?`,
+		'replication-enable': (n: string) => `Switch ${n} on?`,
+		'replication-disable': (n: string) => `Switch ${n} off? It then no longer runs by itself.`
+	};
+
+	async function act() {
+		if (!ask) return;
+		acting = true;
+		actionNote = null;
+		const result = await postJson<{ jobId: number | null }>('/api/replication', { action: ask.action, id: ask.id });
+		acting = false;
+		const was = ask;
+		ask = null;
+		if (!result.ok) {
+			actionNote = { tone: 'bad', text: result.message };
+			return;
+		}
+		actionNote = { tone: 'ok', text: was.action === 'replication-run' ? `Started ${was.name}.` : `${was.name} is switched ${was.action === 'replication-enable' ? 'on' : 'off'}.` };
+		await invalidateAll();
+	}
 	const r = $derived(data.replication);
 	let loading = $state(false);
 	let open = $state<Record<number, boolean>>({});
@@ -39,7 +67,7 @@
 	<div>
 		<h1>Replication</h1>
 		<p class="muted small">
-			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Admins can set up a push to another server Remora knows; other changes are made in TrueNAS. The snapshots themselves are on the
+			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Admins can set up a push to another server Remora knows, run a task now and switch it on or off; other changes are made in TrueNAS. The snapshots themselves are on the
 			<a href={href('/snapshots')}>Snapshots</a> page.
 		</p>
 	</div>
@@ -61,6 +89,8 @@
 		}}
 	/>
 {/if}
+
+{#if actionNote}<p class="panel note {actionNote.tone === 'bad' ? 'bad' : 'ok'}" role={actionNote.tone === 'bad' ? 'alert' : 'status'}>{actionNote.text}</p>{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the replication tasks: {data.problem}</p>{/if}
 
@@ -93,6 +123,24 @@
 								<td>
 									<strong>{t.name}</strong>
 									<div class="muted small">{t.direction === 'PUSH' ? 'sends' : 'receives'} over {t.transport === 'LOCAL' ? 'this server' : t.transport}{t.enabled ? '' : ' · switched off'}</div>
+									{#if canWrite}
+										{#if ask && ask.id === t.id}
+											<div class="ask" role="group" aria-label="Confirm">
+												<span class="small">{ASK_TEXT[ask.action](t.name)}</span>
+												<button type="button" class="primary" onclick={act} disabled={acting}>{acting ? 'Working…' : 'Yes'}</button>
+												<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
+											</div>
+										{:else}
+											<div class="row-actions">
+												{#if t.enabled}
+													<button type="button" class="link" disabled={t.run !== null || t.allowFromScratch} title={t.allowFromScratch ? 'This task may start over from scratch: run it in TrueNAS' : ''} onclick={() => ((ask = { id: t.id, name: t.name, action: 'replication-run' }), (actionNote = null))}>Run now</button>
+													<button type="button" class="link" disabled={t.run !== null} onclick={() => ((ask = { id: t.id, name: t.name, action: 'replication-disable' }), (actionNote = null))}>Switch off</button>
+												{:else}
+													<button type="button" class="link" onclick={() => ((ask = { id: t.id, name: t.name, action: 'replication-enable' }), (actionNote = null))}>Switch on</button>
+												{/if}
+											</div>
+										{/if}
+									{/if}
 								</td>
 								<td class="mono small">{route(t)}</td>
 								<td class="small">{t.trigger}</td>
@@ -187,6 +235,32 @@
 	}
 	.table-wrap {
 		overflow-x: auto;
+	}
+	.row-actions,
+	.ask {
+		display: flex;
+		gap: 0.6rem;
+		align-items: center;
+		flex-wrap: wrap;
+		margin-top: 0.25rem;
+	}
+	.row-actions .link {
+		color: var(--accent);
+		padding-left: 0;
+		text-decoration: underline;
+	}
+	.row-actions .link:disabled {
+		color: var(--muted);
+		text-decoration: none;
+		cursor: default;
+	}
+	.ask .primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	.note.ok {
+		border-left: 3px solid var(--ok, #2a7);
 	}
 	.chev {
 		width: 1.6rem;

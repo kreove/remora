@@ -136,6 +136,8 @@ export interface ExtraMethods {
 	'keychaincredential.setup_ssh_connection': { params: [SshSetupParam]; result: { id: number; name: string } };
 	'replication.create': { params: [ReplicationCreateParam]; result: { id: number } };
 	'replication.run': { params: [number]; result: number };
+	// Switch a task on or off: `enabled` is the only field ever sent.
+	'replication.update': { params: [number, { enabled: boolean }]; result: unknown };
 	'docker.update': { params: [DockerUpdateParam]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };
