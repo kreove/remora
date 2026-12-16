@@ -280,6 +280,7 @@ The TrueNAS API has `filesystem.listdir/stat/mkdir/setperm/chown` but no delete,
   export** (the dataset editor makes it); no volume, no k8s commit, no restart. A dataset with no export, or one that is `mounted: NO` on
   file03, shows as an empty folder (the Files page says so, `folderNotice`). Before 31625c1 there were 36 volumes, one per dataset;
   a pod whose NFS volume fails to mount does not start, which is why the roots and scratch must stay exported.
+- **Hiding the Files exports on the Shares page** (2026-12-16, user's request; unreleased): an NFS-tab checkbox "Hide Remora's Files exports (N)", remembered in the browser (`remora.shares.hideFilesExports`), shown only when such exports exist; the NFS tab count follows. They are recognised **by comment only** (`lib/shares-hide.ts` `isFilesExport`): today's `Remora: read-only export for the Files page` and the wording of the first ones, `Remora Files page (read-only, cluster nodes only)` and `(read-write, …)` (the scratch export); on file03 that is 15 of 38. A share a person gave one of those comments by hand would be hidden too. Checked on the dev server against file03 (38 to 23, kept in localStorage).
 - **Exports on file03:** the originals were left alone. Remora created NFS share 37 (scratch, rw) and 38-58
   (read-only exports of the rest), all with hosts = the six cluster node IPs (10.2.110.221-225 and .192) and no
   user mapping. Never maproot root without asking.

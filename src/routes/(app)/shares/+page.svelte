@@ -3,6 +3,7 @@
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getLive } from '#lib/live.svelte.ts';
+	import { isFilesExport } from '#lib/shares-hide.ts';
 	import ShareEditor from '#lib/components/ShareEditor.svelte';
 	import type { NfsShare, SmbShare } from '#lib/live.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -43,7 +44,27 @@
 	const matches = (...values: unknown[]) => !q || values.some((v) => String(v ?? '').toLowerCase().includes(q));
 
 	const smb = $derived(live.smbShares.filter((s) => matches(s.name, s.path, s.comment)));
-	const nfs = $derived(live.nfsShares.filter((s) => matches(s.path, s.comment, ...(s.aliases ?? []), ...(s.networks ?? []), ...(s.hosts ?? []))));
+	// The read-only exports Remora makes for its Files page can crowd out the real shares: a box to hide them, remembered in this browser.
+	const HIDE_KEY = 'remora.shares.hideFilesExports';
+	let hideExports = $state(false);
+	$effect(() => {
+		try {
+			hideExports = localStorage.getItem(HIDE_KEY) === '1';
+		} catch {
+			/* private mode: the box still works for this visit */
+		}
+	});
+	function setHide(on: boolean) {
+		hideExports = on;
+		try {
+			localStorage.setItem(HIDE_KEY, on ? '1' : '0');
+		} catch {
+			/* ignore */
+		}
+	}
+	const exportCount = $derived(live.nfsShares.filter((s) => isFilesExport(s)).length);
+	const nfsAll = $derived(hideExports ? live.nfsShares.filter((s) => !isFilesExport(s)) : live.nfsShares);
+	const nfs = $derived(nfsAll.filter((s) => matches(s.path, s.comment, ...(s.aliases ?? []), ...(s.networks ?? []), ...(s.hosts ?? []))));
 
 	/** "/mnt/minivault/backups" -> "minivault/backups", for a link into the dataset table. */
 	function datasetOf(path: string): string | null {
@@ -81,10 +102,16 @@
 			SMB <span class="count">{live.smbShares.length}</span>
 		</button>
 		<button type="button" role="tab" aria-selected={kind === 'nfs'} onclick={() => setKind('nfs')}>
-			NFS <span class="count">{live.nfsShares.length}</span>
+			NFS <span class="count">{nfsAll.length}</span>
 		</button>
 	</div>
 	<input type="search" bind:value={filter} placeholder="Filter by name, path, comment…" aria-label="Filter shares" />
+	{#if kind === 'nfs' && exportCount > 0}
+		<label class="hide-exports" title="The read-only exports Remora makes for its Files page">
+			<input type="checkbox" checked={hideExports} onchange={(e) => setHide(e.currentTarget.checked)} />
+			Hide Remora's Files exports <span class="muted small">({exportCount})</span>
+		</label>
+	{/if}
 	{#if canWrite}
 		<button type="button" class="new" onclick={() => (editing = { share: null })}>New {kind.toUpperCase()} share</button>
 	{/if}
@@ -163,7 +190,7 @@
 				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button>{/if}</span>
 			</div>
 		{:else}
-			<div class="empty">No NFS shares{q ? ` match “${filter}”` : ''}.</div>
+			<div class="empty">No NFS shares{q ? ` match “${filter}”` : hideExports && exportCount ? ' besides the Files exports' : ''}.</div>
 		{/each}
 	{/if}
 </div>
@@ -173,6 +200,13 @@
 {/if}
 
 <style>
+	.hide-exports {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.85rem;
+		white-space: nowrap;
+	}
 	.top {
 		display: flex;
 		align-items: center;

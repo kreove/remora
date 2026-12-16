@@ -8,12 +8,13 @@
  */
 import { isProtectedDataset, type DatasetDetail } from '../datasets.ts';
 import type { FilesAccess } from '../files-access.ts';
+import { FILES_EXPORT_COMMENT } from '../shares-hide.ts';
 import type { NfsShare } from '../live.ts';
 import { createNfs, hosts as checkHosts, InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
 import type { Actor, Writer } from './writer.ts';
 
-export const EXPORT_COMMENT = 'Remora: read-only export for the Files page';
+export const EXPORT_COMMENT = FILES_EXPORT_COMMENT;
 
 /** "10.2.110.221, 10.2.110.222" → the list; empty or unset → none. Throws on anything that is not a host. */
 export function parseExportHosts(raw: string | undefined): string[] {
