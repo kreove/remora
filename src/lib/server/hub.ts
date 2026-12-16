@@ -693,6 +693,17 @@ export class Hub {
 		return toNetwork({ interfaces, settings, routes, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
 	}
 
+	/** Every address the box has now (IPv4 and IPv6, link-local ones left out): a new address must not be one of them. Read fresh. */
+	async addressesInUse(): Promise<string[]> {
+		const rows = await rpc(this.#requireClient(), 'interface.ip_in_use', [{ ipv4: true, ipv6: true, ipv6_link_local: false, loopback: false, any: false, static: false }]);
+		return rows.map((r) => String(r.address).toLowerCase()).filter(Boolean);
+	}
+
+	/** What TrueNAS would wipe from the network settings when the staged interface changes are applied (gateway, name servers): ask after staging, before the commit. */
+	async networkConfigToBeRemoved(): Promise<string[]> {
+		return [...(await rpc(this.#requireClient(), 'interface.network_config_to_be_removed', []))];
+	}
+
 	/**
 	 * The iSCSI page: the service, the targets with their groups and LUNs, extents, portals, initiator groups, CHAP credentials (never their
 	 * secrets) and who is connected, read fresh. A part that fails is listed in `problems`; the rest still shows.

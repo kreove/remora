@@ -81,13 +81,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'interface.query',
 	'network.configuration.config',
 	'staticroute.query',
-	// what staging an interface change would do, and the choices a form offers (read key, NETWORK_INTERFACE_READ)
+	// what staging an interface change would do, and which addresses are taken (read key, NETWORK_INTERFACE_READ)
 	'interface.network_config_to_be_removed',
-	'interface.services_restarted_on_sync',
 	'interface.ip_in_use',
-	'interface.vlan_parent_interface_choices',
-	'interface.bridge_members_choices',
-	'interface.lag_ports_choices',
 	// the iSCSI page (read-only for everyone): targets, extents, portals, initiator groups, who is connected. iscsi.auth.query is only ever asked
 	// for id, user, peeruser, tag and discovery_auth (ISCSI_AUTH_FIELDS): never `secret` or `peersecret`. The extent's `serial` is not selected either.
 	'iscsi.global.config',

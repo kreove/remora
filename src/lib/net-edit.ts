@@ -3,6 +3,7 @@
  * bonds and bridges; static routes). Pure, so the form and the server check exactly the same things (`server/network-writes.ts` runs them again
  * against a freshly read state). Nothing here talks to TrueNAS.
  */
+import type { InterfaceParam } from './api/extra.ts';
 import type { NetInterface, NetSettings, StaticRoute } from './network.ts';
 
 // ---- addresses ------------------------------------------------------------------------------------------------------------
@@ -377,4 +378,121 @@ export function gatewayProblem(gateway: string, interfaces: readonly NetInterfac
 	if (interfaces.some((i) => i.ipv4Dhcp)) return null;
 	if (interfaces.some((i) => i.aliases.some((a) => inSubnet4(gateway, a)))) return null;
 	return `${gateway} is not on any network this server has an address on, so it could not be reached.`;
+}
+
+// ---- interface changes ------------------------------------------------------------------------------------------------------
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+const aliasKey = (a: string): string => {
+	const c = parseCidr(a);
+	return typeof c === 'string' ? a : `${c.address.toLowerCase()}/${c.netmask}`;
+};
+const toParam = (c: Cidr) => ({ type: c.type, address: c.address, netmask: c.netmask });
+
+export type IfaceFieldName = 'description' | 'addresses' | 'DHCP' | 'automatic IPv6' | 'MTU' | 'bridge members' | 'spanning tree' | 'learning' | 'bond protocol' | 'bond ports' | 'hash policy' | 'LACP rate' | 'VLAN interface' | 'VLAN tag' | 'VLAN priority';
+
+/** What differs between an interface and the form, by name. For a new interface everything that is set counts. */
+export function interfaceChanged(kind: VirtualKind | 'physical', current: InterfaceDraft, next: InterfaceDraft): IfaceFieldName[] {
+	const out: IfaceFieldName[] = [];
+	if (current.description.trim() !== next.description.trim()) out.push('description');
+	if (!sameList(current.aliases.map(aliasKey), next.aliases.map(aliasKey))) out.push('addresses');
+	if (current.ipv4Dhcp !== next.ipv4Dhcp) out.push('DHCP');
+	if (current.ipv6Auto !== next.ipv6Auto) out.push('automatic IPv6');
+	if (current.mtu.trim() !== next.mtu.trim()) out.push('MTU');
+	if (kind === 'bridge') {
+		if (!sameList(current.bridgeMembers, next.bridgeMembers)) out.push('bridge members');
+		if (current.stp !== next.stp) out.push('spanning tree');
+		if (current.learning !== next.learning) out.push('learning');
+	}
+	if (kind === 'lag') {
+		if (current.lagProtocol !== next.lagProtocol) out.push('bond protocol');
+		if (!sameList(current.lagPorts, next.lagPorts)) out.push('bond ports');
+		if (current.hashPolicy !== next.hashPolicy) out.push('hash policy');
+		if (current.lacpduRate !== next.lacpduRate) out.push('LACP rate');
+	}
+	if (kind === 'vlan') {
+		if (current.vlanParent !== next.vlanParent) out.push('VLAN interface');
+		if (current.vlanTag.trim() !== next.vlanTag.trim()) out.push('VLAN tag');
+		if (current.vlanPcp.trim() !== next.vlanPcp.trim()) out.push('VLAN priority');
+	}
+	return out;
+}
+
+const KIND_TYPE = { vlan: 'VLAN', bridge: 'BRIDGE', lag: 'LINK_AGGREGATION' } as const;
+
+/**
+ * The call's data: only the fields that differ on an update, every field the kind has on a create. Nothing outside the form's own fields:
+ * never failover settings, `fec_mode` or the name of an interface that exists.
+ */
+export function interfaceParam(kind: VirtualKind | 'physical', current: InterfaceDraft | null, next: InterfaceDraft, name?: string): InterfaceParam {
+	const base = current ?? emptyDraft();
+	const changed = new Set(current ? interfaceChanged(kind, current, next) : interfaceChanged(kind, emptyDraft(), next));
+	const creating = current === null;
+	const out: InterfaceParam = {};
+	if (creating && kind !== 'physical') {
+		out.type = KIND_TYPE[kind];
+		if (name) out.name = name;
+	}
+	if (changed.has('description') || (creating && next.description.trim())) out.description = next.description.trim();
+	if (changed.has('DHCP') || (creating && next.ipv4Dhcp)) out.ipv4_dhcp = next.ipv4Dhcp;
+	if (changed.has('automatic IPv6') || (creating && next.ipv6Auto)) out.ipv6_auto = next.ipv6Auto;
+	if (changed.has('addresses') || (creating && next.aliases.length)) {
+		out.aliases = next.aliases.map(parseCidr).filter((c): c is Cidr => typeof c !== 'string').map(toParam);
+	}
+	if (changed.has('MTU')) out.mtu = next.mtu.trim() === '' ? null : Number(next.mtu);
+	if (kind === 'bridge') {
+		if (creating || changed.has('bridge members')) out.bridge_members = [...next.bridgeMembers];
+		if (changed.has('spanning tree') || (creating && next.stp)) out.stp = next.stp;
+		if (changed.has('learning') || (creating && !next.learning)) out.enable_learning = next.learning;
+	}
+	if (kind === 'lag') {
+		if (creating || changed.has('bond protocol')) out.lag_protocol = next.lagProtocol;
+		if (creating || changed.has('bond ports')) out.lag_ports = [...next.lagPorts];
+		const needsHash = next.lagProtocol === 'LACP' || next.lagProtocol === 'LOADBALANCE';
+		if (changed.has('hash policy') || (creating && needsHash)) out.xmit_hash_policy = next.hashPolicy === '' ? null : next.hashPolicy;
+		if (changed.has('LACP rate') || (creating && next.lagProtocol === 'LACP')) out.lacpdu_rate = next.lacpduRate === '' ? null : next.lacpduRate;
+	}
+	if (kind === 'vlan') {
+		if (creating || changed.has('VLAN interface')) out.vlan_parent_interface = next.vlanParent;
+		if (creating || changed.has('VLAN tag')) out.vlan_tag = Number(next.vlanTag);
+		if (changed.has('VLAN priority') || (creating && next.vlanPcp.trim() !== '')) out.vlan_pcp = next.vlanPcp.trim() === '' ? null : Number(next.vlanPcp);
+	}
+	void base;
+	return out;
+}
+
+/** Addresses the change takes away from the interface (as "address/prefix"). */
+export function removedAddresses(current: InterfaceDraft, next: InterfaceDraft): string[] {
+	const keep = new Set(next.aliases.map(aliasKey));
+	return current.aliases.filter((a) => !keep.has(aliasKey(a)));
+}
+
+/** Whether a host written as an IP address (what Remora connects to) is one of these addresses. */
+export function hostIsAmong(host: string, addresses: readonly string[]): boolean {
+	const h = host.trim().replace(/^\[|\]$/g, '').toLowerCase();
+	return addresses.some((a) => {
+		const c = parseCidr(a);
+		return typeof c !== 'string' && c.address.toLowerCase() === h;
+	});
+}
+
+/** Plain names of the interface kinds as the page shows them. */
+export const kindOfInterface = (i: NetInterface): VirtualKind | 'physical' | 'other' => (i.kind === 'lag' ? 'lag' : i.kind === 'vlan' ? 'vlan' : i.kind === 'bridge' ? 'bridge' : i.kind === 'physical' ? 'physical' : 'other');
+
+/** The next free name of a new VLAN, bridge or bond, as TrueNAS names them (vlan5 is taken: vlan6 is not offered; the first free number from 0, or the VLAN's tag for a VLAN). */
+export function nextName(kind: VirtualKind, taken: readonly string[], tag?: number): string {
+	const prefix = kind === 'vlan' ? 'vlan' : kind === 'bridge' ? 'br' : 'bond';
+	if (kind === 'vlan' && tag && !taken.includes(`vlan${tag}`)) return `vlan${tag}`;
+	for (let n = kind === 'vlan' ? 1 : 0; n < 10000; n++) if (!taken.includes(`${prefix}${n}`)) return `${prefix}${n}`;
+	return `${prefix}0`;
+}
+
+/** A host Remora connects to: a name or an IP address, with an optional port. */
+export function hostProblem(host: string): string | null {
+	const h = host.trim();
+	if (!h) return 'Type the address or name Remora should use for this server.';
+	const v6 = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(h);
+	const bare = v6 ? v6[1]! : isIPv6(h) ? h : h.replace(/:(\d{1,5})$/, '');
+	if (isIpAddress(bare)) return null;
+	return /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(bare) ? null : `${h} is not an address or a name.`;
 }

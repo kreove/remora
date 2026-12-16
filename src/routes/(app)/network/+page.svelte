@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { useProblem, type CertChoices } from '#lib/cert-switch.ts';
 	import CertificateDialog from '#lib/components/CertificateDialog.svelte';
+	import InterfaceDialog, { type Mode } from '#lib/components/InterfaceDialog.svelte';
 	import NetSettingsDialog from '#lib/components/NetSettingsDialog.svelte';
 	import RouteDialog from '#lib/components/RouteDialog.svelte';
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
@@ -33,13 +34,31 @@
 			.catch((err: Error) => (choicesProblem = err.message));
 	});
 
+	// What the interface dialog needs (admins only): the address Remora uses for this server and whether staged changes are waiting.
+	let netInfo = $state<{ host: string; canSetHost: boolean; pending: boolean | null } | null>(null);
+	let ifaceEdit = $state<Mode | null>(null);
+
+	$effect(() => {
+		if (!canWrite || netInfo) return;
+		void fetch('/api/network')
+			.then(async (r) => {
+				const body = await r.json().catch(() => null);
+				if (r.ok) netInfo = body as typeof netInfo;
+			})
+			.catch(() => {});
+	});
+
 	let editSettings = $state(false);
 	let routeEdit = $state<{ route: import('#lib/network.ts').StaticRoute | null; removing: boolean } | null>(null);
 
 	async function netClosed(changed: boolean): Promise<void> {
 		editSettings = false;
 		routeEdit = null;
-		if (changed) await refresh();
+		ifaceEdit = null;
+		if (changed) {
+			netInfo = null;
+			await refresh();
+		}
 	}
 
 	const now = $derived(network?.readAt ?? 0);
@@ -94,10 +113,20 @@
 	{/if}
 
 	<section class="panel block" aria-label="Interfaces">
-		<h2>Interfaces</h2>
+		<div class="sec-head">
+			<h2>Interfaces</h2>
+			{#if canWrite && netInfo}
+				<span class="btns">
+					<button type="button" onclick={() => (ifaceEdit = { mode: 'create', kind: 'vlan' })}>New VLAN…</button>
+					<button type="button" onclick={() => (ifaceEdit = { mode: 'create', kind: 'bridge' })}>New bridge…</button>
+					<button type="button" onclick={() => (ifaceEdit = { mode: 'create', kind: 'lag' })}>New bond…</button>
+				</span>
+			{/if}
+		</div>
+		{#if canWrite && netInfo?.pending}<p class="panel error" role="alert">TrueNAS holds network changes that were staged but not applied (in TrueNAS or another tool). Remora will not change interfaces until they are applied or discarded there.</p>{/if}
 		<div class="scroll">
 			<table>
-				<thead><tr><th>Name</th><th>Kind</th><th>Link</th><th>Addresses</th><th class="num">MTU</th></tr></thead>
+				<thead><tr><th>Name</th><th>Kind</th><th>Link</th><th>Addresses</th><th class="num">MTU</th>{#if canWrite && netInfo && !netInfo.pending}<th><span class="sr-only">Actions</span></th>{/if}</tr></thead>
 				<tbody>
 					{#each network.interfaces as i (i.name)}
 						<tr class:idle={!i.up && !i.addresses.length}>
@@ -116,6 +145,16 @@
 							</td>
 							<td class="mono">{#if i.addresses.length}{i.addresses.join(', ')}{:else if i.dhcp}<span class="muted">from DHCP</span>{:else}<span class="muted">–</span>{/if}</td>
 							<td class="num">{i.mtu ?? '–'}</td>
+							{#if canWrite && netInfo && !netInfo.pending}
+								<td class="act">
+									{#if i.kind !== 'other'}
+										<button type="button" onclick={() => (ifaceEdit = { mode: 'update', iface: i })} aria-label="Change {i.name}">Change…</button>
+									{/if}
+									{#if i.kind === 'vlan' || i.kind === 'bridge' || i.kind === 'lag'}
+										<button type="button" onclick={() => (ifaceEdit = { mode: 'delete', iface: i })} aria-label="Delete {i.name}">Delete…</button>
+									{/if}
+								</td>
+							{/if}
 						</tr>
 					{/each}
 				</tbody>
@@ -224,6 +263,9 @@
 {#if editSettings && network?.settings}
 	<NetSettingsDialog settings={network.settings} interfaces={network.interfaces} onclose={netClosed} />
 {/if}
+{#if ifaceEdit && network && netInfo}
+	{#key ifaceEdit}<InterfaceDialog what={ifaceEdit} interfaces={network.interfaces} host={netInfo.host} canSetHost={netInfo.canSetHost} onclose={netClosed} />{/key}
+{/if}
 {#if routeEdit}
 	{#key routeEdit}<RouteDialog route={routeEdit.route} removing={routeEdit.removing} onclose={netClosed} />{/key}
 {/if}
@@ -266,6 +308,14 @@
 	}
 	.sec-head h2 {
 		margin: 0;
+	}
+	.btns {
+		display: flex;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.act button + button {
+		margin-left: 0.3rem;
 	}
 	.badge {
 		font-size: 0.7rem;
