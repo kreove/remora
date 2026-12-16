@@ -238,30 +238,62 @@
 		return { body, bad: null };
 	}
 
+	// --- the form is split in sections; every field stays mounted, so nothing typed is lost when switching ---
+	type TabId = 'general' | 'space' | 'settings' | 'encryption' | 'files';
+	let tab = $state<TabId>('general');
+	const tabs = $derived.by(() => {
+		const list: Array<{ id: TabId; label: string }> = [
+			{ id: 'general', label: 'General' },
+			{ id: 'space', label: 'Space' },
+			{ id: 'settings', label: 'Settings' }
+		];
+		if (creating || detail?.encryption) list.push({ id: 'encryption', label: 'Encryption' });
+		if (!creating && access?.configured && !access.blocked) list.push({ id: 'files', label: 'Files page' });
+		return list;
+	});
+
+	function tabKeys(e: KeyboardEvent): void {
+		const ids = tabs.map((t) => t.id);
+		const at = ids.indexOf(tab);
+		const next = e.key === 'ArrowRight' ? ids[(at + 1) % ids.length] : e.key === 'ArrowLeft' ? ids[(at - 1 + ids.length) % ids.length] : e.key === 'Home' ? ids[0] : e.key === 'End' ? ids[ids.length - 1] : null;
+		if (!next) return;
+		e.preventDefault();
+		tab = next;
+		document.getElementById(`tab-${next}`)?.focus();
+	}
+
+	/** A field the browser refuses (a missing name) may sit on a section that is not showing: go there. */
+	function showInvalid(e: Event): void {
+		const panel = (e.target as HTMLElement).closest<HTMLElement>('[role="tabpanel"]');
+		const id = panel?.id.replace('panel-', '') as TabId | undefined;
+		if (id && tabs.some((t) => t.id === id)) tab = id;
+	}
+
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
 		message = null;
 		if (creating) {
 			const { values, bad } = readSizes(['quota']);
-			if (bad) return void (message = bad);
-			const body: Record<string, unknown> = { parent: parentName.trim(), name: childName.trim(), shareType };
+				if (bad) return void ((tab = 'space'), (message = bad));
+				const body: Record<string, unknown> = { parent: parentName.trim(), name: childName.trim(), shareType };
 			if (comments.trim()) body.comments = comments.trim();
 			if (values.quota) body.quota = values.quota;
 			const a = readAlerts(['quota_warning', 'quota_critical']);
-			if (a.bad) return void (message = a.bad);
+				if (a.bad) return void ((tab = 'space'), (message = a.bad));
 			for (const key of ['quota_warning', 'quota_critical'] as const) if (a.values[key] !== 'INHERIT') body[key] = a.values[key];
 			for (const key of CREATE_CHOICE_KEYS) if (choices[key] !== 'INHERIT') body[key] = choices[key];
 			if (encrypt) {
 				const problem = passphraseProblem(passphrase);
-				if (problem) return void (message = problem);
-				if (passphrase !== passphrase2) return void (message = 'The two passphrases are not the same.');
-				if (!acceptNoRecovery) return void (message = 'Tick the box to say you have saved the passphrase.');
+					if (problem || passphrase !== passphrase2 || !acceptNoRecovery) tab = 'encryption';
+					if (problem) return void (message = problem);
+					if (passphrase !== passphrase2) return void (message = 'The two passphrases are not the same.');
+					if (!acceptNoRecovery) return void (message = 'Tick the box to say you have saved the passphrase.');
 				body.encrypt = true;
 				body.passphrase = passphrase;
 				body.acceptNoRecovery = true;
 			}
 			if (body.sync === 'DISABLED') {
-				if (!acceptSyncOff) return void (message = 'Tick the box to accept that sync off can lose the last seconds of writes.');
+				if (!acceptSyncOff) return void ((tab = 'settings'), (message = 'Tick the box to accept that sync off can lose the last seconds of writes.'));
 				body.acceptSyncOff = true;
 			}
 			busy = true;
@@ -274,8 +306,8 @@
 			return;
 		}
 		const { body, bad } = changes();
-		if (bad) return void (message = bad);
-		if (body.sync === 'DISABLED' && !acceptSyncOff) return void (message = 'Tick the box to accept that sync off can lose the last seconds of writes.');
+		if (bad) return void ((tab = 'space'), (message = bad));
+		if (body.sync === 'DISABLED' && !acceptSyncOff) return void ((tab = 'settings'), (message = 'Tick the box to accept that sync off can lose the last seconds of writes.'));
 		if (Object.keys(body).length === 0) return onclose();
 		busy = true;
 		if (body.sync === 'DISABLED') body.acceptSyncOff = acceptSyncOff;
@@ -314,7 +346,7 @@
 </script>
 
 <dialog bind:this={dialog} oncancel={onclose} aria-labelledby="dataset-editor-title">
-	<form onsubmit={save}>
+	<form onsubmit={save} oninvalidcapture={showInvalid}>
 		<h2 id="dataset-editor-title">{title}</h2>
 
 		{#if !creating && !detail}
@@ -325,6 +357,13 @@
 			<EncryptionPanel {detail} onchanged={load} />
 			<div class="buttons"><span class="spacer"></span><button type="button" onclick={onclose}>Close</button></div>
 		{:else}
+			<div class="tabs" role="tablist" aria-label="Sections of the form">
+				{#each tabs as t (t.id)}
+					<button type="button" role="tab" id="tab-{t.id}" aria-selected={tab === t.id} aria-controls="panel-{t.id}" tabindex={tab === t.id ? 0 : -1} class:on={tab === t.id} onclick={() => (tab = t.id)} onkeydown={tabKeys}>{t.label}</button>
+				{/each}
+			</div>
+
+			<div class="tabpanel" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== 'general'}>
 			{#if creating}
 				<label>
 					Inside
@@ -361,14 +400,15 @@
 						That snapshot can't be deleted while this dataset exists.
 					</p>
 				{/if}
-				<EncryptionPanel {detail} onchanged={load} />
 			{/if}
 
 			<label>
 				Comment
 				<input type="text" bind:value={comments} maxlength="1024" />
 			</label>
+			</div>
 
+			<div class="tabpanel" role="tabpanel" id="panel-space" aria-labelledby="tab-space" hidden={tab !== 'space'}>
 			{#each creating ? (['quota'] as const) : SIZE_KEYS as key (key)}
 				<div class="sizefield">
 					<label for="size-{key}">{SIZE_LABELS[key].label} <span class="muted">({SIZE_LABELS[key].hint})</span></label>
@@ -396,7 +436,9 @@
 					{/if}
 				</div>
 			{/each}
+			</div>
 
+			<div class="tabpanel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden={tab !== 'settings'}>
 			<div class="grid">
 				{#each creating ? CREATE_CHOICE_KEYS : Object.keys(CHOICES) as key (key)}
 					{@const k = key as ChoiceKey}
@@ -409,6 +451,16 @@
 					</label>
 				{/each}
 			</div>
+			{#if choices.sync === 'DISABLED' && (creating || detail?.settings.sync !== 'DISABLED')}
+				<label class="check">
+					<input type="checkbox" bind:checked={acceptSyncOff} />
+					<span>{SYNC_OFF_WARNING} I accept that.</span>
+				</label>
+			{/if}
+			</div>
+
+			{#if creating || detail?.encryption}
+			<div class="tabpanel" role="tabpanel" id="panel-encryption" aria-labelledby="tab-encryption" hidden={tab !== 'encryption'}>
 			{#if creating}
 				<div class="enc">
 					<label class="check">
@@ -431,16 +483,14 @@
 						<p class="muted small">Remora never stores the passphrase. After a restart of the server the dataset stays locked until it is unlocked here or in TrueNAS.</p>
 					{/if}
 				</div>
+			{:else if detail}
+				<EncryptionPanel {detail} onchanged={load} />
 			{/if}
-
-			{#if choices.sync === 'DISABLED' && (creating || detail?.settings.sync !== 'DISABLED')}
-				<label class="check">
-					<input type="checkbox" bind:checked={acceptSyncOff} />
-					<span>{SYNC_OFF_WARNING} I accept that.</span>
-				</label>
+			</div>
 			{/if}
 
 			{#if !creating && access?.configured && !access.blocked}
+				<div class="tabpanel" role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden={tab !== 'files'}>
 				<section class="access" aria-label="Files page">
 					<strong>Files page</strong>
 					{#if !access.folder}
@@ -501,6 +551,7 @@
 					{#if accessNote}<p class="small ok-text" role="status">{accessNote}</p>{/if}
 					{#if accessError}<p class="error" role="alert">{accessError}</p>{/if}
 				</section>
+				</div>
 			{/if}
 
 			{#if message}<p class="error" role="alert">{message}</p>{/if}
@@ -550,7 +601,7 @@
 
 <style>
 	dialog {
-		width: min(560px, calc(100vw - 2rem));
+width: min(620px, calc(100vw - 2rem));
 		padding: 0;
 		border: 1px solid var(--border);
 		border-radius: 10px;
@@ -559,6 +610,44 @@
 	}
 	dialog::backdrop {
 		background: #0007;
+	}
+	.tabs {
+		display: flex;
+		gap: 0.2rem;
+		border-bottom: 1px solid var(--border);
+		overflow-x: auto;
+		margin-bottom: 0.2rem;
+	}
+	.tabs button {
+		border: none;
+		border-bottom: 2px solid transparent;
+		border-radius: 6px 6px 0 0;
+		background: none;
+		padding: 0.5rem 0.85rem;
+		margin-bottom: -1px;
+		white-space: nowrap;
+		color: var(--muted, inherit);
+	}
+	.tabs button:hover {
+		background: var(--panel-2);
+	}
+	.tabs button.on {
+		color: var(--text);
+		font-weight: 600;
+		border-bottom-color: var(--accent);
+	}
+	.tabs button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.tabpanel {
+		display: grid;
+		gap: 0.9rem;
+		align-content: start;
+		min-height: 13rem;
+	}
+	.tabpanel[hidden] {
+		display: none;
 	}
 	form {
 		display: grid;
