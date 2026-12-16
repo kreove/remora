@@ -265,7 +265,7 @@
 				</label>
 			{/if}
 
-			{#if !descriptionOnly}
+			{#if !descriptionOnly && (what.mode !== 'update' || changed.length)}
 				<div class="steps small">
 					TrueNAS applies the change, then waits for Remora to confirm it. Remora checks that it can still reach the server{hostLost ? ' at the new address' : ''} and that the interface looks right, then confirms. If it can't, TrueNAS undoes the change by itself after about 90 seconds. You can't be locked out for good, but anything using this server stops for that time.
 				</div>
