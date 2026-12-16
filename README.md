@@ -173,12 +173,13 @@ proxy, set `ORIGIN` to the public URL, e.g. `ORIGIN=https://remora.example.com`.
 
 `.github/workflows/build.yml` runs on every push and pull request: type-check, the tests (on Linux), then
 a build of the image and a smoke test that the server starts and answers `/healthz`. Pushing a version
-tag (`git tag v0.7.3 && git push origin v0.7.3`) also publishes it as `docker.io/kreove/remora:0.7.3`,
+tag (`git tag v0.7.3 && git push origin v0.7.3`) also publishes it as `ghcr.io/kreove/remora:0.7.3`,
 refuses if the tag does not match `package.json` or the version was already published (published tags
 are never overwritten), and prints the `image: …@sha256:…` line to pin in the deployment in the run
-summary. Publishing needs one repository secret, `DOCKERHUB_TOKEN` (a Docker Hub access token that can
-push to `kreove/remora`); without it the run still tests and builds, and says it did not publish. The
-actions it uses are pinned to commit SHAs and Dependabot proposes updates.
+summary. Publishing uses the run's own `GITHUB_TOKEN`, so there is no secret to keep; the package must be
+set to Public once in its GitHub settings so a cluster can pull it without a secret. The optional
+repository secret `DOCKERHUB_TOKEN` only logs the run in to Docker Hub before it pulls base images, so
+those pulls are not throttled. The actions it uses are pinned to commit SHAs and Dependabot proposes updates.
 
 ## Kubernetes
 
