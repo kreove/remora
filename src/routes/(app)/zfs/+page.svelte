@@ -11,6 +11,7 @@
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
+	import { onMount } from 'svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -123,6 +124,57 @@
 	}
 
 	const zfs = $derived(data.zfs);
+
+	// --- each pool is a short summary until it is opened; the open ones are remembered in this browser ---
+	const OPEN_KEY = 'remora.zfs.open';
+	let openPools = $state<string[]>([]);
+	const isOpen = (name: string): boolean => openPools.includes(name);
+
+	function remember(): void {
+		try {
+			localStorage.setItem(OPEN_KEY, JSON.stringify(openPools));
+		} catch {
+			/* private mode: the choice just isn't kept */
+		}
+	}
+
+	function toggle(name: string): void {
+		openPools = isOpen(name) ? openPools.filter((n) => n !== name) : [...openPools, name];
+		remember();
+	}
+
+	function setAll(open: boolean): void {
+		openPools = open ? (zfs?.pools.map((p) => p.name) ?? []) : [];
+		remember();
+	}
+
+	onMount(() => {
+		try {
+			const saved = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
+			if (Array.isArray(saved)) openPools = saved.filter((n): n is string => typeof n === 'string');
+		} catch {
+			/* ignore a damaged value */
+		}
+		// a link to #pool-<name> opens that pool
+		const target = decodeURIComponent(location.hash).match(/^#pool-(.+)$/)?.[1];
+		if (target && !openPools.includes(target)) openPools = [...openPools, target];
+	});
+
+	/** What the closed view says about a pool, besides its health and fill: layout, disks, last scan, scrub schedule. */
+	function summary(p: ZfsPool): string[] {
+		const data = p.groups.find((g) => g.role === 'data')?.vdevs ?? [];
+		const disks = leaves(p.groups.flatMap((g) => g.vdevs)).length;
+		const layout = data.length === 1 ? describeVdev(data[0]!) : data.length > 1 ? `${data.length} groups` : '';
+		const temps = leaves(p.groups.flatMap((g) => g.vdevs)).flatMap((l) => (l.disk?.temperature != null ? [l.disk.temperature] : []));
+		return [
+			...(layout ? [layout] : []),
+			// describeVdev already counts the disks of a single group
+			...(disks && data.length !== 1 ? [`${disks} disk${disks === 1 ? '' : 's'}`] : []),
+			`last scan: ${scanText(p.scan)}`,
+			`scrub: ${scrubScheduleText(p.scrub)}`,
+			...(temps.length ? [`hottest disk ${Math.max(...temps)} °C`] : [])
+		];
+	}
 </script>
 
 <header class="page-head">
@@ -131,6 +183,13 @@
 		<p class="muted small">Pool status and settings, read from the server.</p>
 	</div>
 	<div class="actions">
+		{#if zfs && zfs.pools.length > 1}
+			{#if zfs.pools.every((p) => isOpen(p.name))}
+				<button type="button" onclick={() => setAll(false)}>Collapse all</button>
+			{:else}
+				<button type="button" onclick={() => setAll(true)}>Expand all</button>
+			{/if}
+		{/if}
 		{#if zfs}<span class="muted small" title={formatDateTime(zfs.readAt)}>Read {formatRelative(zfs.readAt)}</span>{/if}
 		{#if canWrite && !creating}<button type="button" onclick={() => ((creating = true), (createNote = null))}>Create pool…</button>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
@@ -154,9 +213,13 @@
 
 	{#each zfs.pools as pool (pool.guid || pool.name)}
 		{@const used = usage(pool)}
+		{@const open = isOpen(pool.name)}
 		{@const left = live.pools.find((p) => p.name === pool.name)?.usable_left}
 		<article class="panel pool" id="pool-{pool.name}">
 			<div class="head">
+				<button type="button" class="toggle" class:open aria-expanded={open} aria-controls="pool-body-{pool.name}" aria-label="{open ? 'Hide' : 'Show'} the details of {pool.name}" title="{open ? 'Show less' : 'Show everything'}" onclick={() => toggle(pool.name)}>
+					<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+				</button>
 				<h2>{pool.name}</h2>
 				<span class="badge {poolTone(pool.status, pool.healthy)}">{pool.status}</span>
 				{#if pool.scan?.state === 'SCANNING'}<span class="badge info">{pool.scan.kind.toLowerCase()} {pool.scan.percentage !== null ? `${pool.scan.percentage.toFixed(0)}%` : 'running'}</span>{/if}
@@ -176,6 +239,11 @@
 			{:else}
 				<p class="small ok-text">Nothing stands out: healthy, no errors, scrubbed on schedule.</p>
 			{/if}
+
+			{#if !open}
+				<p class="summary muted small">{summary(pool).join(' · ')} <button type="button" class="link-button" onclick={() => toggle(pool.name)}>Show details</button></p>
+			{:else}
+			<div id="pool-body-{pool.name}">
 
 			<div class="two">
 				<section aria-label="Status of {pool.name}">
@@ -317,6 +385,8 @@
 					{/if}
 				</details>
 			</section>
+			</div>
+			{/if}
 		</article>
 	{:else}
 		<p class="panel empty">TrueNAS lists no pools.</p>
@@ -355,6 +425,31 @@
 {/snippet}
 
 <style>
+	.toggle {
+		all: unset;
+		cursor: pointer;
+		display: inline-grid;
+		place-items: center;
+		width: 1.6rem;
+		height: 1.6rem;
+		border-radius: 6px;
+		color: var(--muted, inherit);
+	}
+	.toggle:hover {
+		background: var(--hover, rgba(128, 128, 128, 0.15));
+	}
+	.toggle:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+	.toggle svg {
+		transition: transform 0.12s;
+	}
+	.toggle.open svg {
+		transform: rotate(90deg);
+	}
+	.summary {
+		margin: 0.5rem 0 0;
+	}
 	.left a {
 		color: var(--text);
 	}
