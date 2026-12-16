@@ -8,9 +8,10 @@ const hrefs = (g: ReturnType<typeof buildNav>) => g.flatMap((x) => x.items.map((
 describe('buildNav', () => {
 	it('groups the pages, with the front page on its own and without a header', () => {
 		const g = buildNav({ filesEnabled: true, isAdmin: true, multiServer: true });
-		expect(g.map((x) => [x.id, x.label])).toEqual([['main', null], ['storage', 'Storage'], ['health', 'Health'], ['server', 'Server'], ['admin', 'Admin']]);
+		expect(g.map((x) => [x.id, x.label])).toEqual([['main', null], ['storage', 'Storage'], ['sharing', 'Sharing'], ['health', 'Health'], ['server', 'Server'], ['admin', 'Admin']]);
 		expect(g[0]!.items.map((i) => i.href)).toEqual(['/', '/fleet']);
-		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Shares', 'iSCSI', 'NVMe-oF', 'S3', 'Snapshots', 'Files']);
+		expect(g[1]!.items.map((i) => i.label)).toEqual(['Datasets', 'Space', 'ZFS', 'Snapshots', 'Files']);
+		expect(g[2]!.items.map((i) => i.label)).toEqual(['Shares', 'iSCSI', 'NVMe-oF', 'S3']);
 	});
 
 	it('shows every page exactly once', () => {
@@ -64,6 +65,8 @@ describe('isCurrent and groupOfPath', () => {
 		const g = buildNav({ filesEnabled: true, isAdmin: true });
 		expect(groupOfPath(g, '/')).toBe('main');
 		expect(groupOfPath(g, '/snapshots')).toBe('storage');
+		expect(groupOfPath(g, '/iscsi')).toBe('sharing');
+		expect(groupOfPath(g, '/s3')).toBe('sharing');
 		expect(groupOfPath(g, '/apps/install')).toBe('server');
 		expect(groupOfPath(g, '/audit')).toBe('admin');
 		expect(groupOfPath(g, '/nowhere')).toBeNull();
