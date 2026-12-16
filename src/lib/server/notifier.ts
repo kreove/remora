@@ -16,6 +16,7 @@ import { alertMessage, formatBytes } from '../format.ts';
 import { certificateNote, interfaceNote, type CertificateRow, type NetInterface } from '../network.ts';
 import { secretNotice } from '../secret.ts';
 import { describeDays } from '../space.ts';
+import type { BackupProblem } from '../backups.ts';
 import { describeQuota, errorText, quotaLevel, quotaPercent, tempLevel, tempLimits, type DiskFact, type QuotaRow } from '../watch.ts';
 import { taskState } from '../snapshots.ts';
 import { lastSlot, levelAtLeast, levelTone, type Condition, type NotifyConfig, type NotifyLogEntry, type NotifyStatus } from '../notify.ts';
@@ -91,6 +92,8 @@ export interface Sources {
 	disks(): Promise<DiskFact[] | null>;
 	/** Quotas and how full they are; null when they could not be read. */
 	quotas(): Promise<QuotaRow[] | null>;
+	/** What is wrong with replication, cloud sync and rsync tasks; null when they could not be read (never taken for "nothing wrong"). */
+	backups(): Promise<BackupProblem[] | null>;
 	/** Interfaces and certificates; null when they could not be read. */
 	network(): Promise<NetworkLike | null>;
 	/** When the Entra client secret ends (epoch ms), if known. */
@@ -100,7 +103,7 @@ export interface Sources {
 }
 
 /** The first part of a condition's key, and the kind of event it belongs to. */
-const KEY_KIND: Record<string, keyof NotifyConfig['events']> = { space: 'space', forecast: 'forecast', alert: 'alerts', service: 'services', health: 'health', net: 'network', cert: 'certificates', app: 'apps', task: 'tasks', disk: 'disks', quota: 'quotas' };
+const KEY_KIND: Record<string, keyof NotifyConfig['events']> = { space: 'space', forecast: 'forecast', alert: 'alerts', service: 'services', health: 'health', net: 'network', cert: 'certificates', app: 'apps', task: 'tasks', disk: 'disks', quota: 'quotas', backup: 'backups' };
 
 const PROBLEM_STATUS = new Set(['FAULTED', 'UNAVAIL', 'OFFLINE', 'REMOVED']);
 
@@ -115,6 +118,7 @@ export interface ConditionInput {
 	network?: NetworkLike | null;
 	disks?: DiskFact[] | null;
 	quotas?: QuotaRow[] | null;
+	backups?: BackupProblem[] | null;
 	secretExpiresAt?: number | null;
 	now?: number;
 }
@@ -209,6 +213,9 @@ export function conditionsOf(config: NotifyConfig, input: ConditionInput, expect
 			if (!level) continue;
 			out.push({ key, kind: 'quotas', level, title: `${q.dataset} is at ${Math.floor(quotaPercent(q))}% of its quota`, text: `${describeQuota(q)} Writes to it fail once the quota is reached. Raise the quota in the dataset editor, or free space in it.` });
 		}
+	}
+	if (config.events.backups) {
+		for (const b of input.backups ?? []) out.push({ key: `backup:${b.key}`, kind: 'backups', level: b.level, title: b.title, text: b.text });
 	}
 	if (config.events.services && input.services) {
 		for (const s of input.services) {
@@ -374,9 +381,11 @@ export class Notifier {
 		if (config.events.disks) disks = await sources.disks().catch(() => null);
 		let quotas: QuotaRow[] | null = null;
 		if (config.events.quotas) quotas = await sources.quotas().catch(() => null);
+		let backups: BackupProblem[] | null = null;
+		if (config.events.backups) backups = await sources.backups().catch(() => null);
 		const current = conditionsOf(
 			config,
-			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, disks, quotas, secretExpiresAt: sources.secretExpiresAt(), now },
+			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, disks, quotas, backups, secretExpiresAt: sources.secretExpiresAt(), now },
 			this.#expected,
 			new Map(Object.entries(store.active).map(([k, v]) => [k, v.level] as const))
 		);
@@ -399,7 +408,7 @@ export class Notifier {
 		const keep: Record<string, ActiveCondition> = {};
 		for (const [key, v] of Object.entries(active)) if (enabledKey(key)) keep[key] = v;
 		// services could not be read: leave their conditions as they are
-		const unknown = (key: string) => (key.startsWith('service:') && services === null) || (key.startsWith('disk:') && disks === null) || (key.startsWith('quota:') && quotas === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
+		const unknown = (key: string) => (key.startsWith('service:') && services === null) || (key.startsWith('disk:') && disks === null) || (key.startsWith('quota:') && quotas === null) || (key.startsWith('backup:') && backups === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
 
 		const news: Condition[] = [];
 		const worse: Condition[] = [];

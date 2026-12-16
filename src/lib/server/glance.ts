@@ -1,3 +1,4 @@
+import type { BackupProblem } from '../backups.ts';
 import type { Glance, GlanceNote, GlanceTone } from '../glance.ts';
 import { CERT_URGENT_DAYS, CERT_WARN_DAYS, type NetworkResponse } from '../network.ts';
 import { describeDays, type SpaceForecast } from '../space.ts';
@@ -9,6 +10,8 @@ export interface GlanceInput {
 	network: NetworkResponse | null;
 	disks: DiskFact[] | null;
 	quotas: QuotaRow[] | null;
+	/** What is wrong with replication, cloud sync and rsync tasks; null when they could not be read. */
+	backups?: BackupProblem[] | null;
 	pools: Array<{ name: string; change7: number | null; forecast: SpaceForecast | null }>;
 	problems: string[];
 	now: number;
@@ -26,6 +29,8 @@ export function toGlance(input: GlanceInput, version: string | null): Glance {
 
 	for (const n of system?.notes ?? []) if (n.tone !== 'info') notes.push({ tone: n.tone, text: n.text, href: '/system' });
 	for (const n of network?.notes ?? []) if (n.tone !== 'info') notes.push({ tone: n.tone, text: n.text, href: '/network' });
+
+	for (const b of input.backups ?? []) notes.push({ tone: b.level, text: `${b.title}.`, href: b.href });
 
 	const pools = input.pools.map((p) => ({ name: p.name, change7: p.change7, forecast: p.forecast ? { state: p.forecast.state, daysLeft: p.forecast.daysLeft } : null }));
 	for (const p of pools) {

@@ -183,9 +183,9 @@ describe('Notifier', () => {
 	let services: ServiceLike[];
 	let ready: boolean;
 	// the other kinds of event: quiet by default, filled in by the tests that need them
-	let extraSources: Pick<Sources, 'forecasts' | 'apps' | 'snapshotTasks' | 'network' | 'disks' | 'quotas' | 'secretExpiresAt' | 'summary'>;
+	let extraSources: Pick<Sources, 'forecasts' | 'apps' | 'snapshotTasks' | 'network' | 'disks' | 'quotas' | 'backups' | 'secretExpiresAt' | 'summary'>;
 	// look the source up at each call, so a test can swap it after the notifier was made
-	const delegate = () => ({ forecasts: () => extraSources.forecasts(), apps: () => extraSources.apps(), snapshotTasks: () => extraSources.snapshotTasks(), network: () => extraSources.network(), disks: () => extraSources.disks(), quotas: () => extraSources.quotas(), secretExpiresAt: () => extraSources.secretExpiresAt(), summary: (n: number) => extraSources.summary(n) });
+	const delegate = () => ({ forecasts: () => extraSources.forecasts(), apps: () => extraSources.apps(), snapshotTasks: () => extraSources.snapshotTasks(), network: () => extraSources.network(), disks: () => extraSources.disks(), quotas: () => extraSources.quotas(), backups: () => extraSources.backups(), secretExpiresAt: () => extraSources.secretExpiresAt(), summary: (n: number) => extraSources.summary(n) });
 	let clock: number;
 	let notifier: Notifier;
 	const actor = { id: 'u', name: 'Kim' };
@@ -205,7 +205,7 @@ describe('Notifier', () => {
 		alerts = [];
 		services = [svc('cifs', true), svc('nfs', true)];
 		ready = true;
-		extraSources = { forecasts: () => [], apps: () => [], snapshotTasks: () => [], network: async () => null, disks: async () => [], quotas: async () => [], secretExpiresAt: () => null, summary: async () => ({ host: 'file03', pools: [], attention: [], update: null, apps: [], nfsClients: null, problems: [] }) };
+		extraSources = { forecasts: () => [], apps: () => [], snapshotTasks: () => [], network: async () => null, disks: async () => [], quotas: async () => [], backups: async () => [], secretExpiresAt: () => null, summary: async () => ({ host: 'file03', pools: [], attention: [], update: null, apps: [], nfsClients: null, problems: [] }) };
 		clock = 1_000_000;
 		notifier = new Notifier({
 			store,
@@ -416,6 +416,30 @@ describe('Notifier', () => {
 		await tick();
 		expect(sent).toEqual([]);
 		expect(Object.keys(store.active)).toEqual(expect.arrayContaining(['disk:sdb:temp', 'quota:vault/media:quota']));
+	});
+
+	it('reports a failed backup task once, and does not conclude it is fixed when the tasks could not be read', async () => {
+		const failed = { key: 'repl:4:failed', level: 'bad' as const, title: 'Replication task “offsite” failed', text: 'Replication task “offsite” failed its last run: connection refused. The Replication page lists it.', href: '/replication' };
+		extraSources.backups = async () => [];
+		await tick(); // recorded
+		extraSources.backups = async () => [failed];
+		await tick();
+		expect(sent).toEqual([]);
+		await tick();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.subject).toBe('[Remora] file03: Replication task “offsite” failed');
+		expect(sent[0]!.text).toMatch(/connection refused/);
+		extraSources.backups = async () => null;
+		await tick();
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(1);
+		expect(Object.keys(store.active)).toContain('backup:repl:4:failed');
+		extraSources.backups = async () => [];
+		await tick();
+		await tick();
+		expect(sent).toHaveLength(2);
+		expect(sent[1]!.subject).toBe('[Remora] file03: resolved: Replication task “offsite” failed');
 	});
 
 	it('does not conclude that a certificate or port problem is gone when the network could not be read', async () => {

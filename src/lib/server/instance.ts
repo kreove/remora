@@ -368,6 +368,7 @@ function makeNotifier(services: Services, state: NotifyState): Notifier {
 			snapshotTasks: () => hub.snapshot().snapshotTasks,
 			disks: () => hub.diskFacts(),
 			quotas: () => hub.quotaRows(),
+			backups: () => hub.backupProblems(),
 			network: async () => {
 				const n = await hub.networkCached();
 				// a part that could not be read must not look like "nothing is wrong"

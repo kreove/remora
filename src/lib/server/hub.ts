@@ -156,6 +156,7 @@ import { toDisks, toZfsPools } from './zfs.ts';
 import { toQuotaRows } from './quotas.ts';
 import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
 import { leaves } from '../zfs.ts';
+import { backupProblems, type BackupProblem } from '../backups.ts';
 import { describeQuota, errorText, quotaLevel, tempLevel, type DiskFact, type QuotaRow } from '../watch.ts';
 import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
 import type { Group, Range, ReportResponse } from '../reporting.ts';
@@ -247,6 +248,7 @@ export class Hub {
 	#diskCache: { at: number; value: DiskFact[] | null } | null = null;
 	#glanceCache: { at: number; value: Glance } | null = null;
 	#quotaCache: { at: number; value: QuotaRow[] } | null = null;
+	#backupCache: { at: number; value: BackupProblem[] | null } | null = null;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
 	#snapshotTasks: SnapshotTask[] = [];
 	#snapshotsVersion = 0;
@@ -576,9 +578,11 @@ export class Hub {
 			if (p.forecast?.state === 'ok' && p.forecast.daysLeft !== null && p.forecast.daysLeft <= 60) attention.push(`Pool ${p.name} is forecast to be full in ${describeDays(p.forecast.daysLeft)}`);
 		}
 		for (const pool of this.#pools) if (typeof pool.status === 'string' && pool.status !== 'ONLINE') attention.push(`Pool ${String(pool.name)} is ${pool.status.toLowerCase()}`);
-		const [disks, quotas] = await Promise.all([this.diskFacts().catch(() => null), this.quotaRows().catch(() => null)]);
+		const [disks, quotas, backups] = await Promise.all([this.diskFacts().catch(() => null), this.quotaRows().catch(() => null), this.backupProblems().catch(() => null)]);
 		if (disks === null) problems.push('Disks: could not be read');
 		if (quotas === null) problems.push('Dataset quotas: could not be read');
+		if (backups === null) problems.push('Backup tasks: could not be read');
+		for (const b of backups ?? []) attention.push(b.title);
 		for (const d of disks ?? []) {
 			const level = tempLevel(d.type, d.temperature);
 			if (level) attention.push(`Disk ${d.name} is at ${d.temperature} °C`);
@@ -603,15 +607,17 @@ export class Hub {
 	async glance(now = Date.now()): Promise<Glance> {
 		if (this.#glanceCache && now - this.#glanceCache.at < 30_000) return this.#glanceCache.value;
 		const problems: string[] = [];
-		const [system, network, disks, quotas] = await Promise.all([
+		const [system, network, disks, quotas, backups] = await Promise.all([
 			this.system().catch((err: Error) => (problems.push(`System: ${err.message}`), null)),
 			this.networkCached().catch((err: Error) => (problems.push(`Network: ${err.message}`), null)),
 			this.diskFacts().catch(() => null),
-			this.quotaRows().catch(() => null)
+			this.quotaRows().catch(() => null),
+			this.backupProblems().catch(() => null)
 		]);
 		for (const p of [...(system?.problems ?? []), ...(network?.problems ?? [])]) problems.push(p);
 		if (disks === null) problems.push('Disks: could not be read');
 		if (quotas === null) problems.push('Dataset quotas: could not be read');
+		if (backups === null) problems.push('Backup tasks: could not be read');
 		const samples = this.#space.samples();
 		const last = samples[samples.length - 1];
 		const pools = this.#pools
@@ -622,7 +628,7 @@ export class Hub {
 				const points = samples.filter((s) => s.pools[name]).map((s) => ({ t: s.t, value: s.pools[name]![0] }));
 				return { name, change7: rec ? changeOver(samples, (s) => s.pools[name]?.[0], rec[0], 7, now) : null, forecast: rec ? forecast(points, rec[1], now) : null };
 			});
-		const value = toGlance({ system, network, disks, quotas, pools, problems, now }, typeof this.#system?.version === 'string' ? this.#system.version : null);
+		const value = toGlance({ system, network, disks, quotas, backups, pools, problems, now }, typeof this.#system?.version === 'string' ? this.#system.version : null);
 		this.#glanceCache = { at: now, value };
 		return value;
 	}
@@ -659,6 +665,20 @@ export class Hub {
 		if (this.#quotaCache && now - this.#quotaCache.at < maxAgeMs) return this.#quotaCache.value;
 		const value = toQuotaRows(await rpc(this.#requireClient(), 'pool.dataset.query', quotaDatasetsQuery()));
 		this.#quotaCache = { at: now, value };
+		return value;
+	}
+
+	/**
+	 * What is wrong with the replication, cloud sync and rsync tasks, for the notifier, the weekly summary and the Overview (cached five minutes). Null when any part could not be read,
+	 * so an unreadable task list is never taken for "nothing wrong".
+	 */
+	async backupProblems(maxAgeMs = 300_000): Promise<BackupProblem[] | null> {
+		const now = Date.now();
+		if (this.#backupCache && now - this.#backupCache.at < maxAgeMs) return this.#backupCache.value;
+		const [replication, sync] = await Promise.all([this.replication(), this.syncTasks()]);
+		const readable = replication.tasks !== null && sync.cloud !== null && sync.rsync !== null && !replication.problems.length && !sync.problems.length;
+		const value = readable ? backupProblems(replication.tasks!, [...sync.cloud!, ...sync.rsync!], now) : null;
+		this.#backupCache = { at: now, value };
 		return value;
 	}
 
