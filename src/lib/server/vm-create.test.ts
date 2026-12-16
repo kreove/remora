@@ -11,7 +11,7 @@ import type { DatasetDetail } from '../datasets.ts';
 const draft = (over: Partial<VmCreateDraft> = {}): VmCreateDraft => ({ name: 'test_vm', description: '', vcpus: 2, cores: 1, threads: 1, memoryMiB: 2048, bootloader: 'UEFI', secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', time: 'LOCAL', autostart: false, shutdownTimeout: 90, disk: null, nic: null, cdrom: null, ...over });
 const body = (over: Record<string, unknown> = {}) => ({ name: 'test_vm', vcpus: 2, memoryMiB: 2048, ...over });
 const fs = (over: Partial<DatasetDetail> = {}) => ({ name: 'tank/vms', type: 'FILESYSTEM', locked: false, available: 100 * GIB, ...over }) as unknown as DatasetDetail;
-const ctx = (over: Partial<VmCreateContext> = {}): VmCreateContext => ({ vms: [], host: { maxVcpus: 16 }, nicChoices: ['br0', 'enp3s0'], parent: null, target: null, ...over });
+const ctx = (over: Partial<VmCreateContext> = {}): VmCreateContext => ({ vms: [], host: { maxVcpus: 16, supported: true }, nicChoices: ['br0', 'enp3s0'], parent: null, target: null, ...over });
 
 describe('rules shared with the form', () => {
 	it('names: letters, digits and underscore only', () => {
@@ -59,6 +59,7 @@ describe('vmCreateBlocked', () => {
 		expect(vmCreateBlocked(draft(), ctx({ vms: [{ name: 'TEST_VM' } as never] }))).toMatch(/exists already/);
 		expect(vmCreateBlocked(draft(), ctx({ vms: null }))).toMatch(/could not be read/);
 		expect(vmCreateBlocked(draft({ vcpus: 17 }), ctx())).toMatch(/16 at most/);
+		expect(vmCreateBlocked(draft(), ctx({ host: { maxVcpus: 16, supported: false } }))).toMatch(/cannot run virtual machines/);
 	});
 	it('a disk needs an existing unlocked filesystem, a free name and room', () => {
 		const d = draft({ disk: { parent: 'tank/vms', name: 'd1', size: 10 * GIB, bus: 'VIRTIO' } });

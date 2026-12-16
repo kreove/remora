@@ -83,7 +83,7 @@ export function parseVmCreateInput(raw: unknown): VmCreateDraft {
 /** What the checks read fresh from TrueNAS. */
 export interface VmCreateContext {
 	vms: readonly VmRow[] | null;
-	host: Pick<VmHost, 'maxVcpus'>;
+	host: Pick<VmHost, 'maxVcpus' | 'supported'>;
 	/** The bridges and interfaces a network card may attach to; null when they could not be read. */
 	nicChoices: readonly string[] | null;
 	/** The filesystem a new disk goes in, and the dataset it would be named (null: none), when a disk is asked for. */
@@ -95,6 +95,7 @@ export interface VmCreateContext {
 export function vmCreateBlocked(d: VmCreateDraft, ctx: VmCreateContext): string | null {
 	const own = draftProblems(d, ctx.host.maxVcpus);
 	if (own[0]) return own[0];
+	if (!ctx.host.supported) return 'This server cannot run virtual machines (hardware virtualisation is not available), and TrueNAS refuses to make one.';
 	if (ctx.vms === null) return 'The virtual machines could not be read, so Remora cannot tell whether the name is taken.';
 	if (ctx.vms.some((v) => v.name.toLowerCase() === d.name.toLowerCase())) return `A virtual machine named ${d.name} exists already.`;
 	if (d.disk) {

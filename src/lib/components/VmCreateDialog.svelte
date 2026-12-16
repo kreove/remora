@@ -23,6 +23,7 @@
 	let maxVcpus = $state<number | null>(null);
 	let availableMemory = $state<number | null>(null);
 	let supported = $state(true);
+	let loaded = $state(false);
 	let nics = $state<string[] | null>(null);
 	let parents = $state<string[]>([]);
 	let parentFree = $state<number | null>(null);
@@ -90,6 +91,7 @@
 	});
 
 	const problem = $derived.by(() => {
+		if (loaded && !supported) return 'This server cannot run virtual machines (hardware virtualisation is not available), and TrueNAS refuses to make one.';
 		const own = draftProblems(draft, maxVcpus);
 		if (own[0]) return own[0];
 		if (namesKnown && names.some((n) => n.toLowerCase() === draft.name.toLowerCase())) return `A virtual machine named ${draft.name} exists already.`;
@@ -108,7 +110,6 @@
 
 	const warnings = $derived.by(() => {
 		const w: string[] = [];
-		if (!supported) w.push('This server cannot run virtual machines (hardware virtualisation is not available), so the machine can be made but not started.');
 		if (availableMemory !== null && Number.isFinite(memoryMiB) && memoryMiB * MIB > availableMemory) w.push(`${formatBytes(memoryMiB * MIB)} is more than the ${formatBytes(availableMemory)} free for virtual machines now. It can be made, but Remora will not start it while it does not fit.`);
 		if (autostart) w.push('It will start every time the server boots.');
 		return w;
@@ -124,6 +125,7 @@
 			maxVcpus = d.host.maxVcpus;
 			availableMemory = d.host.availableMemory;
 			supported = d.host.supported;
+			loaded = true;
 			nics = d.nics;
 			if (d.nics?.[0]) nicAttach = d.nics[0];
 			const rows = (ds.ok ? ((await ds.json()) as { rows?: Array<{ name?: unknown; type?: unknown }> }).rows : null) ?? [];
