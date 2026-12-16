@@ -71,12 +71,12 @@ describe('what is asked for', () => {
 		expect(VM_DEVICE_FIELDS.some((f) => /password/.test(f))).toBe(false);
 		expect(VM_DEVICE_FIELDS.every((f) => !f.startsWith('attributes.') || /^attributes\.[a-z_]+$/.test(f))).toBe(true);
 	});
-	it('lists reads only: nothing that starts, stops, changes or opens a console', () => {
+	it('lists reads only for the reads: nothing that suspends, changes, creates or opens a console (power is a write, see vm-writes.test.ts)', () => {
 		for (const m of ['vm.query', 'vm.device.query', 'vm.supports_virtualization', 'vm.virtualization_details', 'vm.get_available_memory', 'vm.get_memory_usage', 'vm.maximum_supported_vcpus']) {
 			expect(isReadMethod(m), m).toBe(true);
 			expect(isWriteMethod(m), m).toBe(false);
 		}
-		for (const m of ['vm.start', 'vm.stop', 'vm.poweroff', 'vm.restart', 'vm.suspend', 'vm.resume', 'vm.create', 'vm.update', 'vm.delete', 'vm.clone', 'vm.device.create', 'vm.device.update', 'vm.device.delete', 'vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
+		for (const m of ['vm.suspend', 'vm.resume', 'vm.create', 'vm.update', 'vm.delete', 'vm.clone', 'vm.device.create', 'vm.device.update', 'vm.device.delete', 'vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
 			expect(isReadMethod(m), m).toBe(false);
 			expect(isWriteMethod(m), m).toBe(false);
 		}

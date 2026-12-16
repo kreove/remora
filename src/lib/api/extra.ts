@@ -138,6 +138,11 @@ export interface ExtraMethods {
 	'replication.run': { params: [number]; result: number };
 	// Switch a task on or off: `enabled` is the only field ever sent.
 	'replication.update': { params: [number, { enabled: boolean }]; result: unknown };
+	// Virtual machine power (user's OK 2026-12-16): never overcommit, never force. stop and restart are jobs.
+	'vm.start': { params: [number, { overcommit: false }]; result: null };
+	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };
+	'vm.restart': { params: [number]; result: number };
+	'vm.poweroff': { params: [number]; result: null };
 	'docker.update': { params: [DockerUpdateParam]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };

@@ -2,12 +2,53 @@
 	import { invalidateAll } from '$app/navigation';
 	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const v = $derived(data.vms);
 	let loading = $state(false);
 	let open = $state<Record<number, boolean>>({});
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	// Start, stop, restart, power off: one VM at a time, after a confirmation (the VM's name typed for everything but a start). The server reads the state again.
+	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
+	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
+	let typed = $state('');
+	let acting = $state(false);
+	let note = $state<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+	const ASK: Record<Action, { text: (n: string) => string; button: string; warn: string | null }> = {
+		'vm-start': { text: (n) => `Start ${n}?`, button: 'Start', warn: null },
+		'vm-stop': { text: (n) => `Ask ${n} to shut down?`, button: 'Shut down', warn: 'This sends the guest a shutdown request, like pressing the power button. A guest that ignores it keeps running; use "Power off" then.' },
+		'vm-restart': { text: (n) => `Restart ${n}?`, button: 'Restart', warn: 'The guest is restarted and its unsaved work is lost.' },
+		'vm-poweroff': { text: (n) => `Power off ${n}?`, button: 'Power off', warn: 'The same as pulling the plug: nothing is saved and the guest may need to repair its disks when it starts again.' }
+	};
+	const DONE: Record<Action, string> = { 'vm-start': 'is starting', 'vm-stop': 'was asked to shut down', 'vm-restart': 'is restarting', 'vm-poweroff': 'was powered off' };
+
+	function begin(id: number, name: string, action: Action) {
+		ask = { id, name, action };
+		typed = '';
+		note = null;
+	}
+
+	async function act() {
+		if (!ask) return;
+		acting = true;
+		const was = ask;
+		const result = await postJson('/api/vms', { action: was.action, id: was.id, ...(was.action === 'vm-start' ? {} : { confirm: typed }) });
+		acting = false;
+		if (!result.ok) {
+			note = { tone: 'bad', text: result.message };
+			return;
+		}
+		ask = null;
+		note = { tone: 'ok', text: `${was.name} ${DONE[was.action]}.` };
+		await invalidateAll();
+	}
 
 	async function refresh(): Promise<void> {
 		loading = true;
@@ -32,13 +73,15 @@
 <header class="page-head">
 	<div>
 		<h1>Virtual machines</h1>
-		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Read-only for now.</p>
+		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can start, shut down, restart and power off a VM; making or changing one is done in TrueNAS.</p>
 	</div>
 	<div class="actions">
 		{#if v}<span class="muted small" title={formatDateTime(v.readAt)}>Read {formatRelative(v.readAt)}</span>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
+
+{#if note}<p class="panel note {note.tone === 'bad' ? 'bad' : 'ok'}" role={note.tone === 'bad' ? 'alert' : 'status'}>{note.text}</p>{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the virtual machines: {data.problem}</p>{/if}
 
@@ -84,7 +127,34 @@
 								<td class="chev">
 									<button type="button" class="link" aria-expanded={!!open[vm.id]} aria-label={`${open[vm.id] ? 'Hide' : 'Show'} the details of ${vm.name}`} onclick={() => (open[vm.id] = !open[vm.id])}>{open[vm.id] ? '▾' : '▸'}</button>
 								</td>
-								<td><strong>{vm.name}</strong>{#if vm.description}<div class="muted small">{vm.description}</div>{/if}</td>
+								<td>
+									<strong>{vm.name}</strong>{#if vm.description}<div class="muted small">{vm.description}</div>{/if}
+									{#if canWrite}
+										{#if ask && ask.id === vm.id}
+											<form class="ask" onsubmit={(e) => (e.preventDefault(), void act())}>
+												<span class="small">{ASK[ask.action].text(vm.name)}</span>
+												{#if ASK[ask.action].warn}<span class="small muted">{ASK[ask.action].warn}</span>{/if}
+												{#if ask.action !== 'vm-start'}
+													<label class="small">Type <span class="mono">{vm.name}</span> to confirm <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" /></label>
+												{/if}
+												<span class="ask-buttons">
+													<button type="submit" class="primary" disabled={acting || (ask.action !== 'vm-start' && typed !== vm.name)}>{acting ? 'Working…' : ASK[ask.action].button}</button>
+													<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
+												</span>
+											</form>
+										{:else}
+											<div class="row-actions">
+												{#if vm.state === 'STOPPED'}
+													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
+												{:else if vm.state === 'RUNNING'}
+													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
+													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-restart')}>Restart</button>
+													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-poweroff')}>Power off</button>
+												{/if}
+											</div>
+										{/if}
+									{/if}
+								</td>
 								<td><span class="badge {TONE[vm.state]}">{STATE_LABEL[vm.state]}</span></td>
 								<td>{cpuLabel(vm)}</td>
 								<td class="num">
@@ -183,6 +253,39 @@
 	.num {
 		text-align: right;
 		white-space: nowrap;
+	}
+	.row-actions {
+		display: flex;
+		gap: 0.8rem;
+		flex-wrap: wrap;
+		margin-top: 0.25rem;
+	}
+	.row-actions .link {
+		color: var(--accent);
+		padding-left: 0;
+		text-decoration: underline;
+	}
+	.ask {
+		display: grid;
+		gap: 0.4rem;
+		margin-top: 0.4rem;
+		max-width: 36rem;
+	}
+	.ask label {
+		display: grid;
+		gap: 0.25rem;
+	}
+	.ask-buttons {
+		display: flex;
+		gap: 0.5rem;
+	}
+	.ask .primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	.note.ok {
+		border-left: 3px solid var(--ok, #2a7);
 	}
 	.chev {
 		width: 1.6rem;

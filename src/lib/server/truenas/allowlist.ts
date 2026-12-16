@@ -347,6 +347,12 @@ const WRITES = {
 	'system.ntpserver.update': { job: false, action: 'change an NTP server' },
 	'system.ntpserver.delete': { job: false, action: 'delete an NTP server' },
 	'system.general.checkin': { job: false, action: 'confirm the web interface settings' },
+	// Virtual machine power (user's OK 2026-12-16): start (never with overcommit), graceful stop (never forced), restart, power off. Role VM_WRITE, which on TrueNAS 27 needs Full Admin and also
+	// allows suspend, resume, create, update, delete, clone and device changes, none of which is listed (vm-writes.ts is the line, a test asserts it).
+	'vm.start': { job: false, action: 'start a virtual machine' },
+	'vm.stop': { job: true, action: 'stop a virtual machine' },
+	'vm.restart': { job: true, action: 'restart a virtual machine' },
+	'vm.poweroff': { job: false, action: 'power off a virtual machine' },
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
 	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,
