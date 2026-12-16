@@ -60,6 +60,10 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.registry.query',
 	'catalog.config',
 	// the System settings page: time zone, keyboard, web interface access, directory logins, NTP servers and the choices for them (no secrets in any of them)
+	// the Cloud sync and Rsync page (read-only first draft). Both are selected by field and **never** for a cloud login (`credentials.provider`: keys and tokens), `encryption_password`,
+	// `encryption_salt`, `pre_script`, `post_script`, `args`, `extra` or an SSH key pair; every write and `*.sync|run|abort|restore`, `cloudsync.credentials.*`, `cloudsync.list_*` stay unlisted.
+	'cloudsync.query',
+	'rsynctask.query',
 	// the Replication page (read-only first draft). `replication.query` is selected by field and **never** for `encryption_key`, `encryption_key_location`, `encryption_key_format`,
 	// `ssh_credentials` as a whole (it holds the SSH key pair) or the job's arguments; every write (`replication.create|update|delete|run|run_onetime|restore`, the keychain credential methods,
 	// `replication.config.update`) stays unlisted.

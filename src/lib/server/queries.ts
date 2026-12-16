@@ -282,6 +282,29 @@ export function interfacesQuery(): Params<'interface.query'> {
 }
 
 /**
+ * Cloud sync tasks, by field. **Never** `credentials` as a whole (`credentials.provider` holds the account's keys and tokens: only the credential's name and the provider's type are asked for, by sub-key),
+ * `encryption_password`, `encryption_salt`, `pre_script`, `post_script`, `args`, or `attributes` as a whole (only the bucket and folder).
+ */
+export const CLOUDSYNC_FIELDS = [
+	'id', 'description', 'path', 'direction', 'transfer_mode', 'enabled', 'schedule', 'locked', 'snapshot', 'follow_symlinks', 'filename_encryption', 'create_empty_src_dirs', 'transfers', 'include', 'exclude', 'bwlimit',
+	'credentials.name', 'credentials.provider.type', 'attributes.bucket', 'attributes.folder',
+	'job.id', 'job.state', 'job.progress', 'job.time_started', 'job.time_finished', 'job.error'
+] as const;
+export function cloudsyncQuery(): Params<'cloudsync.query'> {
+	return [[], { select: [...CLOUDSYNC_FIELDS], order_by: ['description'] }];
+}
+
+/** Rsync tasks, by field. **Never** `extra` (arguments), `pre_script`, `post_script` or the SSH credential's attributes (its key pair): only its name, by sub-key. */
+export const RSYNC_FIELDS = [
+	'id', 'desc', 'path', 'user', 'mode', 'remotehost', 'remoteport', 'remotemodule', 'remotepath', 'direction', 'enabled', 'schedule', 'locked', 'archive', 'recursive', 'delete', 'compress', 'times',
+	'preserveperm', 'preserveattr', 'delayupdates', 'ssh_credentials.name',
+	'job.id', 'job.state', 'job.progress', 'job.time_started', 'job.time_finished', 'job.error'
+] as const;
+export function rsyncQuery(): Params<'rsynctask.query'> {
+	return [[], { select: [...RSYNC_FIELDS], order_by: ['path'] }];
+}
+
+/**
  * The replication tasks, by field. **Never** `encryption_key`, `encryption_key_location`, `encryption_key_format`, `ssh_credentials` as a whole (its attributes hold the SSH key pair: only the
  * connection's name, host, port and user name are asked for, by sub-key) or the job as a whole (its arguments): only its id, state, progress and start time.
  */

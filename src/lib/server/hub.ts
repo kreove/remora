@@ -65,7 +65,9 @@ import {
 	networkSettingsQuery,
 	appImagesQuery,
 	ntpServersQuery,
+	cloudsyncQuery,
 	replicationQuery,
+	rsyncQuery,
 	vmDevicesQuery,
 	vmsQuery,
 	appRegistriesQuery,
@@ -121,6 +123,8 @@ import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { AppsSettingsResponse } from '../apps-settings.ts';
 import type { SysSettingsResponse } from '../sys-settings.ts';
 import type { ReplicationResponse } from '../replication.ts';
+import type { SyncTasksResponse } from '../sync-tasks.ts';
+import { toSyncTasks } from './sync-tasks.ts';
 import type { VmsResponse } from '../vms.ts';
 import { toReplication } from './replication.ts';
 import { toVms } from './vms.ts';
@@ -705,6 +709,25 @@ export class Hub {
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
 		return toNetwork({ interfaces, settings, routes, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
+	}
+
+	/** The Cloud sync and Rsync page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
+	async syncTasks(): Promise<SyncTasksResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [cloud, rsync] = await Promise.all([
+			optional('Cloud sync tasks', rpc(client, 'cloudsync.query', cloudsyncQuery())),
+			optional('Rsync tasks', rpc(client, 'rsynctask.query', rsyncQuery()))
+		]);
+		return toSyncTasks({ cloud, rsync, problems, now: Date.now() });
 	}
 
 	/** The Replication page, read fresh. A part that fails is listed in `problems`; the rest still shows. */

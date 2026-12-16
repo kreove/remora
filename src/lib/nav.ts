@@ -15,6 +15,7 @@ export type IconName =
 	| 's3'
 	| 'snapshots'
 	| 'replication'
+	| 'synctasks'
 	| 'files'
 	| 'monitoring'
 	| 'alerts'
@@ -81,6 +82,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 			{ href: '/zfs', label: 'ZFS', icon: 'zfs' },
 			{ href: '/snapshots', label: 'Snapshots', icon: 'snapshots' },
 			{ href: '/replication', label: 'Replication', icon: 'replication' },
+			{ href: '/sync-tasks', label: 'Cloud sync and rsync', icon: 'synctasks' },
 			{ href: '/files', label: 'Files', icon: 'files', needs: 'files' }
 		]
 	},
