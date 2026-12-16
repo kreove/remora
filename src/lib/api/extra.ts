@@ -76,6 +76,24 @@ export interface InterfaceParam {
 	vlan_pcp?: number | null;
 }
 
+/** What Remora sends to change the Docker service's settings: only fields that differ, never `pool` outside the pool action. */
+export interface DockerUpdateParam {
+	enable_image_updates?: boolean;
+	address_pools?: { base: string; size: number }[];
+	cidr_v6?: string;
+	registry_mirrors?: { url: string; insecure: boolean }[];
+	pool?: string | null;
+	migrate_applications?: boolean;
+}
+
+export interface RegistryParam {
+	name?: string;
+	description?: string | null;
+	username?: string;
+	password?: string;
+	uri?: string;
+}
+
 export interface ExtraMethods {
 	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
 	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
@@ -85,6 +103,15 @@ export interface ExtraMethods {
 	'pool.dataset.unlock': { params: [string, { datasets: [{ name: string; passphrase: string }] }]; result: number };
 	// One entry only, type USER or GROUP (never DATASET, the object quotas or PROJECT); a quota_value of 0 removes the quota.
 	'pool.dataset.set_quota': { params: [string, [{ quota_type: 'USER' | 'GROUP'; id: string; quota_value: number }]]; result: null };
+	// Apps settings (user's OK 2026-12-16): the Docker service, the catalog's trains, images and registries.
+	'docker.update': { params: [DockerUpdateParam]; result: number };
+	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
+	'catalog.sync': { params: []; result: number };
+	'app.image.pull': { params: [{ image: string; auth_config?: { username: string; password: string }; registry_uri?: string }]; result: number };
+	'app.image.delete': { params: [string, { force: false }]; result: boolean };
+	'app.registry.create': { params: [RegistryParam & { name: string; username: string; password: string }]; result: unknown };
+	'app.registry.update': { params: [number, RegistryParam]; result: unknown };
+	'app.registry.delete': { params: [number]; result: null };
 	// Network (user's OK 2026-12-16). Interface changes are staged by create/update/delete and only take effect with commit, which TrueNAS undoes by itself unless checkin follows in time.
 	'network.configuration.update': { params: [NetworkConfigPatch]; result: unknown };
 	'staticroute.create': { params: [{ destination: string; gateway: string; description: string }]; result: { id: number } };

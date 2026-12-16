@@ -281,6 +281,18 @@ export function interfacesQuery(): Params<'interface.query'> {
 	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'vlan_pcp', 'bridge_members', 'stp', 'enable_learning', 'lag_ports', 'lag_protocol', 'xmit_hash_policy', 'lacpdu_rate', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
 }
 
+/** The registries TrueNAS pulls images from. **Never `password`** (and the user name is masked by TrueNAS anyway). */
+export const REGISTRY_FIELDS = ['id', 'name', 'description', 'uri', 'username'] as const;
+export function appRegistriesQuery(): Params<'app.registry.query'> {
+	return [[], { select: [...REGISTRY_FIELDS], order_by: ['name'] }];
+}
+
+/** The container images on the box: id, tags, size, age, whether an update exists. Repo digests and the author's comment stay on the box. */
+export const IMAGE_FIELDS = ['id', 'repo_tags', 'size', 'created', 'dangling', 'update_available'] as const;
+export function appImagesQuery(): Params<'app.image.query'> {
+	return [[], { select: [...IMAGE_FIELDS] }];
+}
+
 /** Static routes: destination, gateway and the note. */
 export function staticRoutesQuery(): Params<'staticroute.query'> {
 	return [[], { select: ['id', 'destination', 'gateway', 'description'], order_by: ['id'] }];

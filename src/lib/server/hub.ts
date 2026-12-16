@@ -63,6 +63,8 @@ import {
 	dnsAuthenticatorsQuery,
 	interfacesQuery,
 	networkSettingsQuery,
+	appImagesQuery,
+	appRegistriesQuery,
 	staticRoutesQuery,
 	iscsiAuthQuery,
 	iscsiConfigQuery,
@@ -112,6 +114,8 @@ import type { S3Choices, S3Response } from '../s3.ts';
 import type { NvmeChoices, NvmeResponse } from '../nvmeof.ts';
 import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
+import type { AppsSettingsResponse } from '../apps-settings.ts';
+import { toAppsSettings } from './apps-settings.ts';
 import type { CertificateRow, NetworkResponse } from '../network.ts';
 import { normalizeFingerprint } from '../cert-switch.ts';
 import { changeOver, describeDays, forecast } from '../space.ts';
@@ -691,6 +695,34 @@ export class Hub {
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
 		return toNetwork({ interfaces, settings, routes, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
+	}
+
+	/**
+	 * The Apps settings page: the Docker service, the catalog's trains, the images on the box and (for admins) the registries, read fresh. A part that fails
+	 * is listed in `problems`; the rest still shows.
+	 */
+	async appsSettings(admin: boolean): Promise<AppsSettingsResponse> {
+		const client = this.#requireClient();
+		const problems: string[] = [];
+		const optional = async <T>(what: string, call: Promise<T>): Promise<T | null> => {
+			try {
+				return await call;
+			} catch (err) {
+				problems.push(`${what}: ${(err as Error).message}`);
+				return null;
+			}
+		};
+		const [status, config, space, catalog, trains, images, registries] = await Promise.all([
+			optional('Docker status', rpc(client, 'docker.status', [])),
+			optional('Docker settings', rpc(client, 'docker.config', [])),
+			// no space is reported while no pool is chosen: that is not a problem to show
+			rpc(client, 'app.available_space', []).catch(() => null),
+			optional('Catalog', rpc(client, 'catalog.config', [])),
+			optional('Catalog trains', rpc(client, 'catalog.trains', [])),
+			optional('Images', rpc(client, 'app.image.query', appImagesQuery())),
+			admin ? optional('Registries', rpc(client, 'app.registry.query', appRegistriesQuery())) : Promise.resolve(null)
+		]);
+		return toAppsSettings({ status, config, space, catalog, trains, images, registries, pools: this.poolNames(), apps: this.installedAppNames(), problems, admin, now: Date.now() });
 	}
 
 	/** Every address the box has now (IPv4 and IPv6, link-local ones left out): a new address must not be one of them. Read fresh. */

@@ -199,7 +199,10 @@
 	<span class="muted">
 		{live.apps.length} installed{upgradable ? ` · ${upgradable} with an upgrade` : ''}
 	</span>
-	{#if canWrite}<a class="install" href={href('/apps/install')}>Install an app…</a>{/if}
+	<span class="links">
+		<a href={href('/apps/settings')}>Settings</a>
+		{#if canWrite}<a href={href('/apps/install')}>Install an app…</a>{/if}
+	</span>
 </div>
 
 {#each removals as r, i (i)}
@@ -452,8 +455,10 @@
 	.top h1 {
 		margin: 0;
 	}
-	.install {
+	.links {
 		margin-left: auto;
+		display: flex;
+		gap: 1rem;
 	}
 	.grid {
 		display: grid;

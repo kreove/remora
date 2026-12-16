@@ -52,6 +52,14 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// installing from the catalog: the list of available apps and one app's details (including its settings schema)
 	'app.available',
 	'catalog.get_app_details',
+	// the Apps settings page: the Docker service (status, pool, address pools, mirrors), the catalog's trains, the images on the box, the registries (never selecting a password: REGISTRY_FIELDS) and the space left
+	'docker.config',
+	'docker.status',
+	'app.available_space',
+	'app.image.query',
+	'app.registry.query',
+	'catalog.config',
+	'catalog.trains',
 	// editing a periodic snapshot task: what would the change do to snapshots that already exist? (a preview, changes nothing)
 	'pool.snapshottask.update_will_change_retention_for',
 	'pool.snapshottask.delete_will_change_retention_for',
@@ -305,6 +313,18 @@ const WRITES = {
 	'certificate.delete': { job: true, action: 'delete certificate' },
 	'system.general.update': { job: false, action: 'change the web interface certificate' },
 	'system.general.checkin': { job: false, action: 'confirm the web interface settings' },
+	// Apps settings (user's OK 2026-12-16: choose or unset the apps pool, Docker address pools, registry mirrors and image update checks, the catalog's trains and a sync,
+	// pull and delete container images, manage the registries TrueNAS pulls from). docker.update needs DOCKER_WRITE, which on TrueNAS 27 only a Full Admin holds; the rest APPS_WRITE
+	// (TrueNAS adds CATALOG_WRITE with it). docker.update is only sent with the fields of DockerUpdateParam; never `docker.backup`, `docker.restore_backup`, `docker.delete_backup`,
+	// `app.image.delete` with `force`, or a custom registry script (apps-settings-writes.ts is the line).
+	'docker.update': { job: true, action: 'change the Docker settings for apps' },
+	'catalog.update': { job: false, action: 'change the catalog trains' },
+	'catalog.sync': { job: true, action: 'sync the app catalog' },
+	'app.image.pull': { job: true, action: 'pull a container image' },
+	'app.image.delete': { job: false, action: 'delete a container image' },
+	'app.registry.create': { job: false, action: 'create a container registry login' },
+	'app.registry.update': { job: false, action: 'change a container registry login' },
+	'app.registry.delete': { job: false, action: 'delete a container registry login' },
 	// Network settings (user's OK 2026-12-16: host name, domain, DNS and gateways; interface addresses and DHCP; VLANs, bonds and bridges; static routes; roles NETWORK_GENERAL_WRITE and
 	// NETWORK_INTERFACE_WRITE, which on TrueNAS 27 only a Full Admin holds). network.configuration.update only with the fields of NetworkConfigPatch (never the proxy, the hosts file,
 	// service announcements or activity filter). An interface change is staged with interface.create/update/delete and applied with interface.commit {rollback: true, checkin_timeout},
