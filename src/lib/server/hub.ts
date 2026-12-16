@@ -41,6 +41,7 @@ import {
 	datasetTotal,
 	datasetSnapshotsQuery,
 	disksQuery,
+	diskIdentifierQuery,
 	groupsQuery,
 	LIVE_EVENTS,
 	MAX_SNAPSHOTS_PER_DATASET,
@@ -1061,6 +1062,13 @@ export class Hub {
 		const [pool] = toZfsPools({ pools, scrubs: null, disks: toDisks(disks, null), roots: new Map() });
 		if (!pool || pool.name !== name) return null;
 		return { id: pool.id, pool, free: toFreeDisks(unused, all) };
+	}
+
+	/** One disk's identifier (it contains the serial number), for the `pool.replace` call only: never returned to the browser. Null when TrueNAS has no such disk. */
+	async diskIdentifier(name: string): Promise<string | null> {
+		const rows = (await rpc(this.#requireClient(), 'disk.query', diskIdentifierQuery(name))) as unknown as { identifier?: unknown }[];
+		const id = rows[0]?.identifier;
+		return typeof id === 'string' && id ? id : null;
 	}
 
 	/** A pool and its scrub schedules, read fresh (before a schedule is created or changed). Null when TrueNAS has no such pool. */

@@ -109,6 +109,8 @@ describe('poolEditCall: exactly one call, in exactly this shape', () => {
 	it('sends only the label (or the target and new disk) for the disk operations: no wipe, force or preserve flags', () => {
 		expect(poolEditCall(edit({ action: 'remove', guid: '300' }), 7, p())).toEqual({ method: 'pool.remove', params: [7, { label: '300' }] });
 		expect(poolEditCall(edit({ action: 'replace', guid: '3', disk: 'sde' }), 7, p())).toEqual({ method: 'pool.replace', params: [7, { label: '3', disk: 'sde' }] });
+		// pool.replace wants the disk's identifier, not its name; attach takes the name
+		expect(poolEditCall(edit({ action: 'replace', guid: '3', disk: 'sde' }), 7, p(), '{serial}ABC')).toEqual({ method: 'pool.replace', params: [7, { label: '3', disk: '{serial}ABC' }] });
 		expect(poolEditCall(edit({ action: 'attach', guid: '100', disk: 'sde' }), 7, p())).toEqual({ method: 'pool.attach', params: [7, { target_vdev: '100', new_disk: 'sde' }] });
 		expect(poolEditCall(edit({ action: 'detach', guid: '3' }), 7, p())).toEqual({ method: 'pool.detach', params: [7, { label: '3' }] });
 		expect(poolEditCall(edit({ action: 'offline', guid: '3' }), 7, p())).toEqual({ method: 'pool.offline', params: [7, { label: '3' }] });

@@ -83,7 +83,9 @@ export function parsePoolEditInput(raw: unknown): PoolEditInput {
 export function poolEditCall(
 	input: PoolEditInput,
 	id: number,
-	pool: EditablePool
+	pool: EditablePool,
+	/** The new disk's identifier, which `pool.replace` wants in place of its name (see `diskIdentifierQuery`). */
+	diskKey?: string
 ): { method: 'pool.update'; params: Params<'pool.update'> } | { method: 'pool.remove'; params: Params<'pool.remove'> } | { method: 'pool.replace'; params: Params<'pool.replace'> } | { method: 'pool.attach'; params: Params<'pool.attach'> } | { method: 'pool.detach'; params: Params<'pool.detach'> } | { method: 'pool.offline'; params: Params<'pool.offline'> } | { method: 'pool.online'; params: Params<'pool.online'> } {
 	const guid = input.guid ?? '';
 	switch (input.action) {
@@ -106,7 +108,7 @@ export function poolEditCall(
 		case 'remove':
 			return { method: 'pool.remove', params: [id, { label: guid }] };
 		case 'replace':
-			return { method: 'pool.replace', params: [id, { label: guid, disk: input.disk ?? '' }] };
+			return { method: 'pool.replace', params: [id, { label: guid, disk: diskKey ?? input.disk ?? '' }] };
 		case 'attach':
 			return { method: 'pool.attach', params: [id, { target_vdev: guid, new_disk: input.disk ?? '' }] };
 		case 'detach':
@@ -119,8 +121,8 @@ export function poolEditCall(
 }
 
 /** Runs the change. The audit target names the pool and the devices (kernel names, never serial numbers). A job returns its id. */
-export async function editPool(writer: Writer, actor: Actor, input: PoolEditInput, id: number, pool: EditablePool): Promise<{ jobId: number | null }> {
-	const call = poolEditCall(input, id, pool);
+export async function editPool(writer: Writer, actor: Actor, input: PoolEditInput, id: number, pool: EditablePool, diskKey?: string): Promise<{ jobId: number | null }> {
+	const call = poolEditCall(input, id, pool, diskKey);
 	const target = describeEdit(input, pool);
 	// one writer.run per branch keeps each method's parameter type checked
 	let jobId: number | undefined;

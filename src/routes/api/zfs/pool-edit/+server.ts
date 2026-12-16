@@ -30,7 +30,12 @@ export const POST: RequestHandler = async (event) => {
 		if (!state) return json({ message: `Not done: TrueNAS has no pool named ${input.pool}.` }, { status: 409 });
 		const blocked = editBlocked(input, state.pool, state.free.disks);
 		if (blocked) return json({ message: `Not done: ${blocked}` }, { status: 409 });
-		const run = await editPool(writer, actor, input, state.id, state.pool);
+		let diskKey: string | undefined;
+		if (input.action === 'replace') {
+			diskKey = (await hub.diskIdentifier(input.disk ?? '')) ?? undefined;
+			if (!diskKey) return json({ message: `Not done: TrueNAS does not know the disk ${input.disk}.` }, { status: 409 });
+		}
+		const run = await editPool(writer, actor, input, state.id, state.pool, diskKey);
 		return json({ jobId: run.jobId }, { status: run.jobId === null ? 200 : 202 });
 	} catch (err) {
 		return writeFailure(err);

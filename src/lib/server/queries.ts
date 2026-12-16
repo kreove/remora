@@ -226,6 +226,14 @@ export function disksQuery(): Params<'disk.query'> {
 	return [[], { select: [...DISK_FIELDS] }];
 }
 
+/**
+ * One disk's identifier, for `pool.replace` only (it wants the identifier, not the device name; `pool.attach` and the topology calls take the name). The identifier
+ * contains the serial number, so it is read on the server for that one call and never returned, logged or audited.
+ */
+export function diskIdentifierQuery(name: string): Params<'disk.query'> {
+	return [[['name', '=', name]], { select: ['identifier'] }];
+}
+
 /** The root dataset's properties the ZFS page shows: what new datasets in the pool inherit, and where its space goes. */
 export const ZFS_ROOT_PROPERTIES = [
 	'compression',
