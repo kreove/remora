@@ -31,7 +31,8 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { API_VERSION } from '../api/generated/index.ts';
 import { PRIMARY_ID, type ServerInfo } from '../servers.ts';
-import { auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
+import { audit, auditStatus, closeAuditLog, openAuditLog } from './audit.ts';
+import { ConsoleSessions } from './vm-console.ts';
 import { currentServerId } from './context.ts';
 import { ServersStore, type StoredServer } from './servers-store.ts';
 import { parseExpiryDate } from '../secret.ts';
@@ -561,4 +562,26 @@ export async function disposeServices(): Promise<void> {
 	const reg = await registry;
 	if (reg) await Promise.all([...reg.entries.values()].map((e) => stopServices(e.services).catch(() => {})));
 	closeAuditLog();
+}
+
+const CONSOLES_KEY = Symbol.for('remora.consoles');
+
+/**
+ * The open virtual-console sessions (one set for the whole process, kept across hot reloads). Opening and closing are audited here; the opening entry
+ * is written by the route first (`requested`), so a console is never opened when the audit log can't be written.
+ */
+export function getConsoles(): ConsoleSessions {
+	const g = globalThis as typeof globalThis & { [CONSOLES_KEY]?: ConsoleSessions };
+	g[CONSOLES_KEY] ??= new ConsoleSessions((event, info, detail) => {
+		const kib = (n: number | undefined) => `${Math.round((n ?? 0) / 1024)} KiB`;
+		audit({
+			user: info.actor,
+			method: 'remora.console',
+			action: event === 'open' ? 'open console' : 'close console',
+			target: event === 'open' ? `open the console of virtual machine ${info.vmName}` : `close the console of virtual machine ${info.vmName} (${detail.reason ?? 'closed'}; ${kib(detail.down)} from the display, ${kib(detail.up)} to it)`,
+			outcome: 'ok',
+			...(info.server === PRIMARY_ID ? {} : { server: info.server })
+		});
+	});
+	return g[CONSOLES_KEY];
 }

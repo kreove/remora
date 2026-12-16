@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
+	import VmConsoleDialog from '#lib/components/VmConsoleDialog.svelte';
 	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -19,6 +20,7 @@
 	// Start, stop, restart, power off: one VM at a time, after a confirmation (the VM's name typed for everything but a start). The server reads the state again.
 	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
 	let creating = $state(false);
+	let consoleOf = $state<{ id: number; name: string } | null>(null);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
 	let typed = $state('');
 	let acting = $state(false);
@@ -150,6 +152,7 @@
 												{#if vm.state === 'STOPPED'}
 													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
 												{:else if vm.state === 'RUNNING'}
+													<button type="button" class="link" onclick={() => (consoleOf = { id: vm.id, name: vm.name })}>Console</button>
 													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
 													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-restart')}>Restart</button>
 													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-poweroff')}>Power off</button>
@@ -204,6 +207,10 @@
 			</div>
 		</section>
 	{/if}
+{/if}
+
+{#if consoleOf}
+	<VmConsoleDialog vm={consoleOf} onclose={() => (consoleOf = null)} />
 {/if}
 
 {#if creating}

@@ -1,7 +1,8 @@
 /**
  * Turns TrueNAS's virtual machines, their devices and the host's capacity into what the Virtual machines page shows (`lib/vms.ts`). Read defensively: a missing field is a
- * missing value. **No device's password, console or display address ever goes on** (the queries do not ask for them, and nothing here reads `password`).
+ * missing value. **No device's password ever goes on** (the queries do not ask for it, and nothing here reads `password`). The display's address and port are read for the console only (`toDisplays`), on the server.
  */
+import type { DisplayInfo } from '../vm-console.ts';
 import { MIB, vmNotes, vmState, type VmDevice, type VmDeviceKind, type VmHost, type VmRow, type VmsResponse } from '../vms.ts';
 
 type Obj = Record<string, unknown>;
@@ -14,6 +15,17 @@ const KINDS: Record<string, VmDeviceKind> = { DISK: 'DISK', RAW: 'RAW', CDROM: '
 
 /** `/dev/zvol/tank/vm1` and `/mnt/tank/iso/x.iso` read better without the prefix TrueNAS adds to a zvol. */
 export const prettyPath = (p: string): string => p.replace(/^\/dev\/zvol\//, 'zvol ');
+
+/** The display devices in a `vm.device.query` answer, for the console: type, port and the address it listens on (never a password: it is not selected). */
+export function toDisplays(rows: unknown): DisplayInfo[] {
+	const out: DisplayInfo[] = [];
+	for (const raw of Array.isArray(rows) ? rows : []) {
+		const a = obj(obj(raw).attributes);
+		if (a.dtype !== 'DISPLAY') continue;
+		out.push({ type: text(a.type) ?? 'SPICE', port: num(a.port), bind: text(a.bind) ?? '127.0.0.1' });
+	}
+	return out;
+}
 
 export function toDevice(raw: unknown): VmDevice | null {
 	const r = obj(raw);

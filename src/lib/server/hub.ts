@@ -72,6 +72,7 @@ import {
 	rsyncQuery,
 	vmDevicesQuery,
 	vmsQuery,
+	vmDevicesOfQuery,
 	vmNicChoicesQuery,
 	appRegistriesQuery,
 	staticRoutesQuery,
@@ -131,7 +132,8 @@ import type { SyncTasksResponse } from '../sync-tasks.ts';
 import { toSyncTasks } from './sync-tasks.ts';
 import type { VmsResponse } from '../vms.ts';
 import { toReplication } from './replication.ts';
-import { toVms } from './vms.ts';
+import { toDisplays, toVms } from './vms.ts';
+import type { DisplayInfo } from '../vm-console.ts';
 import { toSysSettings } from './sys-settings.ts';
 import { toAppsSettings } from './apps-settings.ts';
 import type { CertificateRow, NetworkResponse } from '../network.ts';
@@ -787,6 +789,11 @@ export class Hub {
 	}
 
 	/** The Virtual machines page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
+	/** A VM's display devices as TrueNAS has them now (type, port, listening address), for the console. Never a password. */
+	async vmDisplays(vmId: number): Promise<DisplayInfo[]> {
+		return toDisplays(await rpc(this.#requireClient(), 'vm.device.query', vmDevicesOfQuery(vmId)));
+	}
+
 	/** The names a VM's network card may attach to (host bridges, then interfaces for a MACVLAN), read fresh. Throws when TrueNAS can't say. */
 	async vmNicChoices(): Promise<string[]> {
 		const c = await rpc(this.#requireClient(), 'vm.device.nic_attach_choices', vmNicChoicesQuery());
