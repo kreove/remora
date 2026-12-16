@@ -788,7 +788,6 @@ export class Hub {
 		return toReplication({ tasks, config, problems, now: Date.now() });
 	}
 
-	/** The Virtual machines page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
 	/** A VM's display devices as TrueNAS has them now (type, port, listening address), for the console. Never a password. */
 	async vmDisplays(vmId: number): Promise<DisplayInfo[]> {
 		return toDisplays(await rpc(this.#requireClient(), 'vm.device.query', vmDevicesOfQuery(vmId)));
@@ -800,6 +799,7 @@ export class Hub {
 		return [...new Set([...(c.BRIDGE ?? []), ...(c.MACVLAN ?? [])])];
 	}
 
+	/** The Virtual machines page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
 	async vms(): Promise<VmsResponse> {
 		const client = this.#requireClient();
 		const problems: string[] = [];
