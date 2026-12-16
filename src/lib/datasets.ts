@@ -59,6 +59,9 @@ export const CHOICES: Record<ChoiceKey, readonly string[]> = {
 	exec: ['INHERIT', 'ON', 'OFF']
 };
 
+/** The settings the create form offers: a new dataset is never read-only and has no use for a snapshot-folder choice. */
+export const CREATE_CHOICE_KEYS: readonly ChoiceKey[] = ['compression', 'atime', 'recordsize', 'sync', 'copies', 'exec'];
+
 /** Turning sync off makes ZFS tell a client a write is safe before it is on disk: the last few seconds are lost in a power cut or crash. */
 export const SYNC_OFF_WARNING =
 	'With sync off, a power cut or crash loses the last few seconds of writes, even ones a client was told were saved. Virtual machine disks, databases and NFS datastores can be left corrupt.';

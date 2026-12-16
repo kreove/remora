@@ -1,4 +1,4 @@
-/** POST /api/datasets/create {"parent", "name", "shareType", "comments", "quota", "compression"}   a new filesystem under an existing one (admins only). */
+/** POST /api/datasets/create {"parent", "name", "shareType", "comments", "quota", "compression", "atime", "recordsize", "sync", "copies", "exec", "acceptSyncOff"}   a new filesystem under an existing one (admins only). */
 import { json } from '@sveltejs/kit';
 import { requireWriteAccess } from '#lib/server/auth/require.ts';
 import { createDataset, parseCreateDatasetInput } from '#lib/server/dataset-writes.ts';

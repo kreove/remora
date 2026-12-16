@@ -6,7 +6,7 @@
  * Delete is never recursive and never forced, and the server checks (again) that the dataset
  * has no children, snapshots or users before it asks TrueNAS.
  */
-import { ALERT_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey, SYNC_OFF_WARNING } from '../datasets.ts';
+import { ALERT_KEYS, CREATE_CHOICE_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey, SYNC_OFF_WARNING } from '../datasets.ts';
 import { InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -38,7 +38,7 @@ export interface CreateDatasetInput {
 	parent: string;
 	name: string;
 	shareType: (typeof SHARE_TYPES)[number];
-	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'quota_warning' | 'quota_critical' | 'compression'>;
+	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'quota_warning' | 'quota_critical' | 'compression' | 'atime' | 'recordsize' | 'sync' | 'copies' | 'exec'>;
 }
 
 export function asObject(raw: unknown, allowed: readonly string[]): Record<string, unknown> {
@@ -127,14 +127,17 @@ export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: 
 }
 
 export function parseCreateDatasetInput(raw: unknown): CreateDatasetInput {
-	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'quota_warning', 'quota_critical', 'compression']);
+	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'quota_warning', 'quota_critical', 'acceptSyncOff', ...CREATE_CHOICE_KEYS]);
 	const parent = datasetName(body.parent, 'Parent');
 	if (isProtectedDataset(parent)) throw new InputError('Remora leaves system datasets alone.');
 	const name = typeof body.name === 'string' ? body.name.trim() : '';
 	if (!isDatasetComponent(name) || name.startsWith('.')) throw new InputError('A dataset name uses letters, digits and _ . : - only (no spaces or /), and starts with a letter or digit.');
 	const shareType = body.shareType === undefined ? 'GENERIC' : body.shareType;
 	if (!SHARE_TYPES.includes(shareType as never)) throw new InputError(`Type must be one of ${SHARE_TYPES.join(', ')}.`);
-	const changes = parseChanges(body, ['comments', 'quota', 'quota_warning', 'quota_critical', 'compression']);
+	const changes = parseChanges(body, ['comments', 'quota', 'quota_warning', 'quota_critical', ...CREATE_CHOICE_KEYS]);
+	// A new dataset inherits anyway: INHERIT is not sent.
+	for (const key of CREATE_CHOICE_KEYS) if (changes[key] === 'INHERIT') delete changes[key];
+	if (changes.sync === 'DISABLED' && body.acceptSyncOff !== true) throw new InputError(`${SYNC_OFF_WARNING} Tick the box to accept that.`);
 	return { parent, name, shareType: shareType as CreateDatasetInput['shareType'], changes };
 }
 

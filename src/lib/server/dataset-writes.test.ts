@@ -66,6 +66,14 @@ describe('dataset input', () => {
 		expect(() => parseUpdateDatasetInput({ quota: null })).toThrow(/not a dataset name/);
 	});
 
+	it('takes the same settings at creation, leaves out what is inherited, and wants the tick for sync off', () => {
+		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x', recordsize: '1M', sync: 'ALWAYS', copies: '2', exec: 'OFF', atime: 'OFF', compression: 'INHERIT' }).changes).toEqual({ recordsize: '1M', sync: 'ALWAYS', copies: '2', exec: 'OFF', atime: 'OFF' });
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', sync: 'DISABLED' })).toThrow(/Tick the box/);
+		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x', sync: 'DISABLED', acceptSyncOff: true }).changes).toEqual({ sync: 'DISABLED' });
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', recordsize: '3K' })).toThrow(/must be one of/);
+		for (const extra of ['readonly', 'snapdir', 'deduplication']) expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', [extra]: 'ON' })).toThrow(new RegExp(`Not accepted here: ${extra}`));
+	});
+
 	it('creates one filesystem under a parent, with a few settings', () => {
 		expect(parseCreateDatasetInput({ parent: 'minivault/remora-scratch', name: 'kid', comments: 'test', quota: 1073741824, compression: 'LZ4' })).toEqual({
 			parent: 'minivault/remora-scratch',

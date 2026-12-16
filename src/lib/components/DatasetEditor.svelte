@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { href } from '#lib/href.ts';
 	import { tick } from 'svelte';
-	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, MIN_QUOTA, SIZE_KEYS, SYNC_OFF_WARNING, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
+	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, CREATE_CHOICE_KEYS, MIN_QUOTA, SIZE_KEYS, SYNC_OFF_WARNING, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
 	import type { FilesAccess } from '#lib/files-access.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
@@ -243,7 +243,11 @@
 			const a = readAlerts(['quota_warning', 'quota_critical']);
 			if (a.bad) return void (message = a.bad);
 			for (const key of ['quota_warning', 'quota_critical'] as const) if (a.values[key] !== 'INHERIT') body[key] = a.values[key];
-			if (choices.compression !== 'INHERIT') body.compression = choices.compression;
+			for (const key of CREATE_CHOICE_KEYS) if (choices[key] !== 'INHERIT') body[key] = choices[key];
+			if (body.sync === 'DISABLED') {
+				if (!acceptSyncOff) return void (message = 'Tick the box to accept that sync off can lose the last seconds of writes.');
+				body.acceptSyncOff = true;
+			}
 			busy = true;
 			const result = await postJson('/api/datasets/create', body);
 			busy = false;
@@ -373,32 +377,23 @@
 				</div>
 			{/each}
 
-			{#if creating}
-				<label>
-					Compression
-					<select bind:value={choices.compression}>
-						{#each CHOICES.compression as value (value)}<option {value}>{value === 'INHERIT' ? 'Inherit from the parent' : value}</option>{/each}
-					</select>
-				</label>
-			{:else}
-				<div class="grid">
-					{#each Object.keys(CHOICES) as key (key)}
-						{@const k = key as ChoiceKey}
-						<label>
-							{CHOICE_LABELS[k]}
-							<select bind:value={choices[k]}>
-								{#each options(k) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-							</select>
-							{#if CHOICE_HINTS[k]}<span class="muted small">{CHOICE_HINTS[k]}</span>{/if}
-						</label>
-					{/each}
-				</div>
-				{#if choices.sync === 'DISABLED' && detail?.settings.sync !== 'DISABLED'}
-					<label class="check">
-						<input type="checkbox" bind:checked={acceptSyncOff} />
-						<span>{SYNC_OFF_WARNING} I accept that.</span>
+			<div class="grid">
+				{#each creating ? CREATE_CHOICE_KEYS : Object.keys(CHOICES) as key (key)}
+					{@const k = key as ChoiceKey}
+					<label>
+						{CHOICE_LABELS[k]}
+						<select bind:value={choices[k]}>
+							{#each options(k) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+						</select>
+						{#if CHOICE_HINTS[k]}<span class="muted small">{CHOICE_HINTS[k]}</span>{/if}
 					</label>
-				{/if}
+				{/each}
+			</div>
+			{#if choices.sync === 'DISABLED' && (creating || detail?.settings.sync !== 'DISABLED')}
+				<label class="check">
+					<input type="checkbox" bind:checked={acceptSyncOff} />
+					<span>{SYNC_OFF_WARNING} I accept that.</span>
+				</label>
 			{/if}
 
 			{#if !creating && access?.configured && !access.blocked}
@@ -503,7 +498,7 @@
 					<button type="submit" class="primary" disabled={busy}>{busy ? 'Saving…' : creating ? 'Create dataset' : 'Save'}</button>
 				</div>
 				{#if detail?.delete_blocked}<p class="muted small">Can't delete: {detail.delete_blocked}</p>{/if}
-				<p class="muted small">Encryption, permissions (ACLs), record size and other settings are in the TrueNAS UI.</p>
+				<p class="muted small">Encryption, permissions (ACLs), deduplication and other settings are in the TrueNAS UI.</p>
 			{/if}
 		{/if}
 	</form>
