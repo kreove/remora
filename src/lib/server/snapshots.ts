@@ -32,6 +32,15 @@ export function holdTags(raw: unknown): string[] {
 		.sort();
 }
 
+/**
+ * ZFS's `creation` is epoch seconds. TrueNAS 25.10 sent it as {"$date": ms}; 27 sends the plain number of seconds (seen on
+ * file03: 1797382800), which showed every snapshot as 20783 days old. A number this small is seconds.
+ */
+function creationMs(value: unknown): number | null {
+	const n = toEpochMs(value);
+	return n !== null && typeof value === 'number' && n < 1e11 ? n * 1000 : n;
+}
+
 export function toSnapshotRow(raw: unknown): SnapshotRow {
 	const s = (raw ?? {}) as Record<string, unknown>;
 	const props = (s.properties ?? {}) as Record<string, unknown>;
@@ -42,7 +51,7 @@ export function toSnapshotRow(raw: unknown): SnapshotRow {
 		name,
 		snapshotName: String(s.snapshot_name ?? name.split('@')[1] ?? ''),
 		dataset: String(s.dataset ?? name.split('@')[0] ?? ''),
-		created: toEpochMs(zfsParsed(props.creation)),
+		created: creationMs(zfsParsed(props.creation)),
 		used: num(props.used),
 		referenced: num(props.referenced),
 		expires: retention ? toEpochMs(retention.datetime) : null,

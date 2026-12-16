@@ -69,6 +69,12 @@ describe('snapshot rows', () => {
 		expect(toSnapshotRows(null)).toEqual([]);
 	});
 
+	it('reads the creation time as milliseconds whether TrueNAS sends {$date: ms} (25.10) or plain seconds (27)', () => {
+		const at = (parsed: unknown) => toSnapshotRow({ ...manual, properties: { ...manual.properties, creation: prop('', '1797382800', parsed) } }).created;
+		expect(at({ $date: 1797382800000 })).toBe(1797382800000);
+		expect(at(1797382800)).toBe(1797382800000);
+	});
+
 	it('accepts dataset names only', () => {
 		expect(isDatasetName('vault')).toBe(true);
 		expect(isDatasetName('minivault/backups/veeam')).toBe(true);

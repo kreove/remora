@@ -4,6 +4,8 @@
 	import { formatBytes, formatRelative, zfsParsed } from '#lib/format.ts';
 	import TaskDelete from '#lib/components/TaskDelete.svelte';
 	import TaskEditor from '#lib/components/TaskEditor.svelte';
+	import { allParents, buildTree, defaultExpanded, revealed, toggled, visibleRows } from '#lib/dataset-tree.ts';
+	import { untrack } from 'svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
 	import type { DatasetPageResponse, SnapshotListResponse, SnapshotRow, SnapshotTask } from '#lib/live.ts';
@@ -79,6 +81,27 @@
 		const url = new URL(page.url.href);
 		url.searchParams.set('dataset', name);
 		void goto(url, { replace: true, reset: false });
+	}
+
+	// --- the dataset pane: a tree like a file explorer's folder pane -----------------------------
+	const tree = $derived(buildTree(datasets ?? []));
+	let expanded = $state.raw<Set<string> | null>(null);
+	let treeQuery = $state('');
+	const treeRows = $derived(expanded ? visibleRows(tree, expanded, treeQuery) : []);
+
+	$effect(() => {
+		// Open the pools the first time, and always the way to the selected dataset (not what the person closed since).
+		const t = tree;
+		const sel = selected;
+		if (!datasets) return;
+		untrack(() => {
+			const base = expanded ?? defaultExpanded(t);
+			expanded = sel && t.nodes.has(sel) ? revealed(t, base, sel) : base;
+		});
+	});
+
+	function toggleNode(name: string): void {
+		if (expanded) expanded = toggled(expanded, name);
 	}
 
 	let list = $state.raw<SnapshotListResponse | null>(null);
@@ -485,16 +508,53 @@
 </section>
 
 <section>
-	<div class="browse-top">
-		<h2>Browse</h2>
-		{#if datasets}
-			<select aria-label="Dataset" value={selected ?? ''} onchange={(e) => select(e.currentTarget.value)}>
-				{#if selected && !datasets.some((d) => d.name === selected)}<option value={selected}>{selected}</option>{/if}
-				{#each datasets as d (d.name)}
-					<option value={d.name}>{d.name}{d.snapshotBytes ? ` (${formatBytes(d.snapshotBytes)} in snapshots)` : ''}</option>
+	<h2>Browse</h2>
+	<div class="explorer">
+	<nav class="pane" aria-label="Datasets">
+		<div class="pane-top">
+			<input type="search" bind:value={treeQuery} placeholder="Find a dataset…" aria-label="Find a dataset" autocomplete="off" spellcheck="false" />
+			<button type="button" class="mini" onclick={() => (expanded = allParents(tree))} disabled={!datasets || !!treeQuery.trim()} title="Open every dataset">Expand</button>
+			<button type="button" class="mini" onclick={() => (expanded = new Set())} disabled={!datasets || !!treeQuery.trim()} title="Close every dataset">Collapse</button>
+		</div>
+		<div class="tree" role="tree">
+			{#if datasetsError}
+				<p class="notice error">Could not load the datasets: {datasetsError}</p>
+			{:else if !datasets}
+				<p class="muted small pad">Loading…</p>
+			{:else}
+				{#each treeRows as r (r.node.name)}
+					{@const node = r.node}
+					<div
+						class="node"
+						class:current={node.name === selected}
+						class:dim={!!treeQuery.trim() && !r.match}
+						role="treeitem"
+						aria-selected={node.name === selected}
+						aria-level={node.depth + 1}
+						aria-expanded={node.children.length ? r.open : undefined}
+						style:padding-left="{0.3 + node.depth * 0.9}rem"
+					>
+						{#if node.children.length}
+							<button type="button" class="chev" class:open={r.open} onclick={() => toggleNode(node.name)} disabled={!!treeQuery.trim()} aria-label="{r.open ? 'Close' : 'Open'} {node.name}" title={r.open ? 'Close' : 'Open'}>
+								<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+							</button>
+						{:else}
+							<span class="chev-space"></span>
+						{/if}
+						<button type="button" class="pick" onclick={() => select(node.name)} title={node.name}>
+							<span class="ellipsis">{node.label}</span>
+							{#if node.data.snapshotBytes}<span class="muted small snapsize" title="Held by snapshots">{formatBytes(node.data.snapshotBytes)}</span>{/if}
+						</button>
+					</div>
+				{:else}
+					<p class="muted small pad">{treeQuery.trim() ? 'No dataset matches.' : 'No datasets.'}</p>
 				{/each}
-			</select>
-		{/if}
+			{/if}
+		</div>
+	</nav>
+	<div class="content">
+	<div class="browse-top">
+		{#if selected}<strong class="mono ellipsis" title={selected}>{selected}</strong>{/if}
 		{#if shown}
 			<span class="muted small">
 				{shown.length} snapshot{shown.length === 1 ? '' : 's'}{#if selectedBytes !== null}, {formatBytes(selectedBytes)} held by snapshots{/if}
@@ -702,6 +762,8 @@
 		{/if}
 	</div>
 	<p class="muted small">Shows the snapshots of the dataset itself, not of the datasets below it.</p>
+	</div>
+	</div>
 </section>
 
 <style>
@@ -735,13 +797,16 @@
 		min-width: 660px;
 	}
 	.row.snaps {
-		grid-template-columns: minmax(220px, 2.2fr) 110px 90px 100px minmax(130px, 1fr);
+		grid-template-columns: minmax(200px, 2.2fr) 90px 70px 90px minmax(90px, 1fr);
+		min-width: 640px;
 	}
 	.row.snaps.selectable {
-		grid-template-columns: 24px minmax(200px, 2.2fr) 110px 90px 100px minmax(130px, 1fr);
+		grid-template-columns: 24px minmax(200px, 2.2fr) 90px 70px 90px minmax(90px, 1fr);
 	}
 	.snapname {
 		display: flex;
+		flex-wrap: wrap;
+		row-gap: 0.2rem;
 		gap: 0.6rem;
 		align-items: baseline;
 		min-width: 0;
@@ -907,9 +972,124 @@
 	.browse-top h2 {
 		margin: 0;
 	}
-	select {
+	.explorer {
+		display: grid;
+		grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+	.content {
+		min-width: 0;
+	}
+	.pane {
+		position: sticky;
+		top: 0.5rem;
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--panel);
+		max-height: calc(100vh - 2rem);
+		min-height: 14rem;
+	}
+	.pane-top {
+		display: flex;
+		gap: 0.3rem;
+		padding: 0.5rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.pane-top input {
+		flex: 1;
+		min-width: 0;
 		font: inherit;
-		max-width: min(420px, 100%);
+	}
+	.mini {
+		padding: 0.15rem 0.45rem;
+		font-size: 0.78rem;
+	}
+	.tree {
+		overflow: auto;
+		padding: 0.3rem 0;
+		flex: 1;
+	}
+	.node {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		padding-right: 0.4rem;
+	}
+	.node:hover {
+		background: var(--panel-2);
+	}
+	.node.current {
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	.node.dim .pick {
+		opacity: 0.55;
+	}
+	.chev,
+	.chev-space {
+		flex: none;
+		width: 22px;
+		height: 22px;
+	}
+	.chev {
+		all: unset;
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		color: var(--muted);
+		border-radius: 4px;
+	}
+	.chev:hover:not(:disabled) {
+		color: inherit;
+		background: var(--panel-2);
+	}
+	.chev:disabled {
+		cursor: default;
+		opacity: 0.4;
+	}
+	.chev:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+	.chev svg {
+		transition: transform 0.12s;
+	}
+	.chev.open svg {
+		transform: rotate(90deg);
+	}
+	.pick {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding: 0.3rem 0.2rem;
+		cursor: pointer;
+		font-size: 0.9rem;
+	}
+	.pick:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+	.snapsize {
+		flex: none;
+	}
+	.pad {
+		padding: 0.5rem 0.8rem;
+	}
+	@media (max-width: 760px) {
+		.explorer {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.pane {
+			position: static;
+			max-height: 16rem;
+			min-height: 0;
+		}
 	}
 	.notice {
 		font-size: 0.85rem;
