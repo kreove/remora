@@ -76,7 +76,7 @@ describe('what is asked for', () => {
 			expect(isReadMethod(m), m).toBe(true);
 			expect(isWriteMethod(m), m).toBe(false);
 		}
-		for (const m of ['vm.suspend', 'vm.resume', 'vm.update', 'vm.delete', 'vm.clone', 'vm.device.update', 'vm.device.delete', 'vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
+		for (const m of ['vm.suspend', 'vm.resume', 'vm.delete', 'vm.clone', 'vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
 			expect(isReadMethod(m), m).toBe(false);
 			expect(isWriteMethod(m), m).toBe(false);
 		}

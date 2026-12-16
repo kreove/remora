@@ -4,6 +4,7 @@
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
 	import VmConsoleDialog from '#lib/components/VmConsoleDialog.svelte';
 	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
+	import VmEditDialog from '#lib/components/VmEditDialog.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -21,6 +22,7 @@
 	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
 	let creating = $state(false);
 	let consoleOf = $state<{ id: number; name: string } | null>(null);
+	let editing = $state<{ id: number; name: string } | null>(null);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
 	let typed = $state('');
 	let acting = $state(false);
@@ -149,6 +151,7 @@
 											</form>
 										{:else}
 											<div class="row-actions">
+													<button type="button" class="link" onclick={() => ((editing = { id: vm.id, name: vm.name }), (note = null))}>Edit…</button>
 												{#if vm.state === 'STOPPED'}
 													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
 												{:else if vm.state === 'RUNNING'}
@@ -211,6 +214,20 @@
 
 {#if consoleOf}
 	<VmConsoleDialog vm={consoleOf} onclose={() => (consoleOf = null)} />
+{/if}
+
+{#if editing}
+	{#key editing.id}
+		<VmEditDialog
+			vm={editing}
+			onclose={() => (editing = null)}
+			ondone={async (text) => {
+				editing = null;
+				note = { tone: 'ok', text };
+				await invalidateAll();
+			}}
+		/>
+	{/key}
 {/if}
 
 {#if creating}

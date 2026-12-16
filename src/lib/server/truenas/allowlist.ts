@@ -81,6 +81,7 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'vm.get_memory_usage',
 	'vm.maximum_supported_vcpus',
 	'vm.device.nic_attach_choices',
+	'vm.device.bind_choices',
 	'system.general.config',
 	'system.general.timezone_choices',
 	'system.general.kbdmap_choices',
@@ -357,6 +358,11 @@ const WRITES = {
 	// Creating a VM (user's OK 2026-12-16): vm.create and three kinds of device. Roles VM_WRITE and VM_DEVICE_WRITE also allow update, delete, clone, PCI/USB/RAW devices: none listed (vm-create.ts is the line).
 	'vm.create': { job: false, action: 'create a virtual machine' },
 	'vm.device.create': { job: false, action: 'add a device to a virtual machine' },
+	// Editing a VM (user's OK 2026-12-16): general settings, a NIC, a CD-ROM or a display, adding and removing a disk, NIC, CD-ROM or display. `vm.delete`, `vm.clone`, PCI/USB/RAW devices and
+	// a `devices` list in `vm.update` stay unlisted or never sent (vm-edit.ts is the line).
+	'vm.update': { job: false, action: 'change a virtual machine' },
+	'vm.device.update': { job: false, action: 'change a device of a virtual machine' },
+	'vm.device.delete': { job: false, action: 'remove a device from a virtual machine' },
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
 	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,

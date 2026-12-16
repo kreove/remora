@@ -44,6 +44,8 @@ export interface VmRow {
 	cpuModel: string | null;
 	machineType: string | null;
 	shutdownTimeout: number;
+	/** The guest's clock: the host's time zone or UTC. */
+	time: 'LOCAL' | 'UTC';
 	/** Whether a display (VNC or SPICE) device exists. */
 	hasDisplay: boolean;
 	devices: VmDevice[];

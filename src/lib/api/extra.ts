@@ -165,6 +165,29 @@ export interface ExtraMethods {
 		];
 		result: { id: number; name: string };
 	};
+	'vm.update': {
+		params: [
+			number,
+			Partial<{
+				name: string;
+				description: string;
+				vcpus: number;
+				cores: number;
+				threads: number;
+				memory: number;
+				bootloader: 'UEFI' | 'UEFI_CSM';
+				enable_secure_boot: boolean;
+				trusted_platform_module: boolean;
+				cpu_mode: 'CUSTOM' | 'HOST-MODEL' | 'HOST-PASSTHROUGH';
+				time: 'LOCAL' | 'UTC';
+				autostart: boolean;
+				shutdown_timeout: number;
+			}>
+		];
+		result: { id: number };
+	};
+	'vm.device.update': { params: [number, { attributes: Record<string, unknown> }]; result: { id: number } };
+	'vm.device.delete': { params: [number, { force: false; raw_file: false; zvol: false }]; result: boolean };
 	'vm.device.create': {
 		params: [
 			{
@@ -172,7 +195,8 @@ export interface ExtraMethods {
 				attributes:
 					| { dtype: 'DISK'; type: 'VIRTIO' | 'AHCI'; create_zvol: true; zvol_name: string; zvol_volsize: number }
 					| { dtype: 'NIC'; type: 'VIRTIO' | 'E1000'; nic_attach: string }
-					| { dtype: 'CDROM'; path: string };
+					| { dtype: 'CDROM'; path: string }
+					| { dtype: 'DISPLAY'; type: 'VNC' | 'SPICE'; resolution: string; bind: string; port: number | null; web: boolean; wait: false; password?: string };
 			}
 		];
 		result: { id: number };

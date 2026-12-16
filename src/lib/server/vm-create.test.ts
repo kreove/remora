@@ -132,9 +132,9 @@ describe('against a fake TrueNAS', () => {
 });
 
 describe('allowlist', () => {
-	it('vm.create and vm.device.create are writes; update, delete, clone and the rest are not listed', () => {
+	it('vm.create and vm.device.create are writes; delete, clone and the rest are not listed', () => {
 		for (const m of ['vm.create', 'vm.device.create']) expect(isWriteMethod(m), m).toBe(true);
-		for (const m of ['vm.update', 'vm.delete', 'vm.clone', 'vm.device.update', 'vm.device.delete', 'vm.suspend', 'vm.resume']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['vm.delete', 'vm.clone', 'vm.suspend', 'vm.resume']) expect(isWriteMethod(m), m).toBe(false);
 		expect(isReadMethod('vm.device.nic_attach_choices')).toBe(true);
 		expect(isReadMethod('vm.device.disk_choices')).toBe(false);
 	});

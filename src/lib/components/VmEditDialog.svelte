@@ -1,0 +1,608 @@
+<script lang="ts">
+	import { formatBytes } from '#lib/format.ts';
+	import { postJson } from '#lib/write.ts';
+	import { GIB, isoPathProblem, MIB, MIN_VM_DISK, totalVcpus, VM_BOOTLOADERS, VM_DISK_BUSES, VM_NIC_TYPES } from '#lib/vm-create.ts';
+	import {
+		DISPLAY_RESOLUTIONS,
+		DISPLAY_TYPES,
+		EDIT_CPU_MODES,
+		displayProblems,
+		generalChanges,
+		generalProblems,
+		type DisplayResolution,
+		type DisplayType,
+		type EditDevice,
+		type EditCpuMode,
+		type VmEditState,
+		type VmGeneral
+	} from '#lib/vm-edit.ts';
+	import { joinVolumeSize, ZVOL_UNITS, zvolFitProblem, type ZvolUnit } from '#lib/zvol.ts';
+	import type { DatasetDetail } from '#lib/datasets.ts';
+
+	interface Props {
+		vm: { id: number; name: string };
+		onclose: () => void;
+		/** Called after something was changed (the page reloads its list). */
+		ondone: (text: string) => void;
+	}
+	let { vm, onclose, ondone }: Props = $props();
+
+	let dialog: HTMLDialogElement | undefined = $state();
+	let st = $state<VmEditState | null>(null);
+	let loadError = $state<string | null>(null);
+	let busy = $state(false);
+	let message = $state<string | null>(null);
+	let notice = $state<string | null>(null);
+	let changed = $state(false);
+
+	// --- general ---
+	let g = $state({ name: '', description: '', vcpus: '', cores: '', threads: '', memAmount: '', memUnit: 'GiB' as 'MiB' | 'GiB', bootloader: 'UEFI' as VmGeneral['bootloader'], secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL' as EditCpuMode, time: 'LOCAL' as VmGeneral['time'], autostart: false, shutdownTimeout: '' });
+	const num = (s: string) => (/^\s*\d+\s*$/.test(s) ? Number(s) : NaN);
+	const memoryMiB = $derived.by(() => {
+		const n = Number(g.memAmount.replace(',', '.'));
+		return !Number.isFinite(n) || n <= 0 ? NaN : Math.round(g.memUnit === 'GiB' ? n * 1024 : n);
+	});
+	const next = $derived<VmGeneral>({ name: g.name.trim(), description: g.description.trim(), vcpus: num(g.vcpus), cores: num(g.cores), threads: num(g.threads), memoryMiB, bootloader: g.bootloader, secureBoot: g.secureBoot, tpm: g.tpm, cpuMode: g.cpuMode, time: g.time, autostart: g.autostart, shutdownTimeout: num(g.shutdownTimeout) });
+	const diff = $derived(st ? generalChanges(st.general, next) : {});
+	const generalProblem = $derived.by(() => {
+		if (!st || !Object.keys(diff).length) return null;
+		const own = generalProblems(next, st.host.maxVcpus);
+		if (own[0]) return own[0];
+		if (diff.name && st.names.some((n) => n.toLowerCase() === next.name.toLowerCase())) return `A virtual machine named ${next.name} exists already.`;
+		return null;
+	});
+
+	function fillGeneral(s: VmEditState) {
+		const m = s.general.memoryMiB;
+		g = { name: s.general.name, description: s.general.description, vcpus: String(s.general.vcpus), cores: String(s.general.cores), threads: String(s.general.threads), memAmount: m % 1024 === 0 ? String(m / 1024) : String(m), memUnit: m % 1024 === 0 ? 'GiB' : 'MiB', bootloader: s.general.bootloader, secureBoot: s.general.secureBoot, tpm: s.general.tpm, cpuMode: s.general.cpuMode, time: s.general.time, autostart: s.general.autostart, shutdownTimeout: String(s.general.shutdownTimeout) };
+	}
+
+	async function load() {
+		try {
+			const r = await fetch(`/api/vms/edit?id=${vm.id}`);
+			if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { message?: string } | null)?.message ?? `The server answered ${r.status}.`);
+			st = (await r.json()) as VmEditState;
+			fillGeneral(st);
+			loadError = null;
+		} catch (err) {
+			loadError = (err as Error).message;
+		}
+	}
+
+	async function send(body: Record<string, unknown>, done: string): Promise<boolean> {
+		busy = true;
+		message = null;
+		const result = await postJson('/api/vms/edit', { id: vm.id, ...body });
+		busy = false;
+		if (!result.ok) {
+			message = result.message;
+			return false;
+		}
+		changed = true;
+		const r = result.data as { appliesAtNextStart?: boolean; volume?: { deleted: boolean; reason?: string } } | null;
+		notice = `${done}${r?.appliesAtNextStart ? ' It is running: the change applies the next time it starts.' : ''}${r?.volume ? (r.volume.deleted ? ' The volume was deleted too.' : ` The volume was kept: ${r.volume.reason}`) : ''}`;
+		panel = null;
+		await load();
+		return true;
+	}
+
+	async function saveGeneral(e: SubmitEvent) {
+		e.preventDefault();
+		if (!st || generalProblem || !Object.keys(diff).length || busy) return;
+		await send({ action: 'vm-update', changes: diff }, 'Settings saved.');
+	}
+
+	// --- devices ---
+	type Panel = { kind: 'edit'; id: number } | { kind: 'remove'; id: number } | { kind: 'add'; what: 'DISK' | 'NIC' | 'CDROM' | 'DISPLAY' } | null;
+	let panel = $state<Panel>(null);
+	const stopped = $derived(st?.state === 'STOPPED');
+
+	let f = $state({
+		attach: '',
+		nicType: 'VIRTIO' as 'VIRTIO' | 'E1000',
+		path: '',
+		dType: 'VNC' as DisplayType,
+		resolution: '1024x768' as DisplayResolution,
+		bind: '0.0.0.0',
+		port: '',
+		web: false,
+		password: '',
+		passwordMode: 'keep' as 'keep' | 'set',
+		parent: '',
+		volName: '',
+		amount: '20',
+		unit: 'GiB' as ZvolUnit,
+		bus: 'VIRTIO' as 'VIRTIO' | 'AHCI',
+		confirm: '',
+		deleteVolume: false,
+		volumeTyped: ''
+	});
+	let parents = $state<string[]>([]);
+	let parentFree = $state<number | null>(null);
+
+	function open(p: Panel) {
+		panel = p;
+		message = null;
+		notice = null;
+		if (!st || !p) return;
+		const base = { password: '', passwordMode: 'keep' as const, confirm: '', deleteVolume: false, volumeTyped: '' };
+		if (p.kind === 'edit') {
+			const d = st.devices.find((x) => x.id === p.id);
+			if (!d) return;
+			f = { ...f, ...base, attach: d.attach ?? st.nics?.[0] ?? '', nicType: d.nicType ?? 'VIRTIO', path: d.path ?? '', dType: d.display?.type ?? 'VNC', resolution: d.display?.resolution ?? '1024x768', bind: d.display?.bind ?? '0.0.0.0', port: d.display?.port === null || d.display?.port === undefined ? '' : String(d.display.port), web: d.display?.web ?? false };
+		} else if (p.kind === 'add') {
+			f = { ...f, ...base, attach: st.nics?.[0] ?? '', nicType: 'VIRTIO', path: '', dType: 'VNC', resolution: '1024x768', bind: st.binds?.includes('0.0.0.0') ? '0.0.0.0' : (st.binds?.[0] ?? '0.0.0.0'), port: '', web: false, passwordMode: 'set', parent: '', volName: `${st.general.name}_disk${st.devices.filter((x) => x.kind === 'DISK').length + 1}`, amount: '20', unit: 'GiB', bus: 'VIRTIO' };
+			if (p.what === 'DISK' && !parents.length) void loadParents();
+		} else {
+			f = { ...f, ...base };
+		}
+	}
+
+	async function loadParents() {
+		try {
+			const r = await fetch('/api/datasets?limit=500');
+			const rows = r.ok ? (((await r.json()) as { rows?: Array<{ name?: unknown; type?: unknown }> }).rows ?? []) : [];
+			parents = rows.filter((x) => x.type === 'FILESYSTEM').map((x) => String(x.name));
+		} catch {
+			/* the field still takes a typed name; the server checks it */
+		}
+	}
+	let freeFor = '';
+	$effect(() => {
+		const p = f.parent.trim();
+		if (panel?.kind !== 'add' || panel.what !== 'DISK' || p === freeFor || !parents.includes(p)) return;
+		freeFor = p;
+		parentFree = null;
+		void fetch(`/api/datasets/item?name=${encodeURIComponent(p)}`)
+			.then((r) => (r.ok ? r.json() : null))
+			.then((d: DatasetDetail | null) => {
+				if (freeFor === p) parentFree = d?.available ?? null;
+			})
+			.catch(() => {});
+	});
+
+	const portNum = $derived(f.port.trim() === '' ? null : num(f.port));
+	const diskBytes = $derived(joinVolumeSize(f.amount, f.unit));
+	const label = (d: EditDevice): string => {
+		switch (d.kind) {
+			case 'NIC':
+				return `Network card (${d.nicType ?? '?'}) on ${d.attach ?? '?'}`;
+			case 'CDROM':
+				return `CD-ROM: ${d.path ?? 'no image'}`;
+			case 'DISK':
+				return `Disk (${d.diskBus ?? '?'}): ${d.zvol ?? d.path ?? '?'}`;
+			case 'DISPLAY':
+				return `Display (${d.display?.type}) ${d.display?.resolution}, listening on ${d.display?.bind}${d.display?.port ? `:${d.display.port}` : ''}${d.display?.passwordSet ? ', password set' : ', no password'}`;
+			default:
+				return 'Another kind of device (change it in TrueNAS)';
+		}
+	};
+
+	const panelProblem = $derived.by((): string | null => {
+		const p = panel;
+		if (!st || !p) return null;
+		if (p.kind === 'remove') {
+			const d = st.devices.find((x) => x.id === p.id);
+			if (d?.kind === 'DISK' && f.confirm !== st.general.name) return `Type ${st.general.name} to remove a disk.`;
+			if (f.deleteVolume && d?.zvol && f.volumeTyped !== d.zvol) return `Type ${d.zvol} to delete the volume too.`;
+			return null;
+		}
+		const kind = p.kind === 'add' ? p.what : st.devices.find((x) => x.id === p.id)?.kind;
+		if (kind === 'NIC') return st.nics?.includes(f.attach) ? null : st.nics === null ? 'The network attachments could not be read.' : 'Pick what the network card attaches to.';
+		if (kind === 'CDROM') return isoPathProblem(f.path.trim());
+		if (kind === 'DISPLAY') {
+			const pw = p.kind === 'add' || f.passwordMode === 'set' ? f.password : null;
+			const own = displayProblems({ type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum !== null && Number.isNaN(portNum) ? -1 : portNum, web: f.web }, pw);
+			if (own[0]) return own[0];
+			if (st.binds && !st.binds.includes(f.bind.trim())) return `${f.bind.trim()} is not one of the addresses TrueNAS offers.`;
+			return null;
+		}
+		if (kind === 'DISK' && p.kind === 'add') {
+			if (!f.parent.trim()) return 'Say which dataset the disk goes in.';
+			if (parents.length && !parents.includes(f.parent.trim())) return `${f.parent.trim()} is not a dataset on this server.`;
+			if (!f.volName.trim()) return 'Give the volume a name.';
+			if (typeof diskBytes !== 'number') return 'Give the disk size, a number like 20.';
+			if (diskBytes < MIN_VM_DISK) return 'The disk must be at least 64 MiB.';
+			return zvolFitProblem(diskBytes, parentFree, false, formatBytes);
+		}
+		return null;
+	});
+
+	async function submitPanel(e: SubmitEvent) {
+		e.preventDefault();
+		const p = panel;
+		if (!st || !p || panelProblem || busy) return;
+		if (p.kind === 'remove') {
+			const d = st.devices.find((x) => x.id === p.id);
+			await send({ action: 'device-remove', deviceId: p.id, confirm: f.confirm, deleteVolume: f.deleteVolume && d?.zvol ? f.volumeTyped : null }, 'Device removed.');
+			return;
+		}
+		if (p.kind === 'edit') {
+			const d = st.devices.find((x) => x.id === p.id)!;
+			let change: Record<string, unknown>;
+			if (d.kind === 'NIC') change = { kind: 'NIC', ...(f.attach !== d.attach ? { attach: f.attach } : {}), ...(f.nicType !== d.nicType ? { type: f.nicType } : {}) };
+			else if (d.kind === 'CDROM') change = { kind: 'CDROM', path: f.path.trim() };
+			else {
+				const o = d.display!;
+				change = {
+					kind: 'DISPLAY',
+					...(f.dType !== o.type ? { type: f.dType } : {}),
+					...(f.resolution !== o.resolution ? { resolution: f.resolution } : {}),
+					...(f.bind.trim() !== o.bind ? { bind: f.bind.trim() } : {}),
+					...(portNum !== o.port ? { port: portNum } : {}),
+					...(f.web !== o.web ? { web: f.web } : {}),
+					...(f.passwordMode === 'set' ? { password: f.password } : {})
+				};
+			}
+			const ok = await send({ action: 'device-update', deviceId: d.id, change }, 'Device changed.');
+			if (ok) f.password = '';
+			return;
+		}
+		let device: Record<string, unknown>;
+		if (p.what === 'DISK') device = { kind: 'DISK', parent: f.parent.trim(), name: f.volName.trim(), size: diskBytes, bus: f.bus };
+		else if (p.what === 'NIC') device = { kind: 'NIC', attach: f.attach, type: f.nicType };
+		else if (p.what === 'CDROM') device = { kind: 'CDROM', path: f.path.trim() };
+		else device = { kind: 'DISPLAY', type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum, web: f.web, password: f.password };
+		const ok = await send({ action: 'device-add', device }, 'Device added.');
+		if (ok) f.password = '';
+	}
+
+	function close() {
+		f.password = '';
+		if (changed) ondone(`${vm.name} was changed.`);
+		else onclose();
+	}
+
+	$effect(() => {
+		dialog?.showModal();
+		void load();
+	});
+</script>
+
+<dialog bind:this={dialog} oncancel={(e) => (e.preventDefault(), close())} aria-labelledby="vme-title">
+	<div class="body">
+		<h2 id="vme-title">Edit {vm.name}</h2>
+		<p class="muted small">Settings are saved to TrueNAS one change at a time. {#if st && st.state !== 'STOPPED'}This machine is {st.state === 'RUNNING' ? 'running' : st.state.toLowerCase()}: settings and device changes only apply the next time it starts, and devices can only be added or removed while it is stopped.{:else}Devices can be added and removed while it is stopped.{/if} CPU pinning, passthrough devices, boot order and machine type are for TrueNAS.</p>
+		{#if loadError}<p class="error" role="alert">Could not read this machine: {loadError}</p>{/if}
+		{#if notice}<p class="ok small" role="status">{notice}</p>{/if}
+
+		{#if st}
+			<form class="sec" onsubmit={saveGeneral}>
+				<h3>General</h3>
+				<label>Name <input type="text" bind:value={g.name} maxlength="63" autocomplete="off" spellcheck="false" /><span class="muted small">Letters, digits and _ only.</span></label>
+				<label>Description <span class="muted">(optional)</span> <input type="text" bind:value={g.description} maxlength="200" /></label>
+				<div class="grid3">
+					<label>CPUs <input type="text" inputmode="numeric" bind:value={g.vcpus} autocomplete="off" /></label>
+					<label>Cores each <input type="text" inputmode="numeric" bind:value={g.cores} autocomplete="off" /></label>
+					<label>Threads each <input type="text" inputmode="numeric" bind:value={g.threads} autocomplete="off" /></label>
+				</div>
+				<p class="muted small hint">{Number.isFinite(next.vcpus * next.cores * next.threads) ? `${next.vcpus * next.cores * next.threads} virtual CPUs in all${st.host.maxVcpus !== null ? `, up to ${st.host.maxVcpus} here` : ''}.` : ''}</p>
+				<div class="sizefield">
+					<label for="vme-mem">Memory</label>
+					<div class="size">
+						<input id="vme-mem" type="text" inputmode="decimal" bind:value={g.memAmount} autocomplete="off" spellcheck="false" />
+						<select bind:value={g.memUnit} aria-label="Memory: unit"><option>MiB</option><option>GiB</option></select>
+					</div>
+				</div>
+				<div class="grid">
+					<label>Boot <select bind:value={g.bootloader}>{#each VM_BOOTLOADERS as b (b)}<option value={b}>{b === 'UEFI' ? 'UEFI' : 'Legacy BIOS'}</option>{/each}</select></label>
+					<label>
+						CPU type
+						<select bind:value={g.cpuMode}>
+							{#each EDIT_CPU_MODES as m (m)}<option value={m}>{m === 'HOST-MODEL' ? "Like the host's CPU" : m === 'HOST-PASSTHROUGH' ? 'The host CPU itself (passthrough)' : "TrueNAS's default model"}</option>{/each}
+						</select>
+					</label>
+					<label>Clock <select bind:value={g.time}><option value="LOCAL">Local time</option><option value="UTC">UTC</option></select></label>
+					<label>Wait for shutdown (seconds) <input type="text" inputmode="numeric" bind:value={g.shutdownTimeout} autocomplete="off" /></label>
+				</div>
+				<label class="check"><input type="checkbox" bind:checked={g.secureBoot} disabled={g.bootloader !== 'UEFI'} /> Secure boot (UEFI only)</label>
+				<label class="check"><input type="checkbox" bind:checked={g.tpm} /> Virtual TPM</label>
+				<label class="check"><input type="checkbox" bind:checked={g.autostart} /> Start when the server boots</label>
+				{#if generalProblem}<p class="muted small" role="status">Not ready: {generalProblem}</p>{/if}
+				<div class="buttons"><button type="submit" class="primary" disabled={busy || !!generalProblem || !Object.keys(diff).length}>{busy ? 'Saving…' : 'Save settings'}</button></div>
+			</form>
+
+			<section class="sec">
+				<h3>Devices</h3>
+				{#if !st.devices.length}<p class="muted small">No device is attached.</p>{/if}
+				<ul class="devs">
+					{#each st.devices as d (d.id)}
+						<li>
+							<div class="devrow">
+								<span class="small">{label(d)}</span>
+								{#if d.kind !== 'OTHER'}
+									<span class="acts">
+										{#if d.kind !== 'DISK'}<button type="button" class="link" disabled={busy} onclick={() => open({ kind: 'edit', id: d.id })}>Change…</button>{/if}
+										<button type="button" class="link" disabled={busy || !stopped} title={stopped ? '' : 'Stop the machine first'} onclick={() => open({ kind: 'remove', id: d.id })}>Remove…</button>
+									</span>
+								{/if}
+							</div>
+							{#if panel && (panel.kind === 'edit' || panel.kind === 'remove') && panel.id === d.id}
+								<form class="panel" onsubmit={submitPanel}>
+									{#if panel.kind === 'remove'}
+										<p class="small">Remove this {d.kind === 'NIC' ? 'network card' : d.kind === 'CDROM' ? 'CD-ROM' : d.kind === 'DISK' ? 'disk' : 'display'} from {st.general.name}?{d.kind === 'DISK' ? ' The guest loses the disk. The volume itself is kept unless you tick the box below.' : ''}</p>
+										{#if d.kind === 'DISK'}
+											<label class="small">Type <span class="mono">{st.general.name}</span> to confirm <input type="text" bind:value={f.confirm} autocomplete="off" spellcheck="false" /></label>
+											{#if d.zvol}
+												<label class="check small"><input type="checkbox" bind:checked={f.deleteVolume} /> Also delete the volume <span class="mono">{d.zvol}</span> (its data cannot be brought back)</label>
+												{#if f.deleteVolume}<label class="small">Type <span class="mono">{d.zvol}</span> to delete it <input type="text" bind:value={f.volumeTyped} autocomplete="off" spellcheck="false" /></label>{/if}
+											{/if}
+										{/if}
+									{:else if d.kind === 'NIC'}
+										<div class="grid">
+											<label>Attach to <select bind:value={f.attach}>{#each st.nics ?? [] as n (n)}<option value={n}>{n}</option>{/each}</select></label>
+											<label>Card <select bind:value={f.nicType}>{#each VM_NIC_TYPES as t (t)}<option value={t}>{t === 'VIRTIO' ? 'VirtIO (fast)' : 'Intel E1000'}</option>{/each}</select></label>
+										</div>
+									{:else if d.kind === 'CDROM'}
+										<label>Path of the .iso file <input type="text" bind:value={f.path} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" /></label>
+									{:else if d.kind === 'DISPLAY'}
+										{@render displayFields()}
+									{/if}
+									{#if panelProblem}<p class="muted small" role="status">Not ready: {panelProblem}</p>{/if}
+									<div class="buttons">
+										<button type="submit" class="primary" disabled={busy || !!panelProblem}>{busy ? 'Working…' : panel.kind === 'remove' ? 'Remove' : 'Save'}</button>
+										<button type="button" onclick={() => (panel = null)} disabled={busy}>Cancel</button>
+									</div>
+								</form>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+
+				<div class="adds">
+					<span class="muted small">Add:</span>
+					{#each [['DISK', 'a disk'], ['NIC', 'a network card'], ['CDROM', 'a CD-ROM'], ['DISPLAY', 'a display']] as [what, text] (what)}
+						<button type="button" class="link" disabled={busy || !stopped || (what === 'DISPLAY' && st.devices.some((x) => x.kind === 'DISPLAY'))} onclick={() => open({ kind: 'add', what: what as 'DISK' })}>{text}…</button>
+					{/each}
+				</div>
+				{#if !stopped}<p class="muted small">Stop the machine to add or remove devices.</p>{/if}
+
+				{#if panel?.kind === 'add'}
+					<form class="panel" onsubmit={submitPanel}>
+						{#if panel.what === 'DISK'}
+							<label>Inside <input type="text" bind:value={f.parent} list="vme-parents" placeholder="pool/dataset" autocomplete="off" spellcheck="false" /><datalist id="vme-parents">{#each parents as n (n)}<option value={n}></option>{/each}</datalist></label>
+							<label>Volume name <input type="text" bind:value={f.volName} autocomplete="off" spellcheck="false" /></label>
+							<div class="grid">
+								<div class="sizefield">
+									<label for="vme-disk">Size</label>
+									<div class="size">
+										<input id="vme-disk" type="text" inputmode="decimal" bind:value={f.amount} autocomplete="off" spellcheck="false" />
+										<select bind:value={f.unit} aria-label="Disk size: unit">{#each ZVOL_UNITS as u (u)}<option value={u}>{u}</option>{/each}</select>
+									</div>
+								</div>
+								<label>Connected as <select bind:value={f.bus}>{#each VM_DISK_BUSES as b (b)}<option value={b}>{b === 'VIRTIO' ? 'VirtIO (fast)' : 'AHCI (works everywhere)'}</option>{/each}</select></label>
+							</div>
+							<p class="muted small">The whole size is set aside now.</p>
+						{:else if panel.what === 'NIC'}
+							<div class="grid">
+								<label>Attach to <select bind:value={f.attach}>{#each st.nics ?? [] as n (n)}<option value={n}>{n}</option>{/each}</select></label>
+								<label>Card <select bind:value={f.nicType}>{#each VM_NIC_TYPES as t (t)}<option value={t}>{t === 'VIRTIO' ? 'VirtIO (fast)' : 'Intel E1000'}</option>{/each}</select></label>
+							</div>
+						{:else if panel.what === 'CDROM'}
+							<label>Path of the .iso file <input type="text" bind:value={f.path} placeholder="/mnt/pool/iso/debian.iso" autocomplete="off" spellcheck="false" /></label>
+						{:else}
+							{@render displayFields()}
+						{/if}
+						{#if panelProblem}<p class="muted small" role="status">Not ready: {panelProblem}</p>{/if}
+						<div class="buttons">
+							<button type="submit" class="primary" disabled={busy || !!panelProblem}>{busy ? 'Adding…' : 'Add'}</button>
+							<button type="button" onclick={() => (panel = null)} disabled={busy}>Cancel</button>
+						</div>
+					</form>
+				{/if}
+			</section>
+		{:else if !loadError}
+			<p class="muted">Reading the machine…</p>
+		{/if}
+
+		{#if message}<p class="error" role="alert">{message}</p>{/if}
+		<div class="buttons"><span class="spacer"></span><button type="button" onclick={close} disabled={busy}>Close</button></div>
+	</div>
+</dialog>
+
+{#snippet displayFields()}
+	<div class="grid">
+		<label>Type <select bind:value={f.dType}>{#each DISPLAY_TYPES as t (t)}<option value={t}>{t}</option>{/each}</select></label>
+		<label>Resolution <select bind:value={f.resolution}>{#each DISPLAY_RESOLUTIONS as r (r)}<option value={r}>{r}</option>{/each}</select></label>
+		<label>
+			Listens on
+			<select bind:value={f.bind}>
+				{#each st?.binds ?? [f.bind] as b (b)}<option value={b}>{b === '0.0.0.0' ? '0.0.0.0 (every address)' : b === '127.0.0.1' ? '127.0.0.1 (this server only: no console from Remora)' : b}</option>{/each}
+			</select>
+		</label>
+		<label>Port <span class="muted">(blank: TrueNAS chooses)</span> <input type="text" inputmode="numeric" bind:value={f.port} autocomplete="off" /></label>
+	</div>
+	<label class="check"><input type="checkbox" bind:checked={f.web} /> Also offer it in a web page (TrueNAS's own web client)</label>
+	<fieldset>
+		<legend class="small">Password</legend>
+		{#if panel?.kind === 'edit'}
+			<label class="check small"><input type="radio" bind:group={f.passwordMode} value="keep" /> Keep the current password</label>
+			<label class="check small"><input type="radio" bind:group={f.passwordMode} value="set" /> Set a new password</label>
+		{:else}
+			<span class="muted small">TrueNAS needs a password on every display.</span>
+		{/if}
+		{#if f.passwordMode === 'set'}
+			<input type="password" bind:value={f.password} autocomplete="new-password" aria-label="Display password" />
+			<span class="muted small">Sent once to TrueNAS and never kept, logged or shown by Remora. A VNC client only checks the first 8 characters.</span>
+		{/if}
+	</fieldset>
+	{#if f.bind === '127.0.0.1'}<p class="muted small">On 127.0.0.1 only the server itself can reach the display, so the console button cannot connect.</p>{/if}
+{/snippet}
+
+<style>
+	dialog {
+		width: min(680px, calc(100vw - 2rem));
+		max-height: calc(100vh - 2rem);
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		background: var(--panel);
+		color: var(--text);
+	}
+	dialog::backdrop {
+		background: #0007;
+	}
+	.body {
+		display: grid;
+		gap: 0.9rem;
+		padding: 1.25rem;
+	}
+	h2 {
+		margin: 0;
+		font-size: 1.05rem;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--text);
+	}
+	h3 {
+		margin: 0;
+		font-size: 0.9rem;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--text);
+	}
+	.sec {
+		display: grid;
+		gap: 0.7rem;
+		margin: 0;
+		padding: 0.8rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--panel-2);
+	}
+	label {
+		display: grid;
+		gap: 0.3rem;
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	label .muted {
+		font-weight: 400;
+	}
+	input[type='text'],
+	input[type='password'],
+	select {
+		font: inherit;
+		font-weight: 400;
+		color: inherit;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 0.45rem 0.6rem;
+		min-width: 0;
+	}
+	fieldset {
+		display: grid;
+		gap: 0.5rem;
+		margin: 0;
+		padding: 0.6rem 0.8rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.8rem;
+	}
+	.grid3 {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 0.8rem;
+	}
+	.sizefield {
+		display: grid;
+		gap: 0.3rem;
+	}
+	.sizefield > label {
+		display: block;
+	}
+	.size {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.4rem;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 400;
+	}
+	.hint {
+		margin-top: -0.4rem;
+	}
+	.ok {
+		color: var(--good, #2f855a);
+	}
+	.devs {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.5rem;
+	}
+	.devrow {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.8rem;
+		align-items: baseline;
+	}
+	.acts {
+		display: flex;
+		gap: 0.7rem;
+		white-space: nowrap;
+	}
+	.adds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem;
+		align-items: baseline;
+	}
+	.panel {
+		display: grid;
+		gap: 0.7rem;
+		margin-top: 0.5rem;
+		padding: 0.7rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--bg);
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.spacer {
+		flex: 1;
+	}
+	button {
+		font: inherit;
+		padding: 0.45rem 0.9rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		cursor: pointer;
+	}
+	button.link {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent);
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	@media (max-width: 560px) {
+		.grid,
+		.grid3 {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>

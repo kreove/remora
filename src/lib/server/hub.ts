@@ -73,6 +73,8 @@ import {
 	vmDevicesQuery,
 	vmsQuery,
 	vmDevicesOfQuery,
+	vmDevicesRawQuery,
+	vmBindChoicesQuery,
 	vmNicChoicesQuery,
 	appRegistriesQuery,
 	staticRoutesQuery,
@@ -791,6 +793,16 @@ export class Hub {
 	/** A VM's display devices as TrueNAS has them now (type, port, listening address), for the console. Never a password. */
 	async vmDisplays(vmId: number): Promise<DisplayInfo[]> {
 		return toDisplays(await rpc(this.#requireClient(), 'vm.device.query', vmDevicesOfQuery(vmId)));
+	}
+
+	/** One VM's devices with every attribute (a display's masked password, a NIC's MAC address): **server side only**, for `vm-edit.ts`, never returned, logged or audited as it is. */
+	async vmDeviceRows(vmId: number): Promise<unknown> {
+		return rpc(this.#requireClient(), 'vm.device.query', vmDevicesRawQuery(vmId));
+	}
+
+	/** The addresses a VM's display may listen on, read fresh. Throws when TrueNAS can't say. */
+	async vmBindChoices(): Promise<string[]> {
+		return Object.keys((await rpc(this.#requireClient(), 'vm.device.bind_choices', vmBindChoicesQuery())) ?? {});
 	}
 
 	/** The names a VM's network card may attach to (host bridges, then interfaces for a MACVLAN), read fresh. Throws when TrueNAS can't say. */

@@ -336,11 +336,22 @@ export function replicationQuery(): Params<'replication.query'> {
 /**
  * The virtual machines: everything but `devices` (the display device holds a password) and `command_line_args`, `uuid`. A VM's status comes inside the query.
  */
-export const VM_FIELDS = ['id', 'name', 'description', 'vcpus', 'cores', 'threads', 'memory', 'min_memory', 'autostart', 'bootloader', 'enable_secure_boot', 'trusted_platform_module', 'cpu_mode', 'cpu_model', 'machine_type', 'shutdown_timeout', 'display_available', 'status'] as const;
+export const VM_FIELDS = ['id', 'name', 'description', 'vcpus', 'cores', 'threads', 'memory', 'min_memory', 'autostart', 'bootloader', 'enable_secure_boot', 'trusted_platform_module', 'cpu_mode', 'cpu_model', 'machine_type', 'shutdown_timeout', 'time', 'display_available', 'status'] as const;
 /** One VM's devices (its display's port and bind address, for the console), by sub-key: never `attributes.password`. */
 export function vmDevicesOfQuery(vmId: number): Params<'vm.device.query'> {
 	return [[['vm', '=', vmId]], { select: [...VM_DEVICE_FIELDS] }];
 }
+
+/**
+ * One VM's devices with **every attribute**, for the edit dialog's server side only: an update sends a device's attributes whole, so they have to be read whole.
+ * A display's password comes back masked (`********`) and a NIC's MAC address is there too: this answer must never be returned, logged or audited as it is.
+ */
+export function vmDevicesRawQuery(vmId: number): Params<'vm.device.query'> {
+	return [[['vm', '=', vmId]], {}];
+}
+
+/** The addresses a VM display may listen on. */
+export const vmBindChoicesQuery = (): Params<'vm.device.bind_choices'> => [];
 
 /** The host bridges and interfaces a VM's network card may attach to. */
 export const vmNicChoicesQuery = (): Params<'vm.device.nic_attach_choices'> => [];

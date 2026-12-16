@@ -1,0 +1,85 @@
+/**
+ * GET  /api/vms/edit?id=<vm id>   admins: what the edit dialog needs, read fresh (the VM's settings, its devices without any password or MAC address,
+ *                                 the names in use, the host's limits, the attachments and display addresses TrueNAS offers)
+ * POST /api/vms/edit {action: vm-update | device-update | device-add | device-remove, id, …}   admins only
+ *
+ * One change per request, checked again against a fresh read (see server/vm-edit.ts).
+ */
+import { json } from '@sveltejs/kit';
+import { requireAdmin, requireWriteAccess } from '#lib/server/auth/require.ts';
+import type { DatasetDetail } from '#lib/datasets.ts';
+import { UnknownDataset } from '#lib/server/hub.ts';
+import { getServices } from '#lib/server/instance.ts';
+import { InputError } from '#lib/server/shares.ts';
+import { parseVmEditInput, runVmEdit, toEditState, toRawDevices, vmEditBlocked, type VmEditContext } from '#lib/server/vm-edit.ts';
+import { writeFailure } from '#lib/server/write-routes.ts';
+import { zvolUsage, type ZvolContext } from '#lib/server/zvol-writes.ts';
+import type { RequestHandler } from './$types';
+
+const NO_STORE = { 'cache-control': 'no-store' };
+
+export const GET: RequestHandler = async (event) => {
+	requireAdmin(event);
+	const id = Number(event.url.searchParams.get('id'));
+	if (!Number.isInteger(id) || id < 0) return json({ message: 'Which virtual machine?' }, { status: 400, headers: NO_STORE });
+	const { hub } = await getServices();
+	const [read, nics, binds, rows] = await Promise.all([hub.vms(), hub.vmNicChoices().catch(() => null), hub.vmBindChoices().catch(() => null), hub.vmDeviceRows(id).catch(() => null)]);
+	const vm = read.vms?.find((v) => v.id === id);
+	if (!vm) return json({ message: 'That virtual machine does not exist (any more).' }, { status: 404, headers: NO_STORE });
+	if (rows === null) return json({ message: 'TrueNAS did not give the devices of this virtual machine.' }, { status: 502, headers: NO_STORE });
+	return json(toEditState(vm, read.vms ?? [], toRawDevices(rows), read.host, nics, binds), { headers: NO_STORE });
+};
+
+export const POST: RequestHandler = async (event) => {
+	const actor = requireWriteAccess(event);
+	const { hub, writer } = await getServices();
+	try {
+		let body: unknown;
+		try {
+			body = await event.request.json();
+		} catch {
+			throw new InputError('The request body must be JSON.');
+		}
+		const input = parseVmEditInput(body);
+		const detail = async (name: string): Promise<DatasetDetail | null> => {
+			try {
+				return await hub.datasetDetail(name);
+			} catch (err) {
+				if (err instanceof UnknownDataset) return null;
+				throw err;
+			}
+		};
+		const read = await hub.vms();
+		const rows = input.action === 'vm-update' ? [] : await hub.vmDeviceRows(input.id).then(toRawDevices).catch(() => null);
+		let volume: DatasetDetail | null = null;
+		let volumeUsedBy: string[] = [];
+		let volumeUnknown: string[] = [];
+		if (input.action === 'device-remove' && input.deleteVolume !== null) {
+			volume = await detail(input.deleteVolume);
+			const usage = await zvolUsage(input.deleteVolume, hub);
+			volumeUsedBy = usage.usedBy;
+			volumeUnknown = usage.unknown;
+		}
+		const device = input.action === 'device-add' ? input.device : null;
+		const ctx: VmEditContext = {
+			vms: read.vms,
+			host: read.host,
+			devices: rows,
+			nicChoices: (device && device.kind === 'NIC') || input.action === 'device-update' ? await hub.vmNicChoices().catch(() => null) : [],
+			bindChoices: (device && device.kind === 'DISPLAY') || input.action === 'device-update' ? await hub.vmBindChoices().catch(() => null) : [],
+			parent: device?.kind === 'DISK' ? await detail(device.parent) : null,
+			target: device?.kind === 'DISK' ? await detail(`${device.parent}/${device.name}`) : null,
+			volume,
+			volumeUsedBy,
+			volumeUnknown
+		};
+		const blocked = vmEditBlocked(input, ctx);
+		if (blocked) return json({ message: `Not done: ${blocked}` }, { status: 409, headers: NO_STORE });
+		const readVolume = async (name: string): Promise<ZvolContext> => ({ parent: null, target: await detail(name), usage: await zvolUsage(name, hub) });
+		const result = await runVmEdit(writer, actor, input, { ...ctx, readVolume });
+		if (device?.kind === 'DISK' || result.volume?.deleted) hub.datasetsChangedByWrite();
+		return json(result, { headers: NO_STORE });
+	} catch (err) {
+		return writeFailure(err);
+	}
+};

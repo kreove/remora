@@ -94,6 +94,7 @@ export function toVm(raw: unknown, devices: VmDevice[], memoryInUse: number | nu
 		cpuModel: text(r.cpu_model),
 		machineType: text(r.machine_type),
 		shutdownTimeout: num(r.shutdown_timeout) ?? 90,
+		time: r.time === 'UTC' ? 'UTC' : 'LOCAL',
 		hasDisplay: r.display_available === true || devices.some((d) => d.kind === 'DISPLAY'),
 		devices: devices.sort((a, b) => a.order - b.order || a.id - b.id)
 	};

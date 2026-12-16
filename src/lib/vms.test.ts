@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cpuLabel, vmNotes, vmState, type VmHost, type VmRow } from './vms.ts';
 
 const host: VmHost = { supported: true, unsupportedReason: null, availableMemory: 8 * 1024 ** 3, maxVcpus: 16 };
-const vm = (o: Partial<VmRow> = {}): VmRow => ({ id: 1, name: 'web', description: '', state: 'RUNNING', domainState: 'RUNNING', pid: 10, vcpus: 2, cores: 2, threads: 1, memory: 2 * 1024 ** 3, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'CUSTOM', cpuModel: null, machineType: null, shutdownTimeout: 90, hasDisplay: true, devices: [], ...o });
+const vm = (o: Partial<VmRow> = {}): VmRow => ({ id: 1, name: 'web', description: '', state: 'RUNNING', domainState: 'RUNNING', pid: 10, vcpus: 2, cores: 2, threads: 1, memory: 2 * 1024 ** 3, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'CUSTOM', cpuModel: null, machineType: null, shutdownTimeout: 90, time: 'LOCAL', hasDisplay: true, devices: [], ...o });
 
 describe('state', () => {
 	it('reads the states TrueNAS uses and calls the rest unknown', () => {
