@@ -126,7 +126,7 @@
 			<div class="table-wrap">
 				<table>
 					<thead>
-						<tr><th></th><th>Name</th><th>State</th><th>CPU</th><th class="num">Memory</th><th>Boot</th><th>Devices</th></tr>
+						<tr><th></th><th>Name</th><th>State</th><th>CPU</th><th class="num">Memory</th><th>Boot</th>{#if canWrite}<th class="act">Actions</th>{/if}</tr>
 					</thead>
 					<tbody>
 						{#each v.vms as vm (vm.id)}
@@ -136,33 +136,6 @@
 								</td>
 								<td>
 									<strong>{vm.name}</strong>{#if vm.description}<div class="muted small">{vm.description}</div>{/if}
-									{#if canWrite}
-										{#if ask && ask.id === vm.id}
-											<form class="ask" onsubmit={(e) => (e.preventDefault(), void act())}>
-												<span class="small">{ASK[ask.action].text(vm.name)}</span>
-												{#if ASK[ask.action].warn}<span class="small muted">{ASK[ask.action].warn}</span>{/if}
-												{#if ask.action !== 'vm-start'}
-													<label class="small">Type <span class="mono">{vm.name}</span> to confirm <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" /></label>
-												{/if}
-												<span class="ask-buttons">
-													<button type="submit" class="primary" disabled={acting || (ask.action !== 'vm-start' && typed !== vm.name)}>{acting ? 'Working…' : ASK[ask.action].button}</button>
-													<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
-												</span>
-											</form>
-										{:else}
-											<div class="row-actions">
-													<button type="button" class="link" onclick={() => ((editing = { id: vm.id, name: vm.name }), (note = null))}>Edit…</button>
-												{#if vm.state === 'STOPPED'}
-													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
-												{:else if vm.state === 'RUNNING'}
-													<button type="button" class="link" onclick={() => (consoleOf = { id: vm.id, name: vm.name })}>Console</button>
-													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
-													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-restart')}>Restart</button>
-													<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-poweroff')}>Power off</button>
-												{/if}
-											</div>
-										{/if}
-									{/if}
 								</td>
 								<td><span class="badge {TONE[vm.state]}">{STATE_LABEL[vm.state]}</span></td>
 								<td>{cpuLabel(vm)}</td>
@@ -170,13 +143,48 @@
 									{formatBytes(vm.memory)}
 									{#if vm.memoryInUse !== null}<div class="muted small">{formatBytes(vm.memoryInUse)} in use</div>{/if}
 								</td>
-								<td class="small">{vm.uefi ? 'UEFI' : 'legacy BIOS'}{vm.autostart ? ', at boot' : ''}</td>
-								<td class="muted small">{vm.devices.length}</td>
+								<td class="small">
+									{vm.uefi ? 'UEFI' : 'legacy BIOS'}{vm.autostart ? ', at boot' : ''}
+									<div class="muted">{vm.devices.length} {vm.devices.length === 1 ? 'device' : 'devices'}</div>
+								</td>
+								{#if canWrite}
+									<td class="act">
+										<div class="row-actions">
+											<button type="button" class="link" onclick={() => ((editing = { id: vm.id, name: vm.name }), (note = null))}>Edit…</button>
+											{#if vm.state === 'STOPPED'}
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
+											{:else if vm.state === 'RUNNING'}
+												<button type="button" class="link" onclick={() => (consoleOf = { id: vm.id, name: vm.name })}>Console</button>
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-restart')}>Restart</button>
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-poweroff')}>Power off</button>
+											{/if}
+										</div>
+									</td>
+								{/if}
 							</tr>
+							{#if canWrite && ask && ask.id === vm.id}
+								<tr class="detail">
+									<td></td>
+									<td colspan={6}>
+										<form class="ask" onsubmit={(e) => (e.preventDefault(), void act())}>
+											<span class="small">{ASK[ask.action].text(vm.name)}</span>
+											{#if ASK[ask.action].warn}<span class="small muted">{ASK[ask.action].warn}</span>{/if}
+											{#if ask.action !== 'vm-start'}
+												<label class="small">Type <span class="mono">{vm.name}</span> to confirm <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" /></label>
+											{/if}
+											<span class="ask-buttons">
+												<button type="submit" class="primary" disabled={acting || (ask.action !== 'vm-start' && typed !== vm.name)}>{acting ? 'Working…' : ASK[ask.action].button}</button>
+												<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
+											</span>
+										</form>
+									</td>
+								</tr>
+							{/if}
 							{#if open[vm.id]}
 								<tr class="detail">
 									<td></td>
-									<td colspan="6">
+									<td colspan={canWrite ? 6 : 5}>
 										<dl>
 											<dt>CPU mode</dt><dd>{vm.cpuMode}{vm.cpuModel ? ` (${vm.cpuModel})` : ''}</dd>
 											<dt>Machine</dt><dd>{vm.machineType ?? 'default'}{vm.secureBoot ? ', secure boot' : ''}{vm.tpm ? ', TPM' : ''}</dd>
@@ -288,25 +296,63 @@
 	.table-wrap {
 		overflow-x: auto;
 	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	th,
+	td {
+		text-align: left;
+		vertical-align: middle;
+		padding: 0.55rem 0.7rem;
+		border-bottom: 1px solid var(--border, #ffffff14);
+	}
+	th {
+		font-size: 0.75rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+		color: var(--muted);
+		white-space: nowrap;
+	}
+	th.num,
+	td.num {
+		text-align: right;
+	}
+	th.act,
+	td.act {
+		text-align: right;
+	}
+	td:nth-child(4),
+	td:nth-child(6) {
+		white-space: nowrap;
+	}
+	tbody tr:last-child td {
+		border-bottom: 0;
+	}
 	.num {
 		text-align: right;
 		white-space: nowrap;
 	}
 	.row-actions {
 		display: flex;
-		gap: 0.8rem;
+		gap: 0.2rem 0.8rem;
+		justify-content: flex-end;
 		flex-wrap: wrap;
-		margin-top: 0.25rem;
+		max-width: 15rem;
+		margin-left: auto;
 	}
 	.row-actions .link {
 		color: var(--accent);
-		padding-left: 0;
+		padding: 0;
+		text-decoration: none;
+	}
+	.row-actions .link:hover {
 		text-decoration: underline;
 	}
 	.ask {
 		display: grid;
 		gap: 0.4rem;
-		margin-top: 0.4rem;
 		max-width: 36rem;
 	}
 	.ask label {
