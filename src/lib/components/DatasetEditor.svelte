@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { href } from '#lib/href.ts';
 	import { tick } from 'svelte';
-	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, MIN_QUOTA, SIZE_KEYS, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
+	import { ALERT_KEYS, type AlertKey, alertPairProblem, CHOICES, type ChoiceKey, type DatasetDetail, joinSize, MIN_QUOTA, SIZE_KEYS, SYNC_OFF_WARNING, SIZE_UNITS, type SizeKey, type SizeUnit, splitSize } from '#lib/datasets.ts';
 	import type { FilesAccess } from '#lib/files-access.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
@@ -41,7 +41,8 @@
 	let shownSizes: Record<SizeKey, { amount: string; unit: SizeUnit }> | null = null;
 	// Quota alert levels in percent; empty means inherit.
 	let alerts = $state<Record<AlertKey, string>>({ quota_warning: '', quota_critical: '', refquota_warning: '', refquota_critical: '' });
-	let choices = $state<Record<ChoiceKey, string>>({ compression: 'INHERIT', atime: 'INHERIT', readonly: 'INHERIT', snapdir: 'INHERIT' });
+	let choices = $state<Record<ChoiceKey, string>>({ compression: 'INHERIT', atime: 'INHERIT', readonly: 'INHERIT', snapdir: 'INHERIT', recordsize: 'INHERIT', sync: 'INHERIT', copies: 'INHERIT', exec: 'INHERIT' });
+	let acceptSyncOff = $state(false);
 	// svelte-ignore state_referenced_locally
 	let parentName = $state(parent);
 	let childName = $state('');
@@ -63,7 +64,16 @@
 		compression: 'Compression',
 		atime: 'Update access times',
 		readonly: 'Read-only',
-		snapdir: 'Snapshot folder (.zfs)'
+		snapdir: 'Snapshot folder (.zfs)',
+		recordsize: 'Record size',
+		sync: 'Sync writes',
+		copies: 'Copies of each block',
+		exec: 'Allow running programs'
+	};
+	const CHOICE_HINTS: Partial<Record<ChoiceKey, string>> = {
+		recordsize: 'The largest block written to a file. Only files written from now on change; larger suits big media files, smaller suits databases.',
+		sync: 'Standard honours what a client asks for. Always is safest and slowest. Disabled is fastest and can lose the last seconds of writes.',
+		copies: 'Extra copies of every block written from now on, on top of any mirror or RAIDZ. They use that much more space.'
 	};
 	const SHARE_TYPES = [
 		['GENERIC', 'Generic'],
@@ -84,6 +94,7 @@
 		shownSizes = shown;
 		for (const key of ALERT_KEYS) alerts[key] = d.settings[key] === 'INHERIT' ? '' : String(d.settings[key]);
 		for (const key of Object.keys(CHOICES) as ChoiceKey[]) choices[key] = d.settings[key];
+		acceptSyncOff = false;
 	}
 
 	async function load() {
@@ -242,8 +253,10 @@
 		}
 		const { body, bad } = changes();
 		if (bad) return void (message = bad);
+		if (body.sync === 'DISABLED' && !acceptSyncOff) return void (message = 'Tick the box to accept that sync off can lose the last seconds of writes.');
 		if (Object.keys(body).length === 0) return onclose();
 		busy = true;
+		if (body.sync === 'DISABLED') body.acceptSyncOff = acceptSyncOff;
 		const result = await postJson('/api/datasets/update', { name, ...body });
 		busy = false;
 		if (result.ok) onclose();
@@ -376,9 +389,16 @@
 							<select bind:value={choices[k]}>
 								{#each options(k) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
 							</select>
+							{#if CHOICE_HINTS[k]}<span class="muted small">{CHOICE_HINTS[k]}</span>{/if}
 						</label>
 					{/each}
 				</div>
+				{#if choices.sync === 'DISABLED' && detail?.settings.sync !== 'DISABLED'}
+					<label class="check">
+						<input type="checkbox" bind:checked={acceptSyncOff} />
+						<span>{SYNC_OFF_WARNING} I accept that.</span>
+					</label>
+				{/if}
 			{/if}
 
 			{#if !creating && access?.configured && !access.blocked}

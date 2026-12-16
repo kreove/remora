@@ -59,6 +59,10 @@ export const DATASET_DETAIL_FIELDS = [
 	'atime',
 	'readonly',
 	'snapdir',
+	'recordsize',
+	'sync',
+	'copies',
+	'exec',
 	'origin',
 	'user_properties',
 	// only a volume has them (a volume is thin when its reservation is 0: TrueNAS has no `sparse` to read)

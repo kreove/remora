@@ -14,10 +14,24 @@ describe('dataset input', () => {
 			changes: { quota: 805306368000, compression: 'ZSTD', comments: 'cameras' }
 		});
 		expect(parseUpdateDatasetInput({ name: 'vault/x', quota: null, refquota: 0 }).changes).toEqual({ quota: null, refquota: null });
-		for (const extra of ['recordsize', 'sync', 'deduplication', 'acltype', 'encryption', 'user_properties', 'volsize']) {
+		for (const extra of ['deduplication', 'checksum', 'special_small_block_size', 'acltype', 'encryption', 'user_properties', 'volsize']) {
 			expect(() => parseUpdateDatasetInput({ name: 'vault/x', quota: null, [extra]: 'x' })).toThrow(new RegExp(`Not accepted here: ${extra}`));
 		}
 		expect(() => parseUpdateDatasetInput({ name: 'vault/x' })).toThrow(/Nothing to change/);
+	});
+
+	it('takes record size, sync, copies and exec, and wants a tick before sync goes off', () => {
+		expect(parseUpdateDatasetInput({ name: 'vault/x', recordsize: '1M', sync: 'ALWAYS', copies: '2', exec: 'OFF' }).changes).toEqual({ recordsize: '1M', sync: 'ALWAYS', copies: '2', exec: 'OFF' });
+		expect(parseUpdateDatasetInput({ name: 'vault/x', recordsize: 'INHERIT', copies: 'INHERIT' }).changes).toEqual({ recordsize: 'INHERIT', copies: 'INHERIT' });
+		for (const bad of [{ recordsize: '3K' }, { recordsize: 131072 }, { sync: 'off' }, { copies: '4' }, { copies: 2 }, { exec: 'yes' }]) {
+			expect(() => parseUpdateDatasetInput({ name: 'vault/x', ...bad })).toThrow(/must be one of/);
+		}
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', sync: 'DISABLED' })).toThrow(/Tick the box/);
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', sync: 'DISABLED', acceptSyncOff: 'yes' })).toThrow(/Tick the box/);
+		expect(parseUpdateDatasetInput({ name: 'vault/x', sync: 'DISABLED', acceptSyncOff: true }).changes).toEqual({ sync: 'DISABLED' });
+		// the tick alone is not a change, and does not apply to other values
+		expect(() => parseUpdateDatasetInput({ name: 'vault/x', acceptSyncOff: true })).toThrow(/Nothing to change/);
+		expect(parseUpdateDatasetInput({ name: 'vault/x', sync: 'STANDARD' }).changes).toEqual({ sync: 'STANDARD' });
 	});
 
 	it('takes quota alert levels as whole percentages or INHERIT, warning below critical', () => {
@@ -126,6 +140,14 @@ describe('dataset writes against a fake TrueNAS', () => {
 		expect(last).toContain('dataset minivault/remora-scratch (quota, reservation, comments)');
 		expect(last).not.toContain('secret-looking');
 		expect(audit.map((l) => JSON.parse(l.slice(8)).outcome)).toEqual(['requested', 'ok']);
+	});
+
+	it('sends copies as a number and the other new settings as they are', async () => {
+		await updateDataset(writer, actor, 'minivault/remora-scratch', { recordsize: '1M', sync: 'ALWAYS', copies: '2', exec: 'OFF' });
+		expect(server.calls.at(-1)).toEqual({ method: 'pool.dataset.update', params: ['minivault/remora-scratch', { recordsize: '1M', sync: 'ALWAYS', copies: 2, exec: 'OFF' }] });
+		await updateDataset(writer, actor, 'minivault/remora-scratch', { copies: 'INHERIT' });
+		expect(server.calls.at(-1)).toEqual({ method: 'pool.dataset.update', params: ['minivault/remora-scratch', { copies: 'INHERIT' }] });
+		expect(audit.at(-1)!).toContain('(copies)');
 	});
 
 	it('creates a filesystem without ancestors, encryption options or anything unnamed', async () => {

@@ -17,6 +17,10 @@ const scratch = {
 	atime: { parsed: false, rawvalue: 'off', value: 'OFF', source: 'INHERITED', source_info: 'minivault' },
 	readonly: { parsed: false, rawvalue: 'off', value: 'OFF', source: 'DEFAULT', source_info: null },
 	snapdir: { parsed: 'hidden', rawvalue: 'hidden', value: 'HIDDEN', source: 'DEFAULT', source_info: null },
+	recordsize: { parsed: 1048576, rawvalue: '1048576', value: '1M', source: 'LOCAL', source_info: null },
+	sync: { parsed: 'standard', rawvalue: 'standard', value: 'STANDARD', source: 'DEFAULT', source_info: null },
+	copies: { parsed: 2, rawvalue: '2', value: '2', source: 'LOCAL', source_info: null },
+	exec: { parsed: true, rawvalue: 'on', value: 'ON', source: 'INHERITED', source_info: 'minivault' },
 	used: { parsed: 130944, rawvalue: '130944', value: '127.88 KiB', source: 'NONE', source_info: null },
 	available: { parsed: 1073610880, rawvalue: '1073610880', value: '1023.88 MiB', source: 'NONE', source_info: null },
 	mountpoint: '/mnt/minivault/remora-scratch'
@@ -35,6 +39,10 @@ describe('dataset detail', () => {
 			atime: 'INHERIT',
 			readonly: 'INHERIT',
 			snapdir: 'INHERIT',
+			recordsize: '1M',
+			sync: 'INHERIT',
+			copies: '2',
+			exec: 'INHERIT',
 			quota_warning: 'INHERIT',
 			quota_critical: 'INHERIT',
 			refquota_warning: 'INHERIT',
@@ -43,6 +51,8 @@ describe('dataset detail', () => {
 		expect(d.effective_alerts).toEqual({});
 		expect(d.effective.compression).toEqual({ value: 'LZ4', from: 'minivault' });
 		expect(d.effective.readonly).toEqual({ value: 'OFF', from: null });
+		expect(d.effective.exec).toEqual({ value: 'ON', from: 'minivault' });
+		expect(d.effective.sync).toEqual({ value: 'STANDARD', from: null });
 		expect(d.used).toBe(130944);
 		expect(d.mountpoint).toBe('/mnt/minivault/remora-scratch');
 		expect(d.edit_blocked).toBeNull();

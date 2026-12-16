@@ -92,7 +92,7 @@ What Remora can change, each behind its own checks and, mostly, a typed confirma
 | Apps | start, stop, upgrade, restart, update images, roll back, delete, install from the catalog | `APPS_WRITE` |
 | Alerts | dismiss an alert and bring a dismissed one back | `ALERT_LIST_WRITE` (needs Full Admin on TrueNAS 27) |
 | Snapshots | create, delete, roll back to the newest, clone, hold, release the hold, rename; create, edit and delete periodic tasks | `SNAPSHOT_WRITE`, `SNAPSHOT_DELETE`, `SNAPSHOT_TASK_WRITE` |
-| Datasets | create, edit (quotas, compression, comments…), delete an empty one; create a volume (zvol), make it larger (never smaller), delete an unused one; rename or move a filesystem that nothing uses, promote a clone; set or remove a user or group quota | `DATASET_WRITE`, `DATASET_DELETE` |
+| Datasets | create, edit (quotas, compression, record size, sync, copies, comments…), delete an empty one; create a volume (zvol), make it larger (never smaller), delete an unused one; rename or move a filesystem that nothing uses, promote a clone; set or remove a user or group quota | `DATASET_WRITE`, `DATASET_DELETE` |
 | Files | permissions, owner and access control lists | `FILESYSTEM_ATTRS_WRITE` |
 | Users | create, edit and delete sharing accounts and groups only | `ACCOUNT_WRITE` |
 | Services | start, stop and restart SMB and NFS, and set whether they start at boot | the share roles above |

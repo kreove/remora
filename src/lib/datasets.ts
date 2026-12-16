@@ -16,6 +16,11 @@ export interface DatasetSettings {
 	atime: string;
 	readonly: string;
 	snapdir: string;
+	/** Largest block ZFS writes in a file (a size such as 128K), how writes are made safe, extra copies of each block (1-3), and whether programs may run from it. */
+	recordsize: string;
+	sync: string;
+	copies: string;
+	exec: string;
 	/** Percent of a quota at which TrueNAS raises an alert, or INHERIT (use the parent's, or TrueNAS's own default). */
 	quota_warning: AlertPercent;
 	quota_critical: AlertPercent;
@@ -41,14 +46,22 @@ export function alertPairProblem(warning: number | null, critical: number | null
 	return null;
 }
 
-export type ChoiceKey = 'compression' | 'atime' | 'readonly' | 'snapdir';
+export type ChoiceKey = 'compression' | 'atime' | 'readonly' | 'snapdir' | 'recordsize' | 'sync' | 'copies' | 'exec';
 
 export const CHOICES: Record<ChoiceKey, readonly string[]> = {
 	compression: ['INHERIT', 'OFF', 'LZ4', 'ZSTD', 'GZIP', 'ZLE'],
 	atime: ['INHERIT', 'ON', 'OFF'],
 	readonly: ['INHERIT', 'ON', 'OFF'],
-	snapdir: ['INHERIT', 'HIDDEN', 'VISIBLE', 'DISABLED']
+	snapdir: ['INHERIT', 'HIDDEN', 'VISIBLE', 'DISABLED'],
+	recordsize: ['INHERIT', '512', '1K', '2K', '4K', '8K', '16K', '32K', '64K', '128K', '256K', '512K', '1M'],
+	sync: ['INHERIT', 'STANDARD', 'ALWAYS', 'DISABLED'],
+	copies: ['INHERIT', '1', '2', '3'],
+	exec: ['INHERIT', 'ON', 'OFF']
 };
+
+/** Turning sync off makes ZFS tell a client a write is safe before it is on disk: the last few seconds are lost in a power cut or crash. */
+export const SYNC_OFF_WARNING =
+	'With sync off, a power cut or crash loses the last few seconds of writes, even ones a client was told were saved. Virtual machine disks, databases and NFS datastores can be left corrupt.';
 
 /** Sizes the editor sends, in the order shown. */
 export const SIZE_KEYS = ['quota', 'refquota', 'reservation', 'refreservation'] as const;

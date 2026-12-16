@@ -87,6 +87,10 @@ export const DATASET_DETAIL_PROPERTIES = [
 	'atime',
 	'readonly',
 	'snapdir',
+	'recordsize',
+	'sync',
+	'copies',
+	'exec',
 	'origin',
 	'volsize',
 	'volblocksize'

@@ -1,12 +1,12 @@
 /**
  * Changing, creating and deleting datasets. Only filesystems, and only a handful of settings:
- * comment, quotas and reservations, compression, atime, read-only and snapshot visibility.
- * Encryption, ACLs, record size, sync and dedup stay in the official UI.
+ * comment, quotas and reservations, compression, atime, read-only, snapshot visibility, record size,
+ * sync (turning it off needs `acceptSyncOff`), copies and exec. Encryption, ACLs and dedup stay in the official UI.
  *
  * Delete is never recursive and never forced, and the server checks (again) that the dataset
  * has no children, snapshots or users before it asks TrueNAS.
  */
-import { ALERT_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey } from '../datasets.ts';
+import { ALERT_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey, SYNC_OFF_WARNING } from '../datasets.ts';
 import { InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -21,6 +21,10 @@ export interface DatasetChanges {
 	atime?: string;
 	readonly?: string;
 	snapdir?: string;
+	recordsize?: string;
+	sync?: string;
+	copies?: string;
+	exec?: string;
 	quota_warning?: AlertPercent;
 	quota_critical?: AlertPercent;
 	refquota_warning?: AlertPercent;
@@ -113,11 +117,12 @@ export function parseChanges(body: Record<string, unknown>, allowed: readonly st
 const EDITABLE = ['comments', ...SIZE_KEYS, ...ALERT_KEYS, ...Object.keys(CHOICES)];
 
 export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: DatasetChanges } {
-	const body = asObject(raw, ['name', ...EDITABLE]);
+	const body = asObject(raw, ['name', 'acceptSyncOff', ...EDITABLE]);
 	const name = datasetName(body.name, 'Dataset');
 	if (isProtectedDataset(name)) throw new InputError('Remora leaves system datasets alone.');
 	const changes = parseChanges(body, EDITABLE);
 	if (Object.keys(changes).length === 0) throw new InputError('Nothing to change.');
+	if (changes.sync === 'DISABLED' && body.acceptSyncOff !== true) throw new InputError(`${SYNC_OFF_WARNING} Tick the box to accept that.`);
 	return { name, changes };
 }
 
@@ -147,7 +152,7 @@ function toParams(changes: DatasetChanges): Record<string, unknown> {
 	const p: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(changes)) {
 		// reservations take 0 for "none"; the quotas take null
-		p[k] = v === null && (k === 'reservation' || k === 'refreservation') ? 0 : v;
+		p[k] = v === null && (k === 'reservation' || k === 'refreservation') ? 0 : k === 'copies' && v !== 'INHERIT' ? Number(v) : v;
 	}
 	return p;
 }

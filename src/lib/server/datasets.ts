@@ -23,7 +23,7 @@ function bytes(raw: unknown): number | null {
 	return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-const CHOICE_KEYS: ChoiceKey[] = ['compression', 'atime', 'readonly', 'snapdir'];
+const CHOICE_KEYS: ChoiceKey[] = ['compression', 'atime', 'readonly', 'snapdir', 'recordsize', 'sync', 'copies', 'exec'];
 
 export interface DatasetFacts {
 	raw: unknown;
@@ -58,6 +58,10 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		atime: 'INHERIT',
 		readonly: 'INHERIT',
 		snapdir: 'INHERIT',
+		recordsize: 'INHERIT',
+		sync: 'INHERIT',
+		copies: 'INHERIT',
+		exec: 'INHERIT',
 		quota_warning: 'INHERIT',
 		quota_critical: 'INHERIT',
 		refquota_warning: 'INHERIT',
