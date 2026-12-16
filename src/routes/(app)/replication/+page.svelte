@@ -4,9 +4,16 @@
 	import { href } from '#lib/href.ts';
 	import { route } from '#lib/replication.ts';
 	import { taskStateTone } from '#lib/snapshots.ts';
+	import ReplicateDialog from '#lib/components/ReplicateDialog.svelte';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+	let replicating = $state(false);
 	const r = $derived(data.replication);
 	let loading = $state(false);
 	let open = $state<Record<number, boolean>>({});
@@ -32,15 +39,28 @@
 	<div>
 		<h1>Replication</h1>
 		<p class="muted small">
-			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Read-only for now. The snapshots themselves are on the
+			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Admins can set up a push to another server Remora knows; other changes are made in TrueNAS. The snapshots themselves are on the
 			<a href={href('/snapshots')}>Snapshots</a> page.
 		</p>
 	</div>
 	<div class="actions">
+		{#if canWrite && data.targets.length}<button type="button" onclick={() => (replicating = true)}>Replicate to another server…</button>{/if}
 		{#if r}<span class="muted small" title={formatDateTime(r.readAt)}>Read {formatRelative(r.readAt)}</span>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
+
+{#if replicating}
+	<ReplicateDialog
+		sourceName=""
+		targets={data.targets}
+		ondone={() => void invalidateAll()}
+		onclose={() => {
+			replicating = false;
+			void invalidateAll();
+		}}
+	/>
+{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the replication tasks: {data.problem}</p>{/if}
 

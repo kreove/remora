@@ -281,6 +281,12 @@ export function interfacesQuery(): Params<'interface.query'> {
 	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'vlan_pcp', 'bridge_members', 'stp', 'enable_learning', 'lag_ports', 'lag_protocol', 'xmit_hash_policy', 'lacpdu_rate', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
 }
 
+/** The SSH connections to other servers, by sub-key. **Never** `attributes` as a whole or an SSH_KEY_PAIR's attributes (the private key): only the name, type and where a connection goes. */
+export const KEYCHAIN_FIELDS = ['id', 'name', 'type', 'attributes.host', 'attributes.port', 'attributes.username'] as const;
+export function sshConnectionsQuery(): Params<'keychaincredential.query'> {
+	return [[['type', '=', 'SSH_CREDENTIALS']], { select: [...KEYCHAIN_FIELDS], order_by: ['name'] }];
+}
+
 /**
  * Cloud sync tasks, by field. **Never** `credentials` as a whole (`credentials.provider` holds the account's keys and tokens: only the credential's name and the provider's type are asked for, by sub-key),
  * `encryption_password`, `encryption_salt`, `pre_script`, `post_script`, `args`, or `attributes` as a whole (only the bucket and folder).

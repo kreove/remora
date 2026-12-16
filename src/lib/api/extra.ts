@@ -132,6 +132,10 @@ export interface ExtraMethods {
 	// One entry only, type USER or GROUP (never DATASET, the object quotas or PROJECT); a quota_value of 0 removes the quota.
 	'pool.dataset.set_quota': { params: [string, [{ quota_type: 'USER' | 'GROUP'; id: string; quota_value: number }]]; result: null };
 	// Apps settings (user's OK 2026-12-16): the Docker service, the catalog's trains, images and registries.
+	// Replicate to another server (user's OK 2026-12-16): the SSH connection, an automatic push task, and a first run (a job).
+	'keychaincredential.setup_ssh_connection': { params: [SshSetupParam]; result: { id: number; name: string } };
+	'replication.create': { params: [ReplicationCreateParam]; result: { id: number } };
+	'replication.run': { params: [number]; result: number };
 	'docker.update': { params: [DockerUpdateParam]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };
@@ -173,4 +177,31 @@ export interface ExtraMethods {
 	's3.accesskey.update': { params: [number, { name?: string; enabled?: boolean; expires_at?: { $date: number } | null; rotate?: true }]; result: { id: number; access_key: string; secret?: string } };
 	's3.accesskey.delete': { params: [number]; result: boolean };
 	's3.update': { params: [{ listeners?: S3ListenerParam[]; certificate?: number | null; region?: string }]; result: unknown };
+}
+
+/** The SSH connection Remora asks TrueNAS to set up from this server to another one, with an administrator's login on the other (semi-automatic setup). Nothing else is sent. */
+export interface SshSetupParam {
+	private_key: { generate_key: true; name: string };
+	connection_name: string;
+	setup_type: 'SEMI-AUTOMATIC';
+	semi_automatic_setup: { url: string; verify_ssl: boolean; admin_username: string; password: string; otp_token?: string };
+}
+
+/** An automatic push replication bound to periodic snapshot tasks: the only shape Remora creates. */
+export interface ReplicationCreateParam {
+	name: string;
+	direction: 'PUSH';
+	transport: 'SSH';
+	ssh_credentials: number;
+	source_datasets: [string];
+	target_dataset: string;
+	recursive: boolean;
+	periodic_snapshot_tasks: number[];
+	auto: true;
+	schedule: null;
+	retention_policy: 'SOURCE';
+	readonly: 'SET';
+	allow_from_scratch: false;
+	encryption: false;
+	enabled: true;
 }

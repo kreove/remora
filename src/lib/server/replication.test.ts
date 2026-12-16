@@ -81,9 +81,9 @@ describe('the query', () => {
 		expect(fields.some((f) => f.includes('private_key') || f.includes('arguments'))).toBe(false);
 		expect(replicationQuery()[1]).toMatchObject({ select: fields });
 	});
-	it('is read-only on the allowlist, and nothing that changes replication is', () => {
+	it('reads replication on the allowlist, and no replication method that changes anything is a read', () => {
 		expect(isReadMethod('replication.query')).toBe(true);
 		expect(isReadMethod('replication.config.config')).toBe(true);
-		for (const m of ['replication.create', 'replication.update', 'replication.delete', 'replication.run', 'replication.run_onetime', 'replication.restore', 'replication.config.update', 'keychaincredential.query']) expect(isReadMethod(m)).toBe(false);
+		for (const m of ['replication.create', 'replication.update', 'replication.delete', 'replication.run', 'replication.run_onetime', 'replication.restore', 'replication.config.update']) expect(isReadMethod(m)).toBe(false);
 	});
 });

@@ -60,6 +60,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'app.registry.query',
 	'catalog.config',
 	// the System settings page: time zone, keyboard, web interface access, directory logins, NTP servers and the choices for them (no secrets in any of them)
+	// the SSH connections (replicate to another server): selected by sub-key and **never** the key pair or its private key, only the name, type and where it goes.
+	'keychaincredential.query',
 	// the Cloud sync and Rsync page (read-only first draft). Both are selected by field and **never** for a cloud login (`credentials.provider`: keys and tokens), `encryption_password`,
 	// `encryption_salt`, `pre_script`, `post_script`, `args`, `extra` or an SSH key pair; every write and `*.sync|run|abort|restore`, `cloudsync.credentials.*`, `cloudsync.list_*` stay unlisted.
 	'cloudsync.query',
@@ -345,6 +347,13 @@ const WRITES = {
 	'system.ntpserver.update': { job: false, action: 'change an NTP server' },
 	'system.ntpserver.delete': { job: false, action: 'delete an NTP server' },
 	'system.general.checkin': { job: false, action: 'confirm the web interface settings' },
+	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
+	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
+	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,
+	// `allow_from_scratch`, a pull, encryption or a netcat transport (replicate-writes.ts is the line, `lib/replicate.ts` the rules).
+	'keychaincredential.setup_ssh_connection': { job: false, action: 'set up an SSH connection to another server' },
+	'replication.create': { job: false, action: 'create a replication task' },
+	'replication.run': { job: true, action: 'run a replication task' },
 	// Apps settings (user's OK 2026-12-16: choose or unset the apps pool, Docker address pools, registry mirrors and image update checks, the catalog's trains and a sync,
 	// pull and delete container images, manage the registries TrueNAS pulls from). docker.update needs DOCKER_WRITE, which on TrueNAS 27 only a Full Admin holds; the rest APPS_WRITE
 	// (TrueNAS adds CATALOG_WRITE with it). docker.update is only sent with the fields of DockerUpdateParam; never `docker.backup`, `docker.restore_backup`, `docker.delete_backup`,

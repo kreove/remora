@@ -67,6 +67,7 @@ import {
 	ntpServersQuery,
 	cloudsyncQuery,
 	replicationQuery,
+	sshConnectionsQuery,
 	rsyncQuery,
 	vmDevicesQuery,
 	vmsQuery,
@@ -122,6 +123,7 @@ import { folderFilters, folderOptions, toBrowse } from './iscsi-browse.ts';
 import type { BrowseResponse, IscsiChoices, IscsiResponse } from '../iscsi.ts';
 import type { AppsSettingsResponse } from '../apps-settings.ts';
 import type { SysSettingsResponse } from '../sys-settings.ts';
+import type { SshConnectionRow } from '../replicate.ts';
 import type { ReplicationResponse } from '../replication.ts';
 import type { SyncTasksResponse } from '../sync-tasks.ts';
 import { toSyncTasks } from './sync-tasks.ts';
@@ -748,6 +750,19 @@ export class Hub {
 			optional('Rsync tasks', rpc(client, 'rsynctask.query', rsyncQuery()))
 		]);
 		return toSyncTasks({ cloud, rsync, problems, now: Date.now() });
+	}
+
+	/** The SSH connections of this server (name and where each goes; never a key), or null when they could not be read. */
+	async sshConnections(): Promise<SshConnectionRow[] | null> {
+		try {
+			const rows = await rpc(this.#requireClient(), 'keychaincredential.query', sshConnectionsQuery());
+			return (Array.isArray(rows) ? rows : []).flatMap((r) => {
+				const o = r as unknown as { id?: unknown; name?: unknown; attributes?: { host?: unknown } };
+				return typeof o.id === 'number' && typeof o.name === 'string' ? [{ id: o.id, name: o.name, host: typeof o.attributes?.host === 'string' ? o.attributes.host : null }] : [];
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	/** The Replication page, read fresh. A part that fails is listed in `problems`; the rest still shows. */
