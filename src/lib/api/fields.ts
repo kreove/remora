@@ -63,6 +63,10 @@ export const DATASET_DETAIL_FIELDS = [
 	'sync',
 	'copies',
 	'exec',
+	'encryption_algorithm',
+	'encryption_root',
+	'key_format',
+	'key_loaded',
 	'origin',
 	'user_properties',
 	// only a volume has them (a volume is thin when its reservation is 0: TrueNAS has no `sparse` to read)

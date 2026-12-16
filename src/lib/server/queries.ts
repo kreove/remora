@@ -91,6 +91,9 @@ export const DATASET_DETAIL_PROPERTIES = [
 	'sync',
 	'copies',
 	'exec',
+	'keyformat',
+	'encryptionroot',
+	'keystatus',
 	'origin',
 	'volsize',
 	'volblocksize'

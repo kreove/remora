@@ -187,7 +187,11 @@ const WRITES = {
 	'pool.dataset.delete': { job: false, action: 'delete dataset' },
 	// Rename or move a filesystem, and promote a clone (user's OK 2026-12-15, same role). rename is only ever [name, {new_name, force: true}] (TrueNAS 27 refuses
 	// a rename without force and checks nothing itself), never recursive, and only after Remora checked that nothing uses the dataset. promote is only ever [name], for a
-	// clone (see dataset-move-writes.ts). set_quota, change_key, lock and unlock stay unlisted.
+	// clone (see dataset-move-writes.ts). change_key and the other key methods stay unlisted.
+	// Lock and unlock an encrypted dataset (user's OK 2026-12-16, same role). lock is only ever [name, {force_umount: false}], unlock only [name, {datasets: [{name, passphrase}]}]
+	// (no recursive, no force, no key file, no hex key), both jobs, only for a passphrase encryption root (encryption-writes.ts). Encrypting a new dataset is pool.dataset.create.
+	'pool.dataset.lock': { job: true, action: 'lock dataset' },
+	'pool.dataset.unlock': { job: true, action: 'unlock dataset' },
 	'pool.dataset.rename': { job: false, action: 'rename dataset' },
 	'pool.dataset.promote': { job: false, action: 'promote clone' },
 	// Hide an alert and show it again (user's OK 2026-12-15). Only [uuid]; ALERT_LIST_WRITE allows nothing else, and alert policies and services stay unlisted.

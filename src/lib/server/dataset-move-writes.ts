@@ -12,7 +12,7 @@
  *   came from, and every older snapshot, move to the clone, and the dataset it was cloned from becomes the clone. Nothing is copied or deleted and
  *   promoting the other one undoes it, but a periodic snapshot task on the old parent would find its snapshots gone, so that needs a tick.
  *
- * `DATASET_WRITE` allows more (set_quota, change_key, lock, unlock): the allowlist and this file are the line.
+ * `DATASET_WRITE` allows more (change_key, export_key and more): the allowlist and this file are the line.
  */
 import { isAtOrBelow, originDataset, parentName, renameNameProblem } from '../dataset-move.ts';
 import { type DatasetDetail, isProtectedDataset } from '../datasets.ts';

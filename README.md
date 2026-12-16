@@ -1,7 +1,7 @@
 # Remora
 
-A fast, self-hosted companion UI for TrueNAS SCALE. Remora runs next to your NAS (like the
-fish it is named after) and shows what you check every day on one live screen: pool health
+A fast, self-hosted rompanion UI for TrueNAS SCALE. Remora runs next to your NAS (like the
+fish it is named after) and shows what you rheck every day on one live screen: pool health
 and usage, throughput, ARC, alerts, running jobs and a fast dataset table. It also covers the
 chores you do in between, such as snapshots, shares, apps, file permissions and a browser for the
 files themselves. Anything rare stays in the official UI.

@@ -5,6 +5,8 @@
 	import type { FilesAccess } from '#lib/files-access.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { postJson } from '#lib/write.ts';
+	import { NO_RECOVERY_WARNING, passphraseProblem } from '#lib/encryption.ts';
+	import EncryptionPanel from './EncryptionPanel.svelte';
 
 	interface Props {
 		/** The dataset to edit, or null to create one below `parent`. */
@@ -43,6 +45,11 @@
 	let alerts = $state<Record<AlertKey, string>>({ quota_warning: '', quota_critical: '', refquota_warning: '', refquota_critical: '' });
 	let choices = $state<Record<ChoiceKey, string>>({ compression: 'INHERIT', atime: 'INHERIT', readonly: 'INHERIT', snapdir: 'INHERIT', recordsize: 'INHERIT', sync: 'INHERIT', copies: 'INHERIT', exec: 'INHERIT' });
 	let acceptSyncOff = $state(false);
+	// A new dataset can be encrypted with a passphrase typed here; it goes to TrueNAS once and is not kept.
+	let encrypt = $state(false);
+	let passphrase = $state('');
+	let passphrase2 = $state('');
+	let acceptNoRecovery = $state(false);
 	// svelte-ignore state_referenced_locally
 	let parentName = $state(parent);
 	let childName = $state('');
@@ -244,6 +251,15 @@
 			if (a.bad) return void (message = a.bad);
 			for (const key of ['quota_warning', 'quota_critical'] as const) if (a.values[key] !== 'INHERIT') body[key] = a.values[key];
 			for (const key of CREATE_CHOICE_KEYS) if (choices[key] !== 'INHERIT') body[key] = choices[key];
+			if (encrypt) {
+				const problem = passphraseProblem(passphrase);
+				if (problem) return void (message = problem);
+				if (passphrase !== passphrase2) return void (message = 'The two passphrases are not the same.');
+				if (!acceptNoRecovery) return void (message = 'Tick the box to say you have saved the passphrase.');
+				body.encrypt = true;
+				body.passphrase = passphrase;
+				body.acceptNoRecovery = true;
+			}
 			if (body.sync === 'DISABLED') {
 				if (!acceptSyncOff) return void (message = 'Tick the box to accept that sync off can lose the last seconds of writes.');
 				body.acceptSyncOff = true;
@@ -251,6 +267,8 @@
 			busy = true;
 			const result = await postJson('/api/datasets/create', body);
 			busy = false;
+			passphrase = '';
+			passphrase2 = '';
 			if (result.ok) onclose();
 			else message = result.message;
 			return;
@@ -304,6 +322,7 @@
 			<div class="buttons"><span class="spacer"></span><button type="button" onclick={onclose}>Close</button></div>
 		{:else if detail?.edit_blocked}
 			<p class="muted">{detail.edit_blocked}</p>
+			<EncryptionPanel {detail} onchanged={load} />
 			<div class="buttons"><span class="spacer"></span><button type="button" onclick={onclose}>Close</button></div>
 		{:else}
 			{#if creating}
@@ -342,6 +361,7 @@
 						That snapshot can't be deleted while this dataset exists.
 					</p>
 				{/if}
+				<EncryptionPanel {detail} onchanged={load} />
 			{/if}
 
 			<label>
@@ -389,6 +409,30 @@
 					</label>
 				{/each}
 			</div>
+			{#if creating}
+				<div class="enc">
+					<label class="check">
+						<input type="checkbox" bind:checked={encrypt} />
+						<span>Encrypt this dataset with a passphrase</span>
+					</label>
+					{#if encrypt}
+						<label>
+							Passphrase <span class="muted">(at least 8 characters)</span>
+							<input type="password" bind:value={passphrase} autocomplete="new-password" spellcheck="false" />
+						</label>
+						<label>
+							Passphrase again
+							<input type="password" bind:value={passphrase2} autocomplete="new-password" spellcheck="false" />
+						</label>
+						<label class="check">
+							<input type="checkbox" bind:checked={acceptNoRecovery} />
+							<span>{NO_RECOVERY_WARNING} I have saved it.</span>
+						</label>
+						<p class="muted small">Remora never stores the passphrase. After a restart of the server the dataset stays locked until it is unlocked here or in TrueNAS.</p>
+					{/if}
+				</div>
+			{/if}
+
 			{#if choices.sync === 'DISABLED' && (creating || detail?.settings.sync !== 'DISABLED')}
 				<label class="check">
 					<input type="checkbox" bind:checked={acceptSyncOff} />
@@ -498,7 +542,7 @@
 					<button type="submit" class="primary" disabled={busy}>{busy ? 'Saving…' : creating ? 'Create dataset' : 'Save'}</button>
 				</div>
 				{#if detail?.delete_blocked}<p class="muted small">Can't delete: {detail.delete_blocked}</p>{/if}
-				<p class="muted small">Encryption, permissions (ACLs), deduplication and other settings are in the TrueNAS UI.</p>
+				<p class="muted small">Permissions (ACLs), deduplication, changing a key and other settings are in the TrueNAS UI.</p>
 			{/if}
 		{/if}
 	</form>
@@ -547,6 +591,10 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		padding: 0.45rem 0.6rem;
+	}
+	.enc {
+		display: grid;
+		gap: 0.6rem;
 	}
 	.sizefield {
 		display: grid;

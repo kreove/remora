@@ -3,6 +3,7 @@
  * every request again) and the browser form.
  */
 import type { AppHold } from './app-mounts.ts';
+import type { EncryptionInfo } from './encryption.ts';
 
 /** Settings of one dataset as the editor sees them. `INHERIT` means "use the parent's". */
 export interface DatasetSettings {
@@ -78,6 +79,8 @@ export interface DatasetDetail {
 	available: number | null;
 	encrypted: boolean;
 	locked: boolean;
+	/** Where the key is and how it is kept; null for a dataset that is not encrypted. */
+	encryption: EncryptionInfo | null;
 	/** The snapshot this dataset was cloned from (dataset@snap); null when it is not a clone. */
 	origin: string | null;
 	/** A volume (zvol)'s size, block size and whether it is thin (sparse); null for a filesystem. */

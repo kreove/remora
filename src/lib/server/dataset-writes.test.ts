@@ -74,11 +74,25 @@ describe('dataset input', () => {
 		for (const extra of ['readonly', 'snapdir', 'deduplication']) expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', [extra]: 'ON' })).toThrow(new RegExp(`Not accepted here: ${extra}`));
 	});
 
+	it('encrypts a new dataset only with a typed passphrase, a tick, and nothing like a key', () => {
+		const base = { parent: 'vault', name: 'x', encrypt: true, passphrase: 'correct horse', acceptNoRecovery: true };
+		expect(parseCreateDatasetInput(base).passphrase).toBe('correct horse');
+		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x' }).passphrase).toBeNull();
+		expect(() => parseCreateDatasetInput({ ...base, acceptNoRecovery: undefined })).toThrow(/Tick the box/);
+		expect(() => parseCreateDatasetInput({ ...base, passphrase: 'short' })).toThrow(/at least 8/);
+		expect(() => parseCreateDatasetInput({ ...base, passphrase: 'two\nlines here' })).toThrow(/control characters/);
+		expect(() => parseCreateDatasetInput({ ...base, passphrase: 12345678 })).toThrow(/Type a passphrase/);
+		expect(() => parseCreateDatasetInput({ parent: 'vault', name: 'x', passphrase: 'correct horse' })).toThrow(/only goes with encrypt/);
+		expect(() => parseCreateDatasetInput({ ...base, encrypt: 'yes' })).toThrow(/true or false/);
+		for (const extra of ['key', 'generate_key', 'encryption_options', 'algorithm', 'pbkdf2iters']) expect(() => parseCreateDatasetInput({ ...base, [extra]: 'x' })).toThrow(new RegExp(`Not accepted here: ${extra}`));
+	});
+
 	it('creates one filesystem under a parent, with a few settings', () => {
 		expect(parseCreateDatasetInput({ parent: 'minivault/remora-scratch', name: 'kid', comments: 'test', quota: 1073741824, compression: 'LZ4' })).toEqual({
 			parent: 'minivault/remora-scratch',
 			name: 'kid',
 			shareType: 'GENERIC',
+			passphrase: null,
 			changes: { comments: 'test', quota: 1073741824, compression: 'LZ4' }
 		});
 		expect(parseCreateDatasetInput({ parent: 'vault', name: 'x', shareType: 'SMB' }).shareType).toBe('SMB');
@@ -104,7 +118,7 @@ describe('dataset input', () => {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['pool.dataset.change_key', 'pool.dataset.destroy_snapshots', 'pool.dataset.lock', 'pool.dataset.unlock']) {
+		for (const m of ['pool.dataset.change_key', 'pool.dataset.destroy_snapshots', 'pool.dataset.export_key']) {
 			expect(isWriteMethod(m)).toBe(false);
 			expect(isReadMethod(m)).toBe(false);
 		}
@@ -158,8 +172,24 @@ describe('dataset writes against a fake TrueNAS', () => {
 		expect(audit.at(-1)!).toContain('(copies)');
 	});
 
+	it('creates an encrypted dataset with the passphrase once, and keeps it out of the audit log and the errors', async () => {
+		await createDataset(writer, actor, { parent: 'minivault/remora-scratch', name: 'safe', shareType: 'GENERIC', passphrase: 'correct horse', changes: {} });
+		expect(server.calls.at(-1)).toEqual({
+			method: 'pool.dataset.create',
+			params: [{ name: 'minivault/remora-scratch/safe', type: 'FILESYSTEM', share_type: 'GENERIC', create_ancestors: false, encryption: true, inherit_encryption: false, encryption_options: { generate_key: false, passphrase: 'correct horse' } }]
+		});
+		expect(audit.join('\n')).not.toContain('correct horse');
+		expect(audit.at(-1)!).toContain('encrypted with a passphrase');
+		server.handlers.set('pool.dataset.create', () => {
+			throw new Error('bad value correct horse');
+		});
+		const err = await createDataset(writer, actor, { parent: 'minivault/remora-scratch', name: 'safe2', shareType: 'GENERIC', passphrase: 'correct horse', changes: {} }).catch((e: Error) => e);
+		expect(String((err as Error).message)).not.toContain('correct horse');
+		expect(audit.join('\n')).not.toContain('correct horse');
+	});
+
 	it('creates a filesystem without ancestors, encryption options or anything unnamed', async () => {
-		await createDataset(writer, actor, { parent: 'minivault/remora-scratch', name: 'kid', shareType: 'SMB', changes: { compression: 'LZ4', quota: 2147483648 } });
+		await createDataset(writer, actor, { parent: 'minivault/remora-scratch', name: 'kid', shareType: 'SMB', passphrase: null, changes: { compression: 'LZ4', quota: 2147483648 } });
 		expect(server.calls.at(-1)).toEqual({
 			method: 'pool.dataset.create',
 			params: [{ name: 'minivault/remora-scratch/kid', type: 'FILESYSTEM', share_type: 'SMB', create_ancestors: false, compression: 'LZ4', quota: 2147483648 }]

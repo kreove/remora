@@ -170,6 +170,17 @@ export class Writer {
 		this.#jobs.delete(id);
 	}
 
+	/**
+	 * A job TrueNAS reports as finished can still say in its result that the work was not done (an unlock with a wrong passphrase ends
+	 * SUCCESS with the dataset under `failed`). The caller read that result, so it records the truth and the job is no longer watched.
+	 * If the job's own `ok` was audited first, this entry follows it and is the last word.
+	 */
+	settleJobFailed(actor: Actor, method: WriteMethodName, target: string, jobId: number, error: string): void {
+		const spec = WRITE_METHODS.get(method);
+		this.#jobs.delete(jobId);
+		record({ user: actor, method, action: spec?.action ?? method, target, ...(this.#opts.server ? { server: this.#opts.server } : {}), outcome: 'failed', jobId, error });
+	}
+
 	/** Ids of started jobs whose outcome is still open (for tests and diagnostics). */
 	watchedJobs(): number[] {
 		return [...this.#jobs.keys()];

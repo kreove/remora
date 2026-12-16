@@ -32,6 +32,21 @@ export interface DatasetFacts {
 	attachments: unknown;
 }
 
+/** The key details of an encrypted dataset, from the query's own fields; null when it is not encrypted. */
+export function toEncryption(d: Record<string, unknown>): DatasetDetail['encryption'] {
+	if (!d.encrypted) return null;
+	const text = (raw: unknown): string | null => {
+		const v = prop(raw)?.value ?? (typeof raw === 'string' ? raw : null);
+		return typeof v === 'string' && v ? v.toUpperCase() : null;
+	};
+	return {
+		root: typeof d.encryption_root === 'string' && d.encryption_root ? d.encryption_root : null,
+		keyFormat: text(d.key_format),
+		algorithm: text(d.encryption_algorithm),
+		keyLoaded: typeof d.key_loaded === 'boolean' ? d.key_loaded : null
+	};
+}
+
 export function toAttachments(raw: unknown): DatasetDetail['attachments'] {
 	if (!Array.isArray(raw)) return [];
 	return raw
@@ -92,6 +107,7 @@ export function toDatasetDetail(facts: DatasetFacts): DatasetDetail {
 		available: bytes(d.available),
 		encrypted: Boolean(d.encrypted),
 		locked: Boolean(d.locked),
+		encryption: toEncryption(d),
 		origin: cloneOrigin(rawText(d.origin)),
 		volume: type === 'VOLUME' ? { size: bytes(d.volsize), blockSize: bytes(d.volblocksize), sparse: bytes(d.refreservation) === null } : null,
 		settings,

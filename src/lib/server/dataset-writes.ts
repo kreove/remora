@@ -7,6 +7,7 @@
  * has no children, snapshots or users before it asks TrueNAS.
  */
 import { ALERT_KEYS, CREATE_CHOICE_KEYS, type AlertKey, type AlertPercent, alertPairProblem, CHOICES, type ChoiceKey, isDatasetComponent, isProtectedDataset, MIN_QUOTA, parseAlertPercent, SIZE_KEYS, type SizeKey, SYNC_OFF_WARNING } from '../datasets.ts';
+import { NO_RECOVERY_WARNING, passphraseProblem } from '../encryption.ts';
 import { InputError } from './shares.ts';
 import { isDatasetName } from './snapshots.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -38,6 +39,8 @@ export interface CreateDatasetInput {
 	parent: string;
 	name: string;
 	shareType: (typeof SHARE_TYPES)[number];
+	/** A passphrase makes the new dataset an encryption root (never a generated or hex key); null leaves it as its parent is. */
+	passphrase: string | null;
 	changes: Pick<DatasetChanges, 'comments' | 'quota' | 'quota_warning' | 'quota_critical' | 'compression' | 'atime' | 'recordsize' | 'sync' | 'copies' | 'exec'>;
 }
 
@@ -127,7 +130,7 @@ export function parseUpdateDatasetInput(raw: unknown): { name: string; changes: 
 }
 
 export function parseCreateDatasetInput(raw: unknown): CreateDatasetInput {
-	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'quota_warning', 'quota_critical', 'acceptSyncOff', ...CREATE_CHOICE_KEYS]);
+	const body = asObject(raw, ['parent', 'name', 'shareType', 'comments', 'quota', 'quota_warning', 'quota_critical', 'acceptSyncOff', 'encrypt', 'passphrase', 'acceptNoRecovery', ...CREATE_CHOICE_KEYS]);
 	const parent = datasetName(body.parent, 'Parent');
 	if (isProtectedDataset(parent)) throw new InputError('Remora leaves system datasets alone.');
 	const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -138,7 +141,17 @@ export function parseCreateDatasetInput(raw: unknown): CreateDatasetInput {
 	// A new dataset inherits anyway: INHERIT is not sent.
 	for (const key of CREATE_CHOICE_KEYS) if (changes[key] === 'INHERIT') delete changes[key];
 	if (changes.sync === 'DISABLED' && body.acceptSyncOff !== true) throw new InputError(`${SYNC_OFF_WARNING} Tick the box to accept that.`);
-	return { parent, name, shareType: shareType as CreateDatasetInput['shareType'], changes };
+	let passphrase: string | null = null;
+	if (body.encrypt !== undefined && typeof body.encrypt !== 'boolean') throw new InputError('encrypt must be true or false.');
+	if (body.encrypt === true) {
+		const problem = passphraseProblem(body.passphrase);
+		if (problem) throw new InputError(problem);
+		if (body.acceptNoRecovery !== true) throw new InputError(`${NO_RECOVERY_WARNING} Tick the box to accept that.`);
+		passphrase = body.passphrase as string;
+	} else if (body.passphrase !== undefined || body.acceptNoRecovery !== undefined) {
+		throw new InputError('A passphrase only goes with encrypt.');
+	}
+	return { parent, name, shareType: shareType as CreateDatasetInput['shareType'], passphrase, changes };
 }
 
 export function parseDeleteDatasetInput(raw: unknown): { name: string } {
@@ -167,8 +180,10 @@ export function updateDataset(writer: Writer, actor: Actor, name: string, change
 
 export function createDataset(writer: Writer, actor: Actor, input: CreateDatasetInput) {
 	const name = `${input.parent}/${input.name}`;
-	const data = { name, type: 'FILESYSTEM' as const, share_type: input.shareType, create_ancestors: false, ...toParams(input.changes) };
-	return writer.run(actor, 'pool.dataset.create', [data], `dataset ${name}`);
+	// Encrypted: a new encryption root with the person's passphrase (the algorithm and iterations are TrueNAS's defaults). The passphrase is scrubbed from errors and never in the audit target.
+	const encryption = input.passphrase === null ? {} : { encryption: true, inherit_encryption: false, encryption_options: { generate_key: false, passphrase: input.passphrase } };
+	const data = { name, type: 'FILESYSTEM' as const, share_type: input.shareType, create_ancestors: false, ...encryption, ...toParams(input.changes) };
+	return writer.run(actor, 'pool.dataset.create', [data], `dataset ${name}${input.passphrase === null ? '' : ' (encrypted with a passphrase)'}`, input.passphrase === null ? [] : [input.passphrase]);
 }
 
 /** No options set: not recursive, not forced. */

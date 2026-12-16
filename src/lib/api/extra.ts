@@ -41,6 +41,9 @@ export interface ExtraMethods {
 	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
 	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
 	'pool.dataset.promote': { params: [string]; result: null };
+	// Jobs (the result is a job id). Lock is never forced; unlock takes one dataset's passphrase and nothing else.
+	'pool.dataset.lock': { params: [string, { force_umount: false }]; result: number };
+	'pool.dataset.unlock': { params: [string, { datasets: [{ name: string; passphrase: string }] }]; result: number };
 	// One entry only, type USER or GROUP (never DATASET, the object quotas or PROJECT); a quota_value of 0 removes the quota.
 	'pool.dataset.set_quota': { params: [string, [{ quota_type: 'USER' | 'GROUP'; id: string; quota_value: number }]]; result: null };
 	'alert.dismiss': { params: [string]; result: null };
