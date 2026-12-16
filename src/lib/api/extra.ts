@@ -37,6 +37,45 @@ export interface CertificateAcmeParam {
 	dns_mapping: Record<string, number>;
 }
 
+/** The few network settings Remora changes (never the proxy, the hosts file, the service announcements or the activity filter). Empty string clears a gateway or name server. */
+export interface NetworkConfigPatch {
+	hostname?: string;
+	domain?: string;
+	ipv4gateway?: string;
+	ipv6gateway?: string;
+	nameserver1?: string;
+	nameserver2?: string;
+	nameserver3?: string;
+	domains?: string[];
+}
+
+export interface InterfaceAliasParam {
+	type: 'INET' | 'INET6';
+	address: string;
+	netmask: number;
+}
+
+/** What Remora sends to change or make an interface: only the fields the form owns, only the ones that differ on an update. Never failover fields, `fec_mode` or the name of an existing interface. */
+export interface InterfaceParam {
+	name?: string;
+	type?: 'BRIDGE' | 'LINK_AGGREGATION' | 'VLAN';
+	description?: string;
+	ipv4_dhcp?: boolean;
+	ipv6_auto?: boolean;
+	aliases?: InterfaceAliasParam[];
+	mtu?: number | null;
+	bridge_members?: string[];
+	enable_learning?: boolean;
+	stp?: boolean;
+	lag_protocol?: 'LACP' | 'FAILOVER' | 'LOADBALANCE' | 'ROUNDROBIN' | 'NONE';
+	xmit_hash_policy?: 'LAYER2' | 'LAYER2+3' | 'LAYER3+4' | null;
+	lacpdu_rate?: 'SLOW' | 'FAST' | null;
+	lag_ports?: string[];
+	vlan_parent_interface?: string;
+	vlan_tag?: number;
+	vlan_pcp?: number | null;
+}
+
 export interface ExtraMethods {
 	// Not in the read-only key's schema (it lists no write methods); shapes from the box's own API docs (v27.0.0).
 	'pool.dataset.rename': { params: [string, { new_name: string; force: true }]; result: null };
@@ -46,6 +85,19 @@ export interface ExtraMethods {
 	'pool.dataset.unlock': { params: [string, { datasets: [{ name: string; passphrase: string }] }]; result: number };
 	// One entry only, type USER or GROUP (never DATASET, the object quotas or PROJECT); a quota_value of 0 removes the quota.
 	'pool.dataset.set_quota': { params: [string, [{ quota_type: 'USER' | 'GROUP'; id: string; quota_value: number }]]; result: null };
+	// Network (user's OK 2026-12-16). Interface changes are staged by create/update/delete and only take effect with commit, which TrueNAS undoes by itself unless checkin follows in time.
+	'network.configuration.update': { params: [NetworkConfigPatch]; result: unknown };
+	'staticroute.create': { params: [{ destination: string; gateway: string; description: string }]; result: { id: number } };
+	'staticroute.update': { params: [number, { destination?: string; gateway?: string; description?: string }]; result: unknown };
+	'staticroute.delete': { params: [number]; result: boolean };
+	'interface.create': { params: [InterfaceParam]; result: unknown };
+	'interface.update': { params: [string, InterfaceParam]; result: unknown };
+	'interface.delete': { params: [string]; result: string };
+	'interface.commit': { params: [{ rollback: true; checkin_timeout: number }]; result: null };
+	'interface.checkin': { params: []; result: null };
+	'interface.rollback': { params: []; result: null };
+	'interface.has_pending_changes': { params: []; result: boolean };
+	'interface.checkin_waiting': { params: []; result: number | null };
 	'alert.dismiss': { params: [string]; result: null };
 	'alert.restore': { params: [string]; result: null };
 	'pool.snapshot.hold': { params: [string, { recursive: false }]; result: null };

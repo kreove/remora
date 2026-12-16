@@ -80,6 +80,14 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'acme.dns.authenticator.query',
 	'interface.query',
 	'network.configuration.config',
+	'staticroute.query',
+	// what staging an interface change would do, and the choices a form offers (read key, NETWORK_INTERFACE_READ)
+	'interface.network_config_to_be_removed',
+	'interface.services_restarted_on_sync',
+	'interface.ip_in_use',
+	'interface.vlan_parent_interface_choices',
+	'interface.bridge_members_choices',
+	'interface.lag_ports_choices',
 	// the iSCSI page (read-only for everyone): targets, extents, portals, initiator groups, who is connected. iscsi.auth.query is only ever asked
 	// for id, user, peeruser, tag and discovery_auth (ISCSI_AUTH_FIELDS): never `secret` or `peersecret`. The extent's `serial` is not selected either.
 	'iscsi.global.config',
@@ -300,7 +308,22 @@ const WRITES = {
 	'certificate.create': { job: true, action: 'create certificate' },
 	'certificate.delete': { job: true, action: 'delete certificate' },
 	'system.general.update': { job: false, action: 'change the web interface certificate' },
-	'system.general.checkin': { job: false, action: 'confirm the web interface settings' }
+	'system.general.checkin': { job: false, action: 'confirm the web interface settings' },
+	// Network settings (user's OK 2026-12-16: host name, domain, DNS and gateways; interface addresses and DHCP; VLANs, bonds and bridges; static routes; roles NETWORK_GENERAL_WRITE and
+	// NETWORK_INTERFACE_WRITE, which on TrueNAS 27 only a Full Admin holds). network.configuration.update only with the fields of NetworkConfigPatch (never the proxy, the hosts file,
+	// service announcements or activity filter). An interface change is staged with interface.create/update/delete and applied with interface.commit {rollback: true, checkin_timeout},
+	// which TrueNAS undoes by itself unless interface.checkin follows in time; interface.rollback only discards what this same run staged (interface-writes.ts is the line). A wrong
+	// gateway, address or route can cut a server off, which is why every interface change goes through the commit-and-confirm flow and the other changes ask for a typed host name.
+	'network.configuration.update': { job: false, action: 'change network settings' },
+	'staticroute.create': { job: false, action: 'create static route' },
+	'staticroute.update': { job: false, action: 'change static route' },
+	'staticroute.delete': { job: false, action: 'delete static route' },
+	'interface.create': { job: false, action: 'stage a new network interface' },
+	'interface.update': { job: false, action: 'stage a network interface change' },
+	'interface.delete': { job: false, action: 'stage removing a network interface' },
+	'interface.commit': { job: false, action: 'apply network interface changes' },
+	'interface.checkin': { job: false, action: 'confirm network interface changes' },
+	'interface.rollback': { job: false, action: 'discard staged network interface changes' }
 } as const satisfies Record<string, WriteMethod>;
 
 export type WriteMethodName = keyof typeof WRITES;
@@ -313,7 +336,16 @@ export const WRITE_METHODS: ReadonlyMap<string, WriteMethod> = new Map(Object.en
  * follow the progress and outcome of Remora's actions. Those are reads; it still changes nothing
  * beyond WRITE_METHODS.
  */
-const WRITE_CONNECTION_EXTRAS = new Set(['auth.login_with_api_key', 'core.ping', 'core.get_jobs', 'core.subscribe', 'core.unsubscribe']);
+const WRITE_CONNECTION_EXTRAS = new Set([
+	'auth.login_with_api_key',
+	'core.ping',
+	'core.get_jobs',
+	'core.subscribe',
+	'core.unsubscribe',
+	// reads that need NETWORK_INTERFACE_WRITE, so only this connection may ask: are changes waiting to be applied (staged by someone else, or by an earlier run), and is TrueNAS waiting for a check-in
+	'interface.has_pending_changes',
+	'interface.checkin_waiting'
+]);
 
 /**
  * The setup of a new server (user's OK 2026-12-07): with an admin's user name and password, typed once on the Servers page and never

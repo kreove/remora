@@ -2,6 +2,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import { useProblem, type CertChoices } from '#lib/cert-switch.ts';
 	import CertificateDialog from '#lib/components/CertificateDialog.svelte';
+	import NetSettingsDialog from '#lib/components/NetSettingsDialog.svelte';
+	import RouteDialog from '#lib/components/RouteDialog.svelte';
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -30,6 +32,15 @@
 			})
 			.catch((err: Error) => (choicesProblem = err.message));
 	});
+
+	let editSettings = $state(false);
+	let routeEdit = $state<{ route: import('#lib/network.ts').StaticRoute | null; removing: boolean } | null>(null);
+
+	async function netClosed(changed: boolean): Promise<void> {
+		editSettings = false;
+		routeEdit = null;
+		if (changed) await refresh();
+	}
 
 	const now = $derived(network?.readAt ?? 0);
 	const inUse = $derived(network?.certificates.find((c) => c.usedByUi)?.name ?? null);
@@ -114,7 +125,10 @@
 
 	{#if network.settings}
 		<section class="panel block" aria-label="Names and routes">
-			<h2>Names and routes</h2>
+			<div class="sec-head">
+				<h2>Names and routes</h2>
+				{#if canWrite}<button type="button" onclick={() => (editSettings = true)}>Change…</button>{/if}
+			</div>
 			<dl>
 				<dt>Host name</dt>
 				<dd class="mono">{network.settings.hostname ?? '–'}{network.settings.domain ? `.${network.settings.domain}` : ''}</dd>
@@ -125,6 +139,39 @@
 				<dt>Search domains</dt>
 				<dd class="mono">{network.settings.searchDomains.join(', ') || '–'}</dd>
 			</dl>
+		</section>
+	{/if}
+
+	{#if network.routes}
+		<section class="panel block" aria-label="Static routes">
+			<div class="sec-head">
+				<h2>Static routes</h2>
+				{#if canWrite}<button type="button" onclick={() => (routeEdit = { route: null, removing: false })}>New route…</button>{/if}
+			</div>
+			{#if network.routes.length}
+				<div class="scroll">
+					<table>
+						<thead><tr><th>Destination</th><th>Gateway</th><th>Note</th>{#if canWrite}<th><span class="sr-only">Actions</span></th>{/if}</tr></thead>
+						<tbody>
+							{#each network.routes as r (r.id)}
+								<tr>
+									<td class="mono">{r.destination}</td>
+									<td class="mono">{r.gateway}</td>
+									<td class="muted">{r.description || '–'}</td>
+									{#if canWrite}
+										<td class="act">
+											<button type="button" onclick={() => (routeEdit = { route: r, removing: false })} aria-label="Change the route to {r.destination}">Change…</button>
+											<button type="button" onclick={() => (routeEdit = { route: r, removing: true })} aria-label="Delete the route to {r.destination}">Delete…</button>
+										</td>
+									{/if}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{:else}
+				<p class="muted small">No static routes: everything outside the server's own networks goes through the default gateway.</p>
+			{/if}
 		</section>
 	{/if}
 
@@ -172,6 +219,13 @@
 			<p class="muted small">TrueNAS listed no certificates.</p>
 		{/if}
 	</section>
+{/if}
+
+{#if editSettings && network?.settings}
+	<NetSettingsDialog settings={network.settings} interfaces={network.interfaces} onclose={netClosed} />
+{/if}
+{#if routeEdit}
+	{#key routeEdit}<RouteDialog route={routeEdit.route} removing={routeEdit.removing} onclose={netClosed} />{/key}
 {/if}
 
 {#if cert && choices}

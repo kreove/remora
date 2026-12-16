@@ -278,7 +278,12 @@ export function reportingDataQuery(requests: readonly ReportingRequest[], unit: 
  * Interfaces for the Network page. `state.*` is asked for by sub-key so the MAC address that comes with it is not read at all.
  */
 export function interfacesQuery(): Params<'interface.query'> {
-	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'bridge_members', 'lag_ports', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
+	return [[], { select: ['id', 'name', 'type', 'description', 'mtu', 'aliases', 'ipv4_dhcp', 'ipv6_auto', 'vlan_parent_interface', 'vlan_tag', 'vlan_pcp', 'bridge_members', 'stp', 'enable_learning', 'lag_ports', 'lag_protocol', 'xmit_hash_policy', 'lacpdu_rate', 'state.link_state', 'state.active_media_subtype', 'state.mtu'] }];
+}
+
+/** Static routes: destination, gateway and the note. */
+export function staticRoutesQuery(): Params<'staticroute.query'> {
+	return [[], { select: ['id', 'destination', 'gateway', 'description'], order_by: ['id'] }];
 }
 
 /**

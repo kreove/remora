@@ -25,6 +25,7 @@ const system = (over: Partial<SystemResponse> = {}): SystemResponse => ({
 const network = (): NetworkResponse => ({
 	interfaces: [],
 	settings: null,
+	routes: null,
 	certificates: [
 		{ id: 1, name: 'ca', kind: 'ca', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 3, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },
 		{ id: 2, name: 'truenas_default', kind: 'certificate', commonName: null, san: [], key: null, validFrom: null, validUntil: null, expired: false, daysLeft: 20, fingerprint: null, acmeUri: null, renewDays: null, usedByUi: false },

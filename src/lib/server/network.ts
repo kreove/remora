@@ -4,7 +4,8 @@
  * and nothing secret is among them.
  */
 import { normalizeFingerprint } from '../cert-switch.ts';
-import { certificateNote, daysUntil, interfaceNote, parseCertDate, type CertificateRow, type InterfaceKind, type NetInterface, type NetSettings, type NetworkNote, type NetworkResponse } from '../network.ts';
+import { parseCidr, type Cidr } from '../net-edit.ts';
+import { certificateNote, daysUntil, interfaceNote, parseCertDate, type CertificateRow, type InterfaceKind, type NetInterface, type NetSettings, type NetworkNote, type NetworkResponse, type StaticRoute } from '../network.ts';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
@@ -25,10 +26,12 @@ export function toInterfaces(rows: unknown): NetInterface[] {
 		if (!name) continue;
 		const state = obj(r.state);
 		const up = state.link_state === 'LINK_STATE_UP';
-		const addresses = arr(r.aliases)
+		const shown = arr(r.aliases)
 			.map((a) => obj(a))
-			.filter((a) => typeof a.address === 'string' && !linkLocal(a.address))
-			.map((a) => `${a.address as string}${whole(a.netmask) !== null ? `/${whole(a.netmask)}` : ''}`);
+			.filter((a) => typeof a.address === 'string' && !linkLocal(a.address));
+		const addresses = shown.map((a) => `${a.address as string}${whole(a.netmask) !== null ? `/${whole(a.netmask)}` : ''}`);
+		const aliases = addresses.map((a) => parseCidr(a)).filter((c): c is Cidr => typeof c !== 'string');
+		const type = String(r.type);
 		out.push({
 			name,
 			kind: KINDS[String(r.type)] ?? 'other',
@@ -40,7 +43,14 @@ export function toInterfaces(rows: unknown): NetInterface[] {
 			dhcp: r.ipv4_dhcp === true || r.ipv6_auto === true,
 			parent: text(r.vlan_parent_interface),
 			vlan: whole(r.vlan_tag),
-			members: [...arr(r.bridge_members), ...arr(r.lag_ports)].filter((m): m is string => typeof m === 'string')
+			members: [...arr(r.bridge_members), ...arr(r.lag_ports)].filter((m): m is string => typeof m === 'string'),
+			aliases,
+			ipv4Dhcp: r.ipv4_dhcp === true,
+			ipv6Auto: r.ipv6_auto === true,
+			configuredMtu: whole(r.mtu),
+			vlanPcp: whole(r.vlan_pcp),
+			bridge: type === 'BRIDGE' ? { stp: r.stp === true, learning: r.enable_learning !== false } : null,
+			lag: type === 'LINK_AGGREGATION' ? { protocol: text(r.lag_protocol) ?? 'NONE', hashPolicy: text(r.xmit_hash_policy), lacpduRate: text(r.lacpdu_rate) } : null
 		});
 	}
 	// the ones in use first (a link and an address), then by name
@@ -59,6 +69,19 @@ export function toSettings(raw: unknown): NetSettings | null {
 		nameservers: [c.nameserver1, c.nameserver2, c.nameserver3].map(text).filter((s): s is string => s !== null),
 		searchDomains: arr(c.domains).filter((d): d is string => typeof d === 'string' && d !== '')
 	};
+}
+
+export function toRoutes(rows: unknown): StaticRoute[] {
+	const out: StaticRoute[] = [];
+	for (const raw of arr(rows)) {
+		const r = obj(raw);
+		const id = whole(r.id);
+		const destination = text(r.destination);
+		const gateway = text(r.gateway);
+		if (id === null || !destination || !gateway) continue;
+		out.push({ id, destination, gateway, description: text(r.description) ?? '' });
+	}
+	return out.sort((a, b) => a.destination.localeCompare(b.destination, undefined, { numeric: true }) || a.id - b.id);
 }
 
 /** `uiFingerprint`: the SHA-1 fingerprint of the certificate the connection to this server was shown, to tell which one the web interface uses. */
@@ -97,6 +120,8 @@ export function toCertificates(rows: unknown, now: number, uiFingerprint: string
 export interface NetworkFacts {
 	interfaces: unknown;
 	settings: unknown;
+	/** `staticroute.query`; undefined when it was not asked, null when it failed. */
+	routes?: unknown;
 	certificates: unknown;
 	problems: string[];
 	/** SHA-1 fingerprint of the certificate Remora's connection to this server was shown. */
@@ -115,5 +140,5 @@ export function toNetwork(facts: NetworkFacts, now = Date.now()): NetworkRespons
 		const n = certificateNote(c);
 		if (n) notes.push(n);
 	}
-	return { interfaces, settings: toSettings(facts.settings), certificates, notes, problems: facts.problems, readAt: now };
+	return { interfaces, settings: toSettings(facts.settings), routes: facts.routes === undefined || facts.routes === null ? null : toRoutes(facts.routes), certificates, notes, problems: facts.problems, readAt: now };
 }

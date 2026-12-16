@@ -63,6 +63,7 @@ import {
 	dnsAuthenticatorsQuery,
 	interfacesQuery,
 	networkSettingsQuery,
+	staticRoutesQuery,
 	iscsiAuthQuery,
 	iscsiConfigQuery,
 	iscsiDiskChoicesQuery,
@@ -683,12 +684,13 @@ export class Hub {
 				return null;
 			}
 		};
-		const [interfaces, settings, certificates] = await Promise.all([
+		const [interfaces, settings, routes, certificates] = await Promise.all([
 			optional('Interfaces', rpc(client, 'interface.query', interfacesQuery())),
 			optional('Network settings', rpc(client, 'network.configuration.config', networkSettingsQuery())),
+			optional('Static routes', rpc(client, 'staticroute.query', staticRoutesQuery())),
 			optional('Certificates', rpc(client, 'certificate.query', certificatesQuery()))
 		]);
-		return toNetwork({ interfaces, settings, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
+		return toNetwork({ interfaces, settings, routes, certificates, problems, uiFingerprint: (client.certificate?.fingerprint ?? null) });
 	}
 
 	/**

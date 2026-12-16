@@ -73,7 +73,7 @@ export interface TaskLike {
 export type Held = ReadonlyMap<string, 'warn' | 'bad'>;
 
 export interface NetworkLike {
-	interfaces: NetInterface[];
+	interfaces: Array<Pick<NetInterface, 'name' | 'description' | 'up' | 'addresses' | 'dhcp'>>;
 	certificates: CertificateRow[];
 }
 

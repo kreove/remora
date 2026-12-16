@@ -6,6 +6,8 @@
  * Never carried: MAC addresses, certificate bodies or private keys, the proxy setting (it can hold a password).
  */
 
+import type { Cidr } from './net-edit.ts';
+
 export type InterfaceKind = 'physical' | 'vlan' | 'bridge' | 'lag' | 'other';
 
 export interface NetInterface {
@@ -24,6 +26,22 @@ export interface NetInterface {
 	vlan: number | null;
 	/** Bridge members or link-aggregation ports. */
 	members: string[];
+	/** Static addresses, structured (no link-local ones): what the editor starts from. */
+	aliases: Cidr[];
+	ipv4Dhcp: boolean;
+	ipv6Auto: boolean;
+	/** The MTU set in the configuration (null = the default), as against `mtu`, which is what the link runs with. */
+	configuredMtu: number | null;
+	vlanPcp: number | null;
+	bridge: { stp: boolean; learning: boolean } | null;
+	lag: { protocol: string; hashPolicy: string | null; lacpduRate: string | null } | null;
+}
+
+export interface StaticRoute {
+	id: number;
+	destination: string;
+	gateway: string;
+	description: string;
 }
 
 export interface NetSettings {
@@ -67,6 +85,8 @@ export interface NetworkNote {
 export interface NetworkResponse {
 	interfaces: NetInterface[];
 	settings: NetSettings | null;
+	/** Null when TrueNAS could not be asked (listed under problems). */
+	routes: StaticRoute[] | null;
 	certificates: CertificateRow[];
 	notes: NetworkNote[];
 	problems: string[];
