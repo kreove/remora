@@ -573,7 +573,7 @@ const CONSOLES_KEY = Symbol.for('remora.consoles');
 export function getConsoles(): ConsoleSessions {
 	const g = globalThis as typeof globalThis & { [CONSOLES_KEY]?: ConsoleSessions };
 	g[CONSOLES_KEY] ??= new ConsoleSessions((event, info, detail) => {
-		const kib = (n: number | undefined) => `${Math.round((n ?? 0) / 1024)} KiB`;
+		const kib = (n: number | undefined) => ((n ?? 0) < 1024 ? `${n ?? 0} bytes` : `${Math.round((n ?? 0) / 1024)} KiB`);
 		audit({
 			user: info.actor,
 			method: 'remora.console',
