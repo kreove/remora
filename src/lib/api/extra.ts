@@ -208,6 +208,12 @@ export interface ExtraMethods {
 		result: { id: number };
 	};
 	'docker.update': { params: [DockerUpdateParam]; result: number };
+	// Joining an Active Directory domain: the Kerberos user typed for the request, hostname and domain only. Leaving takes the same kind of login.
+	'directoryservices.update': {
+		params: [{ service_type: 'ACTIVEDIRECTORY'; credential: { credential_type: 'KERBEROS_USER'; username: string; password: string }; enable: true; configuration: { service_type: 'ACTIVEDIRECTORY'; hostname: string; domain: string } }];
+		result: number;
+	};
+	'directoryservices.leave': { params: [{ credential: { credential_type: 'KERBEROS_USER'; username: string; password: string } }]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };
 	'app.image.pull': { params: [{ image: string; auth_config?: { username: string; password: string }; registry_uri?: string }]; result: number };

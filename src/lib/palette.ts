@@ -53,6 +53,7 @@ export const PAGES: Command[] = [
 	{ id: 'page:datasets', title: 'Datasets', group: 'Page', keywords: 'zfs filesystems volumes storage', href: '/datasets' },
 	{ id: 'page:space', title: 'Space', group: 'Page', keywords: 'capacity full usage growth forecast biggest datasets pool disk storage', href: '/space' },
 	{ id: 'page:system', title: 'System', group: 'Page', keywords: 'services smb nfs ssh update version upgrade train running started boot', href: '/system' },
+	{ id: 'page:directory', title: 'Directory services', group: 'Page', keywords: 'join domain active directory ad ldap ipa freeipa kerberos leave domain controller computer account', href: '/directory' },
 	{ id: 'page:system-settings', title: 'System settings', group: 'Page', keywords: 'time zone timezone keyboard ntp time server clock web interface https port address allow list tls usage data directory login ds auth', href: '/system/settings' },
 	{ id: 'page:network', title: 'Network', group: 'Page', keywords: 'interfaces ip address vlan link speed dns gateway certificates tls expiry', href: '/network' },
 	{ id: 'page:zfs', title: 'ZFS', group: 'Page', keywords: 'pool status health scrub resilver vdev raidz mirror disks settings temperature', href: '/zfs' },

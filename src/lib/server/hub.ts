@@ -153,6 +153,8 @@ import { toServices, toSmbClients, toSystem } from './system.ts';
 import type { ServiceRow, SmbClients, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { toUpgradeTarget, type UpgradeTarget } from './pool-upgrade.ts';
+import { toDirectory } from './directory.ts';
+import { suggestHostname, type DirectoryInfo, type DirectoryResponse } from '../directory.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
 import type { SpaceResponse } from '../space.ts';
@@ -1082,6 +1084,27 @@ export class Hub {
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
 	async scrubTarget(name: string): Promise<ScrubTarget | null> {
 		return toScrubTarget(await rpc(this.#requireClient(), 'pool.query', poolScanQuery(name)), name);
+	}
+
+	/**
+	 * How TrueNAS's directory service stands (type, state, domain, the name it is registered under), read fresh. Null when either read failed, so a change is never
+	 * decided on a partial answer. The bind credential in the config answer is never passed on (`toDirectory`).
+	 */
+	async directoryInfo(): Promise<DirectoryInfo | null> {
+		try {
+			const client = this.#requireClient();
+			const [status, config] = await Promise.all([rpc(client, 'directoryservices.status', []), rpc(client, 'directoryservices.config', [])]);
+			return toDirectory(status, config);
+		} catch {
+			return null;
+		}
+	}
+
+	/** The Directory services page: the state, plus a host name to offer in the join form. */
+	async directory(): Promise<DirectoryResponse> {
+		const info = await this.directoryInfo();
+		const empty: DirectoryInfo = { type: null, status: null, statusMessage: null, domain: null, hostname: null, realm: null, credentialType: null, dnsUpdates: null, accountCache: null, site: null, computerAccountOu: null };
+		return { info: info ?? empty, suggestedHostname: suggestHostname(this.#system?.hostname), problems: info ? [] : ['The directory service could not be read.'], readAt: Date.now() };
 	}
 
 	/** One pool's id, state and upgrade flag, read fresh (before its ZFS features are upgraded). Null when TrueNAS has no such pool. */

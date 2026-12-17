@@ -55,6 +55,10 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the Apps settings page: the Docker service (status, pool, address pools, mirrors), the catalog's trains, the images on the box, the registries (never selecting a password: REGISTRY_FIELDS) and the space left
 	'docker.config',
 	'docker.status',
+	// the Directory services page: whether TrueNAS is bound to a directory and in what state, and the settings of the binding (the answer also carries the bind credential, which
+	// directory.ts never passes on: `toDirectory` picks fields, a test checks no password can come out)
+	'directoryservices.status',
+	'directoryservices.config',
 	'app.available_space',
 	'app.image.query',
 	'app.registry.query',
@@ -381,6 +385,11 @@ const WRITES = {
 	// speed limit, retries, hold pending snapshots; never route, direction, transport, SSH connection, snapshot task binding, naming, allow_from_scratch or encryption) and replication.delete [id]
 	// (the task only: no snapshot, dataset or SSH connection goes). Same REPLICATION_TASK_WRITE role.
 	'replication.delete': { job: false, action: 'delete a replication task' },
+	// Directory services (user's request 2026-12-17: "a control for joining a directory"; role DIRECTORY_SERVICE_WRITE, which on TrueNAS 27 needs Full Admin). Only an Active Directory
+	// join (`directoryservices.update` with a Kerberos user typed for that request, hostname and domain, nothing else) and a leave (`directoryservices.leave`, the same kind of login).
+	// Never IPA or LDAP, a Kerberos principal, idmap settings, `directoryservices.sync_keytab`, `cache_refresh`, the `kerberos.*` or `idmap.*` methods (directory-writes.ts is the line).
+	'directoryservices.update': { job: true, action: 'join or change the directory service' },
+	'directoryservices.leave': { job: true, action: 'leave the directory' },
 	// Apps settings (user's OK 2026-12-16: choose or unset the apps pool, Docker address pools, registry mirrors and image update checks, the catalog's trains and a sync,
 	// pull and delete container images, manage the registries TrueNAS pulls from). docker.update needs DOCKER_WRITE, which on TrueNAS 27 only a Full Admin holds; the rest APPS_WRITE
 	// (TrueNAS adds CATALOG_WRITE with it). docker.update is only sent with the fields of DockerUpdateParam; never `docker.backup`, `docker.restore_backup`, `docker.delete_backup`,
