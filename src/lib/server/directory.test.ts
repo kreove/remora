@@ -14,7 +14,7 @@ const login = { username: 'Administrator', password: PASSWORD };
 
 const unbound: DirectoryInfo = { type: null, status: null, statusMessage: null, domain: null, hostname: null, realm: null, credentialType: null, dnsUpdates: null, accountCache: null, site: null, computerAccountOu: null };
 const joined: DirectoryInfo = { ...unbound, type: 'ACTIVEDIRECTORY', status: 'HEALTHY', domain: 'ad.doman.dk', hostname: 'file03', realm: 'AD.DOMAN.DK', credentialType: 'KERBEROS_PRINCIPAL', dnsUpdates: true, accountCache: true };
-const join = (over: Partial<Extract<DirectoryInput, { action: 'directory-join' }>> = {}): DirectoryInput => ({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', confirm: 'ad.doman.dk', accept: true, login, ...over });
+const join = (over: Partial<Extract<DirectoryInput, { action: 'directory-join' }>> = {}): DirectoryInput => ({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', ou: '', confirm: 'ad.doman.dk', accept: true, login, ...over });
 const leave = (over: Partial<Extract<DirectoryInput, { action: 'directory-leave' }>> = {}): DirectoryInput => ({ action: 'directory-leave', confirm: 'ad.doman.dk', accept: true, login, ...over });
 
 describe('name rules', () => {
@@ -86,7 +86,14 @@ describe('toDirectory', () => {
 describe('parseDirectoryInput', () => {
 	const cred = { username: ' Administrator ', password: PASSWORD };
 	it('takes a join with its fields and a leave without a domain', () => {
-		expect(parseDirectoryInput({ action: 'directory-join', domain: ' AD.Doman.DK ', hostname: ' file02 ', confirm: ' ad.doman.dk ', accept: true, credential: cred })).toEqual({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', confirm: 'ad.doman.dk', accept: true, login });
+		expect(parseDirectoryInput({ action: 'directory-join', domain: ' AD.Doman.DK ', hostname: ' file02 ', confirm: ' ad.doman.dk ', accept: true, credential: cred })).toEqual({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', ou: '', confirm: 'ad.doman.dk', accept: true, login });
+	});
+
+	it('takes an OU path with a join, trims it, and refuses one that is not text', () => {
+		const cred = { username: 'Administrator', password: PASSWORD };
+		expect(parseDirectoryInput({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', ou: ' Servers/Storage ', credential: cred })).toMatchObject({ ou: 'Servers/Storage' });
+		expect(() => parseDirectoryInput({ action: 'directory-join', domain: 'ad.doman.dk', hostname: 'file02', ou: 5, credential: cred })).toThrow(/OU must be text/);
+		expect(() => parseDirectoryInput({ action: 'directory-leave', ou: 'x', credential: cred })).toThrow(/Not accepted here/);
 		expect(parseDirectoryInput({ action: 'directory-leave', confirm: 'ad.doman.dk', accept: true, credential: cred })).toEqual(leave());
 	});
 
@@ -127,6 +134,13 @@ describe('directoryBlocked', () => {
 		expect(directoryBlocked(join({ accept: false }), unbound)).toMatch(/computer account and DNS records/);
 		expect(directoryBlocked(join({ hostname: 'file_02' }), unbound)).toMatch(/hyphens/);
 		expect(directoryBlocked(join({ domain: 'doman', confirm: 'doman' }), unbound)).toMatch(/full DNS name/);
+	});
+
+	it('refuses an OU path TrueNAS or the directory could not take', () => {
+		expect(directoryBlocked(join({ ou: 'Servers/Storage' }), unbound)).toBeNull();
+		expect(directoryBlocked(join({ ou: 'Servers//Storage' }), unbound)).toMatch(/OU name/);
+		expect(directoryBlocked(join({ ou: 'A,B' }), unbound)).toMatch(/OU name/);
+		expect(directoryBlocked(join({ ou: 'a/'.repeat(11) + 'b' }), unbound)).toMatch(/levels/);
 	});
 
 	it('refuses a join while already bound, whatever the kind', () => {
@@ -194,6 +208,13 @@ describe('against a fake TrueNAS', () => {
 		expect(audit.join('\n')).not.toContain(PASSWORD);
 		expect(audit[0]).toContain('"outcome":"requested"');
 		expect(audit[0]).toContain('join Active Directory domain ad.doman.dk as file02 (as Administrator)');
+	});
+
+	it('puts the computer account in the chosen OU, and names it in the audit target', async () => {
+		await runDirectory(writer, actor, join({ ou: 'Servers/Storage' }), unbound, async () => ({ state: 'SUCCESS', error: null, result: null }));
+		expect(server.calls.at(-1)!.params).toEqual([{ service_type: 'ACTIVEDIRECTORY', credential: { credential_type: 'KERBEROS_USER', username: 'Administrator', password: PASSWORD }, enable: true, configuration: { service_type: 'ACTIVEDIRECTORY', hostname: 'file02', domain: 'ad.doman.dk', computer_account_ou: 'Servers/Storage' } }]);
+		expect(audit[0]).toContain('join Active Directory domain ad.doman.dk as file02 in OU Servers/Storage (as Administrator)');
+		expect(audit.join('\n')).not.toContain(PASSWORD);
 	});
 
 	it('leaves with the login only', async () => {

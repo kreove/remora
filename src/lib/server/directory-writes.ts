@@ -9,7 +9,7 @@
  * both ask for a typed domain name and a tick. The domain administrator's login is read only from the request, sent once, scrubbed from every error (`Writer.run` redact) and
  * never stored, logged, audited or returned; the audit target names the account's user name, never the password.
  */
-import { accountProblem, domainProblem, hostnameProblem, TYPE_LABEL, type DirectoryInfo } from '../directory.ts';
+import { accountProblem, domainProblem, hostnameProblem, ouPathProblem, TYPE_LABEL, type DirectoryInfo } from '../directory.ts';
 import { InputError } from './shares.ts';
 import type { JobWaiter } from './certificate-writes.ts';
 import type { Actor, Writer } from './writer.ts';
@@ -20,11 +20,11 @@ export interface DirectoryLogin {
 }
 
 export type DirectoryInput =
-	| { action: 'directory-join'; domain: string; hostname: string; confirm: string; accept: boolean; login: DirectoryLogin }
+	| { action: 'directory-join'; domain: string; hostname: string; /** OU path such as `Servers/Storage`; empty = TrueNAS's default place. */ ou: string; confirm: string; accept: boolean; login: DirectoryLogin }
 	| { action: 'directory-leave'; confirm: string; accept: boolean; login: DirectoryLogin };
 
 const BASE_KEYS = ['action', 'confirm', 'accept', 'credential'];
-const JOIN_KEYS = [...BASE_KEYS, 'domain', 'hostname'];
+const JOIN_KEYS = [...BASE_KEYS, 'domain', 'hostname', 'ou'];
 
 function parseLogin(raw: unknown): DirectoryLogin {
 	const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -50,7 +50,9 @@ export function parseDirectoryInput(raw: unknown): DirectoryInput {
 	if (action === 'directory-leave') return { action, ...common };
 	const domain = typeof b.domain === 'string' ? b.domain.trim().toLowerCase() : '';
 	const hostname = typeof b.hostname === 'string' ? b.hostname.trim() : '';
-	return { action, ...common, domain, hostname };
+	if (b.ou !== undefined && typeof b.ou !== 'string') throw new InputError('The OU must be text.');
+	const ou = typeof b.ou === 'string' ? b.ou.trim() : '';
+	return { action, ...common, domain, hostname, ou };
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -61,7 +63,7 @@ export function directoryBlocked(input: DirectoryInput, info: DirectoryInfo | nu
 	if (info.status === 'JOINING' || info.status === 'LEAVING') return `The directory service is ${info.status === 'JOINING' ? 'joining' : 'leaving'} right now. Wait for it to finish.`;
 	if (input.action === 'directory-join') {
 		if (info.type) return `TrueNAS is already bound to ${TYPE_LABEL[info.type]}${info.domain ? ` (${info.domain})` : ''}. Leave it first.`;
-		const bad = domainProblem(input.domain) ?? hostnameProblem(input.hostname);
+		const bad = domainProblem(input.domain) ?? hostnameProblem(input.hostname) ?? ouPathProblem(input.ou);
 		if (bad) return bad;
 		if (!same(input.confirm, input.domain)) return `Type the domain name (${input.domain}) to confirm.`;
 		if (!input.accept) return 'Tick the box that says the join creates a computer account and DNS records in the domain.';
@@ -86,8 +88,8 @@ export async function runDirectory(writer: Writer, actor: Actor, input: Director
 			? await writer.run(
 					actor,
 					'directoryservices.update',
-					[{ service_type: 'ACTIVEDIRECTORY', credential, enable: true, configuration: { service_type: 'ACTIVEDIRECTORY', hostname: input.hostname, domain: input.domain } }],
-					`join Active Directory domain ${input.domain} as ${input.hostname} (as ${username})`,
+					[{ service_type: 'ACTIVEDIRECTORY', credential, enable: true, configuration: { service_type: 'ACTIVEDIRECTORY', hostname: input.hostname, domain: input.domain, ...(input.ou ? { computer_account_ou: input.ou } : {}) } }],
+					`join Active Directory domain ${input.domain} as ${input.hostname}${input.ou ? ` in OU ${input.ou}` : ''} (as ${username})`,
 					[password]
 				)
 			: await writer.run(actor, 'directoryservices.leave', [{ credential }], `leave Active Directory domain ${info.domain ?? ''} (as ${username})`.replace('  ', ' '), [password]);
