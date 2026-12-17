@@ -1,9 +1,9 @@
 /**
- * Start, stop, restart and power off a virtual machine (user's OK 2026-12-16: "yes, build it"). `POST /api/vms {action, id, confirm?}`, one VM per call.
+ * Start, stop, restart, power off, suspend and resume a virtual machine (user's OK 2026-12-16: "yes, build it"). `POST /api/vms {action, id, confirm?}`, one VM per call.
  *
  * Sent: `vm.start [id, {overcommit: false}]`, `vm.stop [id, {force: false, force_after_timeout: false}]` (a job: a graceful shutdown request, which a guest may ignore),
- * `vm.restart [id]` (a job) and `vm.poweroff [id]` (the plug pulled: the guest's unsaved data is lost). **Never `overcommit: true`, never `force` or
- * `force_after_timeout`, never suspend, resume, create, update, delete, clone or any device change** (a test asserts it). Role `VM_WRITE` allows all of those, so the allowlist and
+ * `vm.restart [id]` (a job), `vm.poweroff [id]` (the plug pulled: the guest's unsaved data is lost), and since 2026-12-17 `vm.suspend [id]` and `vm.resume [id]` (the guest is paused in memory and carried on later).
+ * **Never `overcommit: true`, never `force` or `force_after_timeout`, never create, update, delete or any device change** (clone is `vm-clone.ts`) (a test asserts it). Role `VM_WRITE` allows all of those, so the allowlist and
  * this file are the line. The state is read fresh and the rules below are checked on it.
  */
 import { asObject } from './user-writes.ts';
@@ -11,15 +11,15 @@ import { InputError } from './shares.ts';
 import type { VmHost, VmRow } from '../vms.ts';
 import type { Actor, Writer } from './writer.ts';
 
-export type VmAction = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
+export type VmAction = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff' | 'vm-suspend' | 'vm-resume';
 export interface VmActionInput {
 	action: VmAction;
 	id: number;
-	/** The VM's name, typed again: required for everything but a start. */
+	/** The VM's name, typed again: required for everything but a start and a resume. */
 	confirm: string;
 }
 
-const ACTIONS: readonly string[] = ['vm-start', 'vm-stop', 'vm-restart', 'vm-poweroff'];
+const ACTIONS: readonly string[] = ['vm-start', 'vm-stop', 'vm-restart', 'vm-poweroff', 'vm-suspend', 'vm-resume'];
 
 export function parseVmActionInput(raw: unknown): VmActionInput {
 	const body = asObject(raw, ['action', 'id', 'confirm']);
@@ -34,7 +34,7 @@ export function vmActionBlocked(input: VmActionInput, vms: readonly VmRow[] | nu
 	if (vms === null) return 'The virtual machines could not be read, so Remora cannot tell what state this one is in.';
 	const vm = vms.find((x) => x.id === input.id);
 	if (!vm) return 'That virtual machine is gone. Reload the list.';
-	if (input.action !== 'vm-start' && input.confirm !== vm.name) return `Type the VM's name, ${vm.name}, to confirm.`;
+	if (input.action !== 'vm-start' && input.action !== 'vm-resume' && input.confirm !== vm.name) return `Type the VM's name, ${vm.name}, to confirm.`;
 	switch (input.action) {
 		case 'vm-start':
 			if (!host.supported) return 'This server cannot run virtual machines (hardware virtualisation is not available).';
@@ -47,7 +47,11 @@ export function vmActionBlocked(input: VmActionInput, vms: readonly VmRow[] | nu
 			if (vm.state !== 'RUNNING') return `It is ${vm.state === 'STOPPED' ? 'stopped already' : `${vm.state.toLowerCase()}, not running`}.`;
 			return null;
 		case 'vm-poweroff':
+		case 'vm-suspend':
 			if (vm.state !== 'RUNNING') return `It is ${vm.state === 'STOPPED' ? 'stopped already' : `${vm.state.toLowerCase()}, not running`}.`;
+			return null;
+		case 'vm-resume':
+			if (vm.state !== 'SUSPENDED') return `It is ${vm.state.toLowerCase()}, not suspended.`;
 			return null;
 	}
 }
@@ -64,6 +68,12 @@ export async function runVmAction(writer: Writer, actor: Actor, input: VmActionI
 			return (await writer.run(actor, 'vm.restart', [input.id], `restart virtual machine ${vm.name}`)).jobId ?? null;
 		case 'vm-poweroff':
 			await writer.run(actor, 'vm.poweroff', [input.id], `power off virtual machine ${vm.name} (no shutdown)`);
+			return null;
+		case 'vm-suspend':
+			await writer.run(actor, 'vm.suspend', [input.id], `suspend virtual machine ${vm.name} (paused in memory)`);
+			return null;
+		case 'vm-resume':
+			await writer.run(actor, 'vm.resume', [input.id], `resume virtual machine ${vm.name}`);
 			return null;
 	}
 }

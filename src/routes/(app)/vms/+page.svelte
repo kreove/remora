@@ -4,6 +4,7 @@
 	import { cpuLabel, STATE_LABEL, type VmDeviceKind } from '#lib/vms.ts';
 	import VmConsoleDialog from '#lib/components/VmConsoleDialog.svelte';
 	import VmCreateDialog from '#lib/components/VmCreateDialog.svelte';
+	import VmCloneDialog from '#lib/components/VmCloneDialog.svelte';
 	import VmDeleteDialog from '#lib/components/VmDeleteDialog.svelte';
 	import IsoFolderDialog from '#lib/components/IsoFolderDialog.svelte';
 	import VmEditDialog from '#lib/components/VmEditDialog.svelte';
@@ -21,12 +22,13 @@
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 
 	// Start, stop, restart, power off: one VM at a time, after a confirmation (the VM's name typed for everything but a start). The server reads the state again.
-	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff';
+	type Action = 'vm-start' | 'vm-stop' | 'vm-restart' | 'vm-poweroff' | 'vm-suspend' | 'vm-resume';
 	let creating = $state(false);
 	let isoSetup = $state(false);
 	let consoleOf = $state<{ id: number; name: string } | null>(null);
 	let editing = $state<{ id: number; name: string } | null>(null);
 	let deleting = $state<{ id: number; name: string } | null>(null);
+	let cloning = $state<{ id: number; name: string } | null>(null);
 	let ask = $state<{ id: number; name: string; action: Action } | null>(null);
 	let typed = $state('');
 	let acting = $state(false);
@@ -35,9 +37,13 @@
 		'vm-start': { text: (n) => `Start ${n}?`, button: 'Start', warn: null },
 		'vm-stop': { text: (n) => `Ask ${n} to shut down?`, button: 'Shut down', warn: 'This sends the guest a shutdown request, like pressing the power button. A guest that ignores it keeps running; use "Power off" then.' },
 		'vm-restart': { text: (n) => `Restart ${n}?`, button: 'Restart', warn: 'The guest is restarted and its unsaved work is lost.' },
-		'vm-poweroff': { text: (n) => `Power off ${n}?`, button: 'Power off', warn: 'The same as pulling the plug: nothing is saved and the guest may need to repair its disks when it starts again.' }
+		'vm-poweroff': { text: (n) => `Power off ${n}?`, button: 'Power off', warn: 'The same as pulling the plug: nothing is saved and the guest may need to repair its disks when it starts again.' },
+		'vm-suspend': { text: (n) => `Suspend ${n}?`, button: 'Suspend', warn: 'The guest is paused in memory, keeps its memory reserved and carries on where it was when resumed. Network connections to it may time out meanwhile.' },
+		'vm-resume': { text: (n) => `Resume ${n}?`, button: 'Resume', warn: null }
 	};
-	const DONE: Record<Action, string> = { 'vm-start': 'is starting', 'vm-stop': 'was asked to shut down', 'vm-restart': 'is restarting', 'vm-poweroff': 'was powered off' };
+	const DONE: Record<Action, string> = { 'vm-start': 'is starting', 'vm-stop': 'was asked to shut down', 'vm-restart': 'is restarting', 'vm-poweroff': 'was powered off', 'vm-suspend': 'was suspended', 'vm-resume': 'was resumed' };
+	// Starting and resuming need no typed name; everything else does.
+	const NO_NAME: readonly Action[] = ['vm-start', 'vm-resume'];
 
 	function begin(id: number, name: string, action: Action) {
 		ask = { id, name, action };
@@ -49,7 +55,7 @@
 		if (!ask) return;
 		acting = true;
 		const was = ask;
-		const result = await postJson('/api/vms', { action: was.action, id: was.id, ...(was.action === 'vm-start' ? {} : { confirm: typed }) });
+		const result = await postJson('/api/vms', { action: was.action, id: was.id, ...(NO_NAME.includes(was.action) ? {} : { confirm: typed }) });
 		acting = false;
 		if (!result.ok) {
 			note = { tone: 'bad', text: result.message };
@@ -83,7 +89,7 @@
 <header class="page-head">
 	<div>
 		<h1>Virtual machines</h1>
-		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can make, change and delete a VM (a stopped one), and start, shut down, restart and power off one.</p>
+		<p class="muted small">TrueNAS's own virtual machines (KVM): what runs, what each is given, and what is attached to it. Admins can make, change, clone and delete a VM (a stopped one), and start, shut down, restart, power off, suspend and resume one.</p>
 	</div>
 	<div class="actions">
 		{#if v}<span class="muted small" title={formatDateTime(v.readAt)}>Read {formatRelative(v.readAt)}</span>{/if}
@@ -158,12 +164,16 @@
 											<button type="button" class="link" onclick={() => ((editing = { id: vm.id, name: vm.name }), (note = null))}>Edit…</button>
 											{#if vm.state === 'STOPPED'}
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-start')}>Start</button>
+												<button type="button" class="link" onclick={() => ((cloning = { id: vm.id, name: vm.name }), (note = null))}>Clone…</button>
 												<button type="button" class="link" onclick={() => ((deleting = { id: vm.id, name: vm.name }), (note = null))}>Delete…</button>
 											{:else if vm.state === 'RUNNING'}
 												<button type="button" class="link" onclick={() => (consoleOf = { id: vm.id, name: vm.name })}>Console</button>
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-stop')}>Shut down</button>
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-restart')}>Restart</button>
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-suspend')}>Suspend</button>
 												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-poweroff')}>Power off</button>
+											{:else if vm.state === 'SUSPENDED'}
+												<button type="button" class="link" onclick={() => begin(vm.id, vm.name, 'vm-resume')}>Resume</button>
 											{/if}
 										</div>
 									</td>
@@ -176,11 +186,11 @@
 										<form class="ask" onsubmit={(e) => (e.preventDefault(), void act())}>
 											<span class="small">{ASK[ask.action].text(vm.name)}</span>
 											{#if ASK[ask.action].warn}<span class="small muted">{ASK[ask.action].warn}</span>{/if}
-											{#if ask.action !== 'vm-start'}
+											{#if !NO_NAME.includes(ask.action)}
 												<label class="small">Type <span class="mono">{vm.name}</span> to confirm <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" /></label>
 											{/if}
 											<span class="ask-buttons">
-												<button type="submit" class="primary" disabled={acting || (ask.action !== 'vm-start' && typed !== vm.name)}>{acting ? 'Working…' : ASK[ask.action].button}</button>
+												<button type="submit" class="primary" disabled={acting || (!NO_NAME.includes(ask.action) && typed !== vm.name)}>{acting ? 'Working…' : ASK[ask.action].button}</button>
 												<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
 											</span>
 										</form>
@@ -237,6 +247,21 @@
 			onclose={() => (editing = null)}
 			ondone={async (text) => {
 				editing = null;
+				note = { tone: 'ok', text };
+				await invalidateAll();
+			}}
+		/>
+	{/key}
+{/if}
+
+{#if cloning}
+	{#key cloning.id}
+		<VmCloneDialog
+			vm={cloning}
+			taken={v?.vms?.map((x) => x.name) ?? []}
+			onclose={() => (cloning = null)}
+			ondone={async (text) => {
+				cloning = null;
 				note = { tone: 'ok', text };
 				await invalidateAll();
 			}}

@@ -145,6 +145,10 @@ export interface ExtraMethods {
 	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };
 	'vm.restart': { params: [number]; result: number };
 	'vm.poweroff': { params: [number]; result: null };
+	// Suspend, resume and clone (user's request 2026-12-17): the id, and for a clone the new name; never an automatic name.
+	'vm.suspend': { params: [number]; result: null };
+	'vm.resume': { params: [number]; result: null };
+	'vm.clone': { params: [number, string]; result: boolean };
 	// Upgrading a pool's ZFS feature flags (user's request 2026-12-17): the pool's id and nothing else; one way, see pool-upgrade.ts.
 	'pool.upgrade': { params: [number]; result: true };
 	// Deleting a VM (user's request 2026-12-17): never `zvols: true` or `force: true`.

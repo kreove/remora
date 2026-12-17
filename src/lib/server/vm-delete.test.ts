@@ -115,6 +115,6 @@ describe('against a fake TrueNAS', () => {
 describe('allowlist', () => {
 	it('vm.delete is a write; clone, suspend and resume are not', () => {
 		expect(isWriteMethod('vm.delete')).toBe(true);
-		for (const m of ['vm.clone', 'vm.suspend', 'vm.resume']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['vm.migrate', 'vm.import_disk', 'vm.set_boot_order']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });

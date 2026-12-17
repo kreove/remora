@@ -43,6 +43,17 @@ describe('vmActionBlocked', () => {
 			expect(vmActionBlocked(input, [vm({ state: 'SUSPENDED' })], host), action).toMatch(/suspended, not running/);
 		}
 	});
+	it('suspends only a running VM (name typed) and resumes only a suspended one (no typed name)', () => {
+		const suspend = { action: 'vm-suspend', id: 3, confirm: 'test vm' } as const;
+		expect(vmActionBlocked(suspend, [vm({ state: 'RUNNING' })], host)).toBeNull();
+		expect(vmActionBlocked({ ...suspend, confirm: '' }, [vm({ state: 'RUNNING' })], host)).toMatch(/Type the VM's name/);
+		expect(vmActionBlocked(suspend, [vm()], host)).toMatch(/stopped already/);
+		expect(vmActionBlocked(suspend, [vm({ state: 'SUSPENDED' })], host)).toMatch(/suspended, not running/);
+		const resume = { action: 'vm-resume', id: 3, confirm: '' } as const;
+		expect(vmActionBlocked(resume, [vm({ state: 'SUSPENDED' })], host)).toBeNull();
+		expect(vmActionBlocked(resume, [vm({ state: 'RUNNING' })], host)).toMatch(/running, not suspended/);
+		expect(vmActionBlocked(resume, [vm()], host)).toMatch(/stopped, not suspended/);
+	});
 	it('refuses a missing VM and an unreadable list', () => {
 		expect(vmActionBlocked(stop, [], host)).toMatch(/gone/);
 		expect(vmActionBlocked(stop, null, host)).toMatch(/could not be read/);
@@ -62,6 +73,8 @@ describe('against a fake TrueNAS', () => {
 		server.apiKey = 'write-key';
 		server.handlers.set('vm.start', () => null);
 		server.handlers.set('vm.poweroff', () => null);
+		server.handlers.set('vm.suspend', () => null);
+		server.handlers.set('vm.resume', () => null);
 		server.handlers.set('vm.stop', () => 501);
 		server.handlers.set('vm.restart', () => 502);
 		conn = new TrueNASConnection({ url: server.url, apiKey: 'write-key', allowInsecureTransport: true, isMethodAllowed: isWriteMethod, allowlistName: 'write', logger: quiet });
@@ -83,12 +96,16 @@ describe('against a fake TrueNAS', () => {
 		expect(await runVmAction(writer, actor, stop, v)).toBe(501);
 		expect(await runVmAction(writer, actor, { ...stop, action: 'vm-restart' }, v)).toBe(502);
 		expect(await runVmAction(writer, actor, { ...stop, action: 'vm-poweroff' }, v)).toBeNull();
+		expect(await runVmAction(writer, actor, { ...stop, action: 'vm-suspend' }, v)).toBeNull();
+		expect(await runVmAction(writer, actor, { ...stop, action: 'vm-resume' }, v)).toBeNull();
 		const sent = server.calls.filter((c) => c.method.startsWith('vm.')).map((c) => [c.method, c.params]);
 		expect(sent).toEqual([
 			['vm.start', [3, { overcommit: false }]],
 			['vm.stop', [3, { force: false, force_after_timeout: false }]],
 			['vm.restart', [3]],
-			['vm.poweroff', [3]]
+			['vm.poweroff', [3]],
+			['vm.suspend', [3]],
+			['vm.resume', [3]]
 		]);
 		const targets = audit.map((l) => JSON.parse(l.slice(8)).target);
 		expect(targets).toContain('start virtual machine test vm');
@@ -97,11 +114,11 @@ describe('against a fake TrueNAS', () => {
 });
 
 describe('allowlist', () => {
-	it('lists the four power calls as writes, and nothing else about VMs', () => {
-		for (const m of ['vm.start', 'vm.stop', 'vm.restart', 'vm.poweroff']) {
+	it('lists the power, suspend and resume calls as writes, and nothing else about VMs', () => {
+		for (const m of ['vm.start', 'vm.stop', 'vm.restart', 'vm.poweroff', 'vm.suspend', 'vm.resume']) {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['vm.suspend', 'vm.resume', 'vm.clone']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['vm.migrate', 'vm.import_disk', 'vm.set_boot_order']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });

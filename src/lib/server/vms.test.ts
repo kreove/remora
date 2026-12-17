@@ -71,12 +71,12 @@ describe('what is asked for', () => {
 		expect(VM_DEVICE_FIELDS.some((f) => /password/.test(f))).toBe(false);
 		expect(VM_DEVICE_FIELDS.every((f) => !f.startsWith('attributes.') || /^attributes\.[a-z_]+$/.test(f))).toBe(true);
 	});
-	it('lists reads only for the reads: nothing that suspends, changes, creates or opens a console (power is a write, see vm-writes.test.ts)', () => {
+	it('lists reads only for the reads: nothing that changes, creates or opens a console (power, suspend, resume and clone are writes, see vm-writes.test.ts and vm-clone.test.ts)', () => {
 		for (const m of ['vm.query', 'vm.device.query', 'vm.supports_virtualization', 'vm.virtualization_details', 'vm.get_available_memory', 'vm.get_memory_usage', 'vm.maximum_supported_vcpus']) {
 			expect(isReadMethod(m), m).toBe(true);
 			expect(isWriteMethod(m), m).toBe(false);
 		}
-		for (const m of ['vm.suspend', 'vm.resume', 'vm.clone', 'vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
+		for (const m of ['vm.get_display_devices', 'vm.get_console', 'vm.get_display_web_uri', 'vm.log_file_download', 'vm.get_instance']) {
 			expect(isReadMethod(m), m).toBe(false);
 			expect(isWriteMethod(m), m).toBe(false);
 		}

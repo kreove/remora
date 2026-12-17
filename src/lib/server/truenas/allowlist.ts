@@ -362,6 +362,10 @@ const WRITES = {
 	'vm.stop': { job: true, action: 'stop a virtual machine' },
 	'vm.restart': { job: true, action: 'restart a virtual machine' },
 	'vm.poweroff': { job: false, action: 'power off a virtual machine' },
+	// Suspend, resume and clone (user's request 2026-12-17: "do 2"): `vm.suspend [id]`, `vm.resume [id]` and `vm.clone [id, name]` only (vm-writes.ts and vm-clone.ts are the line).
+	'vm.suspend': { job: false, action: 'suspend a virtual machine' },
+	'vm.resume': { job: false, action: 'resume a suspended virtual machine' },
+	'vm.clone': { job: false, action: 'clone a virtual machine' },
 	// Creating a VM (user's OK 2026-12-16): vm.create and three kinds of device. Roles VM_WRITE and VM_DEVICE_WRITE also allow update, delete, clone, PCI/USB/RAW devices: none listed (vm-create.ts is the line).
 	'vm.create': { job: false, action: 'create a virtual machine' },
 	'vm.device.create': { job: false, action: 'add a device to a virtual machine' },
