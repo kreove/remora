@@ -53,6 +53,7 @@ import {
 	updateVersionsQuery,
 	poolIdQuery,
 	poolScanQuery,
+	poolUpgradeQuery,
 	poolTopologyQuery,
 	unusedDisksQuery,
 	reportingDataQuery,
@@ -151,6 +152,7 @@ import type { ForecastLike } from './notifier.ts';
 import { toServices, toSmbClients, toSystem } from './system.ts';
 import type { ServiceRow, SmbClients, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
+import { toUpgradeTarget, type UpgradeTarget } from './pool-upgrade.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
 import type { SpaceResponse } from '../space.ts';
@@ -1080,6 +1082,11 @@ export class Hub {
 	/** One pool's state and latest scan, read fresh (before a scrub is started or stopped). Null when TrueNAS has no such pool. */
 	async scrubTarget(name: string): Promise<ScrubTarget | null> {
 		return toScrubTarget(await rpc(this.#requireClient(), 'pool.query', poolScanQuery(name)), name);
+	}
+
+	/** One pool's id, state and upgrade flag, read fresh (before its ZFS features are upgraded). Null when TrueNAS has no such pool. */
+	async upgradeTarget(name: string): Promise<UpgradeTarget | null> {
+		return toUpgradeTarget(await rpc(this.#requireClient(), 'pool.query', poolUpgradeQuery(name)), name);
 	}
 
 	/** What the create-pool form needs, read fresh: the free disks and the names a new pool can't take. Nothing is cached: a disk may be used a second ago. */

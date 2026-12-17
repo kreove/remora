@@ -179,6 +179,7 @@ export function toZfsPools(facts: ZfsFacts, now = Date.now()): ZfsPool[] {
 			freeing: num(p.freeing),
 			fragmentation: num(p.fragmentation),
 			autotrim: (text(autotrim.value) ?? text(autotrim.parsed) ?? 'off').toLowerCase(),
+			upgraded: typeof p.is_upgraded === 'boolean' ? p.is_upgraded : null,
 			dedupTableSize: num(p.dedup_table_size),
 			dedupTableQuota: text(p.dedup_table_quota),
 			expanding: Object.keys(expand).length > 0 && expand.state !== 'FINISHED',

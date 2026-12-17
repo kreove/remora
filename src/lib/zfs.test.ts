@@ -49,6 +49,7 @@ function pool(over: Partial<Omit<ZfsPool, 'notes'>> = {}): Omit<ZfsPool, 'notes'
 		autotrim: 'off',
 		dedupTableSize: 0,
 		dedupTableQuota: 'auto',
+		upgraded: true,
 		expanding: false,
 		scan: { kind: 'SCRUB', state: 'FINISHED', percentage: 100, startedAt: NOW - 11 * DAY, endedAt: NOW - 10 * DAY, errors: 0, bytesProcessed: 1, bytesToProcess: 1, secondsLeft: null },
 		scrub: { id: 1, description: '', cron: { minute: '0', hour: '0', dom: '*', month: '*', dow: '7' }, enabled: true, thresholdDays: 35, when: 'weekly on Sun at 00:00' },

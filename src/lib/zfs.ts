@@ -104,6 +104,8 @@ export interface ZfsPool {
 	/** Percent. */
 	fragmentation: number | null;
 	autotrim: string;
+	/** False when TrueNAS says newer ZFS feature flags are on offer for the pool (the "upgrade" notice); null when it did not say. */
+	upgraded: boolean | null;
 	dedupTableSize: number | null;
 	dedupTableQuota: string | null;
 	/** True while TrueNAS is expanding the pool. */
@@ -207,6 +209,7 @@ export function poolNotes(pool: Omit<ZfsPool, 'notes'>, now = Date.now()): ZfsNo
 		if (days > pool.scrub.thresholdDays + SCRUB_LATE_GRACE_DAYS) notes.push({ tone: 'warn', text: `The last scrub finished ${Math.round(days)} days ago.` });
 	}
 
+	if (pool.upgraded === false) notes.push({ tone: 'info', text: 'Newer ZFS feature flags are available for this pool. Upgrading is one way: an older TrueNAS can no longer import the pool.' });
 	if (pool.settings.find((s) => s.key === 'sync')?.value.toUpperCase() === 'DISABLED') {
 		notes.push({ tone: 'warn', text: 'Sync writes are disabled on the pool: recent writes can be lost if the power fails. Datasets inherit this unless they set their own.' });
 	}

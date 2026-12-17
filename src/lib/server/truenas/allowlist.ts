@@ -265,6 +265,9 @@ const WRITES = {
 	// pool.detach / pool.offline / pool.online / pool.remove [id, {label}] (never wipe, force or allow_duplicate_serials; remove only a log, cache or spare device).
 	// pool.export, pool.expand, pool.import_pool, boot.scrub and disk.wipe stay unlisted.
 	'pool.update': { job: true, action: 'change pool' },
+	// Upgrading a pool's feature flags (user's request 2026-12-17): pool.upgrade [id] only, for a pool read fresh that has newer features on offer (pool-upgrade.ts).
+	// **One way: an upgraded pool can't be imported by an older TrueNAS.** Not a job. Same POOL_WRITE role.
+	'pool.upgrade': { job: false, action: 'upgrade pool features' },
 	'pool.replace': { job: true, action: 'replace disk' },
 	'pool.attach': { job: true, action: 'attach disk to mirror' },
 	'pool.remove': { job: true, action: 'remove pool device' },

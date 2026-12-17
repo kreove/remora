@@ -39,6 +39,22 @@
 		if (r.ok) setTimeout(() => void refresh(), 2500);
 	}
 
+	// --- upgrading a pool's ZFS feature flags: one way, so the pool's name is typed and a tick is needed. The server checks the pool again. ---
+	let upgradeAsk = $state<{ pool: string; confirm: string; oneWay: boolean } | null>(null);
+	let upgradeBusy = $state(false);
+	let upgradeNote = $state<{ pool: string; ok: boolean; text: string } | null>(null);
+
+	async function upgrade(): Promise<void> {
+		if (!upgradeAsk) return;
+		const { pool, confirm, oneWay } = upgradeAsk;
+		upgradeBusy = true;
+		const r = await postJson('/api/zfs/pool-upgrade', { pool, confirm, acceptOneWay: oneWay });
+		upgradeBusy = false;
+		if (r.ok) upgradeAsk = null;
+		upgradeNote = r.ok ? { pool, ok: true, text: 'The pool now has every ZFS feature enabled.' } : { pool, ok: false, text: r.message };
+		if (r.ok) void refresh();
+	}
+
 	// --- the scrub schedule: when TrueNAS scrubs the pool by itself ---
 	let scheduleOpen = $state<string | null>(null);
 
@@ -263,6 +279,15 @@
 								<button type="button" class="link-button" onclick={() => (scheduleOpen = pool.name)}>{pool.scrub ? 'Change…' : 'Schedule scrubs…'}</button>
 							{/if}
 						</dd>
+						{#if pool.upgraded !== null}
+							<dt>ZFS features</dt>
+							<dd>
+								{pool.upgraded ? 'All enabled' : 'Newer features are available'}
+								{#if !pool.upgraded && canWrite && (pool.status === 'ONLINE' || pool.status === 'DEGRADED') && upgradeAsk?.pool !== pool.name}
+									<button type="button" class="link-button" onclick={() => ((upgradeAsk = { pool: pool.name, confirm: '', oneWay: false }), (upgradeNote = null))}>Upgrade pool…</button>
+								{/if}
+							</dd>
+						{/if}
 						{#each facts(pool) as [k, v] (k)}
 							<dt>{k}</dt>
 							<dd class={k === 'GUID' || k === 'Mountpoint' ? 'mono' : ''}>{v}</dd>
@@ -293,6 +318,18 @@
 							</div>
 						</div>
 					{/if}
+					{#if upgradeAsk?.pool === pool.name}
+						<div class="panel confirm" role="alertdialog" aria-label="Upgrade {pool.name}">
+							<p>Enable every new ZFS feature on <strong>{pool.name}</strong>? <strong>This can not be undone.</strong> A pool with the newer features can no longer be imported by an older TrueNAS, so you could not move it back to a server on an earlier release or start an earlier boot environment on it. Data and shares are not touched, and nothing restarts. Read the release notes first if you may ever go back.</p>
+							<label class="field"><span>Type <strong>{pool.name}</strong> to confirm</span><input type="text" bind:value={upgradeAsk.confirm} autocomplete="off" spellcheck="false" placeholder={pool.name} aria-label="Type the pool name to confirm" /></label>
+							<label class="check"><input type="checkbox" bind:checked={upgradeAsk.oneWay} /> I understand this can not be undone.</label>
+							<div class="row">
+								<button type="button" onclick={upgrade} disabled={upgradeBusy || upgradeAsk.confirm.trim() !== pool.name || !upgradeAsk.oneWay}>{upgradeBusy ? 'Working…' : 'Upgrade the pool'}</button>
+								<button type="button" onclick={() => (upgradeAsk = null)} disabled={upgradeBusy}>Cancel</button>
+							</div>
+						</div>
+					{/if}
+					{#if upgradeNote?.pool === pool.name}<p class="small {upgradeNote.ok ? 'muted' : 'err'}" role="status">{upgradeNote.text}</p>{/if}
 					{#if scheduleOpen === pool.name}
 						<ScrubScheduleEditor
 							{pool}

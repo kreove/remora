@@ -188,7 +188,8 @@ export const LIVE_EVENTS = [
 
 /** The ZFS page: pools with their vdev trees. */
 export function zfsPoolsQuery(): Params<'pool.query'> {
-	return [[], { select: [...ZFS_POOL_FIELDS], order_by: ['name'] }];
+	// `is_upgraded` is only answered when asked for with extra (found on file03, 2026-12-17: a plain select leaves it out).
+	return [[], { select: [...ZFS_POOL_FIELDS], order_by: ['name'], extra: { is_upgraded: true } }];
 }
 
 /** Disks TrueNAS says nothing uses (the create-pool form). The answer carries serial numbers; `toFreeDisks` keeps only name, size, type and model. */
@@ -433,6 +434,11 @@ export function serviceStateQuery(service: string): Params<'service.query'> {
 /** One pool's name, state and latest scan, read fresh before a scrub is started or stopped. */
 export function poolScanQuery(name: string): Params<'pool.query'> {
 	return [[['name', '=', name]], { select: ['name', 'status', 'scan'] }];
+}
+
+/** One pool's id, state and whether newer ZFS features are on offer, read fresh before its features are upgraded. */
+export function poolUpgradeQuery(name: string): Params<'pool.query'> {
+	return [[['name', '=', name]], { select: ['id', 'name', 'status', 'is_upgraded'], extra: { is_upgraded: true } }];
 }
 
 /** The root datasets' space left, for the pool tiles and warnings: what can still be written, which is less than the pool's raw free space. */
