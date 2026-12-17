@@ -5,6 +5,9 @@
 	import { route } from '#lib/replication.ts';
 	import { taskStateTone } from '#lib/snapshots.ts';
 	import ReplicateDialog from '#lib/components/ReplicateDialog.svelte';
+	import ReplicationEditDialog from '#lib/components/ReplicationEditDialog.svelte';
+	import ReplicationDeleteDialog from '#lib/components/ReplicationDeleteDialog.svelte';
+	import type { ReplicationTask } from '#lib/replication.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -15,6 +18,15 @@
 	const viewer = getViewer();
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 	let replicating = $state(false);
+	// Edit and delete open their own dialogs; the server checks the task again.
+	let editing = $state<ReplicationTask | null>(null);
+	let deleting = $state<ReplicationTask | null>(null);
+	async function afterChange(text: string): Promise<void> {
+		editing = null;
+		deleting = null;
+		actionNote = { tone: 'ok', text };
+		await invalidateAll();
+	}
 
 	// Run now, switch on, switch off: one task at a time, after a confirmation. The server reads the task again and refuses what no longer fits.
 	type Ask = { id: number; name: string; action: 'replication-run' | 'replication-enable' | 'replication-disable' };
@@ -90,6 +102,12 @@
 	/>
 {/if}
 
+{#if editing}
+	<ReplicationEditDialog task={editing} others={(r?.tasks ?? []).filter((x) => x.id !== editing?.id).map((x) => x.name)} onclose={() => (editing = null)} ondone={afterChange} />
+{/if}
+{#if deleting}
+	<ReplicationDeleteDialog task={deleting} onclose={() => (deleting = null)} ondone={afterChange} />
+{/if}
 {#if actionNote}<p class="panel note {actionNote.tone === 'bad' ? 'bad' : 'ok'}" role={actionNote.tone === 'bad' ? 'alert' : 'status'}>{actionNote.text}</p>{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the replication tasks: {data.problem}</p>{/if}
@@ -138,6 +156,8 @@
 												{:else}
 													<button type="button" class="link" onclick={() => ((ask = { id: t.id, name: t.name, action: 'replication-enable' }), (actionNote = null))}>Switch on</button>
 												{/if}
+												<button type="button" class="link" disabled={t.run !== null} onclick={() => ((editing = t), (actionNote = null))}>Edit…</button>
+												<button type="button" class="link" disabled={t.run !== null} onclick={() => ((deleting = t), (actionNote = null))}>Delete…</button>
 											</div>
 										{/if}
 									{/if}

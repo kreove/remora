@@ -40,19 +40,18 @@
 		if (!ready) return;
 		busy = true;
 		message = null;
-		try {
-			const r = (await postJson('/api/vms/delete', { id: vm.id, confirm: typed.trim(), deleteVolumes: alsoVolumes })) as { volumes?: Array<{ name: string; deleted: boolean; reason?: string }> };
-			const done = (r.volumes ?? []).filter((v) => v.deleted).map((v) => v.name);
-			const kept = (r.volumes ?? []).filter((v) => !v.deleted);
-			let text = `${vm.name} was deleted.`;
-			if (done.length) text += ` Volume${done.length === 1 ? '' : 's'} deleted: ${done.join(', ')}.`;
-			if (kept.length) text += ` Not deleted: ${kept.map((v) => `${v.name} (${v.reason ?? 'kept'})`).join('; ')}.`;
-			ondone(text);
-		} catch (err) {
-			message = (err as Error).message;
-		} finally {
-			busy = false;
+		const r = await postJson<{ volumes?: Array<{ name: string; deleted: boolean; reason?: string }> }>('/api/vms/delete', { id: vm.id, confirm: typed.trim(), deleteVolumes: alsoVolumes });
+		busy = false;
+		if (!r.ok) {
+			message = r.message;
+			return;
 		}
+		const done = (r.data.volumes ?? []).filter((v) => v.deleted).map((v) => v.name);
+		const kept = (r.data.volumes ?? []).filter((v) => !v.deleted);
+		let text = `${vm.name} was deleted.`;
+		if (done.length) text += ` Volume${done.length === 1 ? '' : 's'} deleted: ${done.join(', ')}.`;
+		if (kept.length) text += ` Not deleted: ${kept.map((v) => `${v.name} (${v.reason ?? 'kept'})`).join('; ')}.`;
+		ondone(text);
 	}
 </script>
 

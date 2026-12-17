@@ -137,7 +137,9 @@ export interface ExtraMethods {
 	'replication.create': { params: [ReplicationCreateParam]; result: { id: number } };
 	'replication.run': { params: [number]; result: number };
 	// Switch a task on or off: `enabled` is the only field ever sent.
-	'replication.update': { params: [number, { enabled: boolean }]; result: unknown };
+	'replication.update': { params: [number, ReplicationUpdateParam]; result: unknown };
+	// Deleting a task (user's request 2026-12-17): the id and nothing else; no snapshot, dataset or SSH connection is removed.
+	'replication.delete': { params: [number]; result: boolean };
 	// Virtual machine power (user's OK 2026-12-16): never overcommit, never force. stop and restart are jobs.
 	'vm.start': { params: [number, { overcommit: false }]; result: null };
 	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };
@@ -254,6 +256,22 @@ export interface SshSetupParam {
 	connection_name: string;
 	setup_type: 'SEMI-AUTOMATIC';
 	semi_automatic_setup: { url: string; verify_ssl: boolean; admin_username: string; password: string; otp_token?: string };
+}
+
+/** What Remora ever changes on a replication task (replication-edit.ts): never the route, direction, transport, SSH connection, naming, from-scratch or encryption. */
+export interface ReplicationUpdateParam {
+	enabled?: boolean;
+	name?: string;
+	auto?: boolean;
+	schedule?: { minute: string; hour: string; dom: string; month: string; dow: string; begin: string; end: string } | null;
+	retention_policy?: 'SOURCE' | 'NONE' | 'CUSTOM';
+	lifetime_value?: number | null;
+	lifetime_unit?: 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR' | null;
+	readonly?: 'SET' | 'REQUIRE' | 'IGNORE';
+	compression?: 'LZ4' | 'PIGZ' | 'PLZIP' | null;
+	speed_limit?: number | null;
+	retries?: number;
+	hold_pending_snapshots?: boolean;
 }
 
 /** An automatic push replication bound to periodic snapshot tasks: the only shape Remora creates. */

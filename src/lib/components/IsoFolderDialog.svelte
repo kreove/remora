@@ -56,14 +56,10 @@
 	async function save(next: string | null): Promise<void> {
 		busy = true;
 		message = null;
-		try {
-			await postJson('/api/vms/isos', { folder: next });
-			ondone(next);
-		} catch (err) {
-			message = (err as Error).message;
-		} finally {
-			busy = false;
-		}
+		const r = await postJson('/api/vms/isos', { folder: next });
+		busy = false;
+		if (r.ok) ondone(next);
+		else message = r.message;
 	}
 </script>
 

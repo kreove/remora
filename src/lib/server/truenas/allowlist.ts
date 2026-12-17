@@ -376,7 +376,11 @@ const WRITES = {
 	'replication.create': { job: false, action: 'create a replication task' },
 	'replication.run': { job: true, action: 'run a replication task' },
 	// ... and (user's OK 2026-12-16) switching a task on or off: `replication.update [id, {enabled}]`, never any other field (replication-writes.ts is the line).
-	'replication.update': { job: false, action: 'switch a replication task on or off' },
+	'replication.update': { job: false, action: 'change a replication task' },
+	// ... and (user's request 2026-12-17) editing a task and deleting one: replication.update with only the fields replication-edit.ts allows (name, trigger and schedule, retention, readonly, compression,
+	// speed limit, retries, hold pending snapshots; never route, direction, transport, SSH connection, snapshot task binding, naming, allow_from_scratch or encryption) and replication.delete [id]
+	// (the task only: no snapshot, dataset or SSH connection goes). Same REPLICATION_TASK_WRITE role.
+	'replication.delete': { job: false, action: 'delete a replication task' },
 	// Apps settings (user's OK 2026-12-16: choose or unset the apps pool, Docker address pools, registry mirrors and image update checks, the catalog's trains and a sync,
 	// pull and delete container images, manage the registries TrueNAS pulls from). docker.update needs DOCKER_WRITE, which on TrueNAS 27 only a Full Admin holds; the rest APPS_WRITE
 	// (TrueNAS adds CATALOG_WRITE with it). docker.update is only sent with the fields of DockerUpdateParam; never `docker.backup`, `docker.restore_backup`, `docker.delete_backup`,

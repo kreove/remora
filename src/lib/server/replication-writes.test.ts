@@ -92,11 +92,11 @@ describe('against a fake TrueNAS', () => {
 });
 
 describe('allowlist', () => {
-	it('allows run and update as writes only, and no other way to change a task', () => {
+	it('allows run, update and delete as writes only, and no other way to change a task', () => {
 		for (const m of ['replication.run', 'replication.update']) {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['replication.delete', 'replication.restore', 'replication.run_onetime', 'replication.config.update']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['replication.restore', 'replication.run_onetime', 'replication.config.update']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });

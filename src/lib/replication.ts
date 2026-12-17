@@ -42,6 +42,12 @@ export interface ReplicationTask {
 	namingSchemas: string[];
 	nameRegex: string | null;
 	retention: string;
+	/** TrueNAS's own retention setting, for the edit form: SOURCE, NONE or CUSTOM (with a value and unit). */
+	retentionPolicy: string | null;
+	lifetimeValue: number | null;
+	lifetimeUnit: string | null;
+	/** The task's own schedule when it has one (an automatic task with no snapshot task bound), as TrueNAS returned it. */
+	cron: Record<string, unknown> | null;
 	properties: boolean;
 	fullReplication: boolean;
 	readonly: string;
