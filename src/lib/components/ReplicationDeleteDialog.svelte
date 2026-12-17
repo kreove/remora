@@ -42,7 +42,7 @@
 			Making the same task again later means setting it up again, and the first run then has to find a snapshot both sides share.
 		</p>
 		<label>
-			Type the task's name, <strong>{task.name}</strong>, to confirm
+			<span>Type the task's name, <strong>{task.name}</strong>, to confirm</span>
 			<input type="text" bind:value={typed} autocomplete="off" spellcheck="false" />
 		</label>
 		{#if message}<p class="error" role="alert">{message}</p>{/if}

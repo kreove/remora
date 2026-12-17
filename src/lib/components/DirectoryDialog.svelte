@@ -179,7 +179,7 @@
 			<input type="password" bind:value={password} autocomplete="off" />
 		</label>
 		<label>
-			Type the domain name, <strong>{target || '…'}</strong>, to confirm
+			<span>Type the domain name, <strong>{target || '…'}</strong>, to confirm</span>
 			<input type="text" bind:value={typed} autocomplete="off" spellcheck="false" />
 		</label>
 		<label class="check">

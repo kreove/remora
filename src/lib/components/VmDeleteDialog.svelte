@@ -71,7 +71,7 @@
 			<p class="muted small">It has no volume disks.</p>
 		{/if}
 		<label>
-			Type the virtual machine's name, <strong>{vm.name}</strong>, to confirm
+			<span>Type the virtual machine's name, <strong>{vm.name}</strong>, to confirm</span>
 			<input type="text" bind:value={typed} autocomplete="off" spellcheck="false" />
 		</label>
 		{#if message}<p class="error" role="alert">{message}</p>{/if}
