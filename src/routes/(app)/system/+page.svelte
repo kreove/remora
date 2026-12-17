@@ -134,6 +134,7 @@
 		<p class="muted small">Which services run on the server and whether TrueNAS has an update. Read from the server. Every service can be started, stopped and restarted, and set to start at boot or not (iSCSI targets, NVMe-oF subsystems and S3 buckets are on their own pages), and the TrueNAS update on offer can be installed (no restart). Time zone, time servers and web interface access are on the <a href={href('/system/settings')}>System settings</a> page.</p>
 	</div>
 	<div class="actions">
+		<a class="button" href={href('/system/settings')}>System settings</a>
 		{#if system}<span class="muted small" title={formatDateTime(system.readAt)}>Read {formatRelative(system.readAt)}</span>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
@@ -420,6 +421,18 @@
 		background: var(--panel-2);
 		color: var(--text);
 		cursor: pointer;
+	}
+	a.button {
+		font: inherit;
+		padding: 0.4rem 0.8rem;
+		border-radius: 6px;
+		border: 1px solid var(--border);
+		background: var(--panel-2);
+		color: var(--text);
+		text-decoration: none;
+	}
+	a.button:hover {
+		border-color: var(--accent, var(--border));
 	}
 	button:disabled {
 		opacity: 0.6;

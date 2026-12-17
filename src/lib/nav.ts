@@ -21,6 +21,7 @@ export type IconName =
 	| 'alerts'
 	| 'jobs'
 	| 'system'
+	| 'settings'
 	| 'network'
 	| 'apps'
 	| 'vms'
@@ -110,6 +111,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 		label: 'Server',
 		items: [
 			{ href: '/system', label: 'System', icon: 'system' },
+			{ href: '/system/settings', label: 'System settings', icon: 'settings' },
 			{ href: '/network', label: 'Network', icon: 'network' },
 			{ href: '/apps', label: 'Apps', icon: 'apps' },
 			{ href: '/vms', label: 'Virtual machines', icon: 'vms' }
@@ -145,6 +147,13 @@ export function buildNav(ctx: NavContext): NavGroup[] {
 /** Whether `href` is the page (or a page below it) that `pathname` points at. The front page only matches exactly. */
 export function isCurrent(pathname: string, href: string): boolean {
 	return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** The menu entry `pathname` belongs to: the one with the longest matching address, so `/system/settings` marks System settings and not System as well. Null when none matches. */
+export function currentHref(groups: readonly NavGroup[], pathname: string): string | null {
+	let best: string | null = null;
+	for (const g of groups) for (const i of g.items) if (isCurrent(pathname, i.href) && (best === null || i.href.length > best.length)) best = i.href;
+	return best;
 }
 
 /** The group that holds the page `pathname` points at, or null. */

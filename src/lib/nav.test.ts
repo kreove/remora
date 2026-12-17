@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ICON_PATHS } from './icons.ts';
-import { buildNav, groupOfPath, isCurrent, openGroupFor, parseCollapsed, toggleGroup } from './nav.ts';
+import { buildNav, currentHref, groupOfPath, isCurrent, openGroupFor, parseCollapsed, toggleGroup } from './nav.ts';
 
 const ids = (g: ReturnType<typeof buildNav>) => g.map((x) => x.id);
 const hrefs = (g: ReturnType<typeof buildNav>) => g.flatMap((x) => x.items.map((i) => i.href));
@@ -17,8 +17,8 @@ describe('buildNav', () => {
 	it('shows every page exactly once', () => {
 		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(24);
-		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(23);
+		expect(all).toHaveLength(25);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(24);
 	});
 
 	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {
@@ -48,6 +48,21 @@ describe('buildNav', () => {
 	it('gives every page an icon that exists', () => {
 		for (const g of buildNav({ filesEnabled: true, isAdmin: true })) for (const i of g.items) expect(ICON_PATHS[i.icon]?.length, i.href).toBeGreaterThan(0);
 		for (const [name, paths] of Object.entries(ICON_PATHS)) for (const d of paths) expect(d, name).toMatch(/^M[-\d. ]/);
+	});
+});
+
+describe('currentHref', () => {
+	it('marks the most specific entry, so System settings does not light up System too', () => {
+		const g = buildNav({ filesEnabled: true, isAdmin: true });
+		expect(currentHref(g, '/system')).toBe('/system');
+		expect(currentHref(g, '/system/settings')).toBe('/system/settings');
+		expect(currentHref(g, '/apps/install')).toBe('/apps');
+		expect(currentHref(g, '/nowhere')).toBeNull();
+	});
+
+	it('lists System settings in the Server group, after System', () => {
+		const server = buildNav({ filesEnabled: true, isAdmin: false }).find((x) => x.id === 'server')!;
+		expect(server.items.map((i) => i.href).slice(0, 2)).toEqual(['/system', '/system/settings']);
 	});
 });
 

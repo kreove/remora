@@ -15,7 +15,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import JobTray from '#lib/components/JobTray.svelte';
 	import { LiveStore, setLive } from '#lib/live.svelte.ts';
-	import { buildNav, isCurrent, NAV_COOKIE, openGroupFor, toggleGroup } from '#lib/nav.ts';
+	import { buildNav, currentHref, NAV_COOKIE, openGroupFor, toggleGroup } from '#lib/nav.ts';
 	import { setViewer } from '#lib/viewer.ts';
 	import type { LayoutProps } from './$types';
 
@@ -139,6 +139,8 @@
 		})
 	);
 
+	const activeHref = $derived(currentHref(groups, path));
+
 	// Which menu groups are closed is remembered in a cookie (so the server draws them closed from the start). Going to a page opens
 	// the group it is in.
 	// svelte-ignore state_referenced_locally
@@ -192,7 +194,7 @@
 					<div class="items" class:ready={navReady} id="nav-{group.id}">
 						<div class="inner">
 							{#each group.items as item (item.href)}
-								<a href={serverPath(serverId, item.href)} aria-current={isCurrent(path, item.href) ? 'page' : undefined}>
+								<a href={serverPath(serverId, item.href)} aria-current={item.href === activeHref ? 'page' : undefined}>
 									<Icon name={item.icon} />
 									<span class="label">{item.label}</span>
 									{#if item.badge}<span class="count">{item.badge}</span>{/if}

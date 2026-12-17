@@ -45,6 +45,8 @@ export const ICON_PATHS: Record<IconName, string[]> = {
 	jobs: [circle(12, 12, 9), 'M12 7v5l3.5 2'],
 	// two stacked servers
 	system: [box(3, 3, 18, 7), box(3, 14, 18, 7), 'M7 6.5h.01', 'M7 17.5h.01'],
+	// sliders
+	settings: ['M4 7h9', 'M17 7h3', 'M13 5v4', 'M4 17h3', 'M11 17h9', 'M7 15v4'],
 	// a globe
 	network: [circle(12, 12, 9), 'M3 12h18', 'M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9z'],
 	// a cube
