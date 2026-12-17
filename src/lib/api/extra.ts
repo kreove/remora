@@ -149,6 +149,11 @@ export interface ExtraMethods {
 	'vm.suspend': { params: [number]; result: null };
 	'vm.resume': { params: [number]; result: null };
 	'vm.clone': { params: [number, string]; result: boolean };
+	// Cloud sync and rsync (user's request 2026-12-18): run a task now (jobs) and switch one on or off; `enabled` is the only field ever sent.
+	'cloudsync.sync': { params: [number]; result: number };
+	'cloudsync.update': { params: [number, { enabled: boolean }]; result: unknown };
+	'rsynctask.run': { params: [number]; result: number };
+	'rsynctask.update': { params: [number, { enabled: boolean }]; result: unknown };
 	// Upgrading a pool's ZFS feature flags (user's request 2026-12-17): the pool's id and nothing else; one way, see pool-upgrade.ts.
 	'pool.upgrade': { params: [number]; result: true };
 	// Deleting a VM (user's request 2026-12-17): never `zvols: true` or `force: true`.

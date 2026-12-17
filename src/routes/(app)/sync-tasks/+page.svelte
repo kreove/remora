@@ -3,12 +3,52 @@
 	import { formatDateTime, formatRelative } from '#lib/format.ts';
 	import { href } from '#lib/href.ts';
 	import { jobTone, type SyncTask } from '#lib/sync-tasks.ts';
+	import { getLive } from '#lib/live.svelte.ts';
+	import { getViewer } from '#lib/viewer.ts';
+	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const t = $derived(data.tasks);
 	let loading = $state(false);
 	let open = $state<Record<string, boolean>>({});
+	const live = getLive();
+	const viewer = getViewer();
+	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
+
+	// Run now, switch on, switch off: one task at a time, after a confirmation. A task that deletes files needs a tick to run. The server reads the task again and refuses what no longer fits.
+	type Ask = { task: SyncTask; action: 'sync-run' | 'sync-enable' | 'sync-disable' };
+	let ask = $state<Ask | null>(null);
+	let tick = $state(false);
+	let acting = $state(false);
+	let actionNote = $state<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+	const ASK_TEXT = {
+		'sync-run': (n: string) => `Run ${n} now?`,
+		'sync-enable': (n: string) => `Switch ${n} on?`,
+		'sync-disable': (n: string) => `Switch ${n} off? It then no longer runs by itself.`
+	};
+
+	function begin(task: SyncTask, action: Ask['action']): void {
+		ask = { task, action };
+		tick = false;
+		actionNote = null;
+	}
+	async function act(): Promise<void> {
+		if (!ask) return;
+		acting = true;
+		actionNote = null;
+		const was = ask;
+		const result = await postJson('/api/sync-tasks', { action: was.action, kind: was.task.kind, id: was.task.id, ...(was.action === 'sync-run' && was.task.removesFiles ? { acceptDeletes: tick } : {}) });
+		acting = false;
+		ask = null;
+		if (!result.ok) {
+			actionNote = { tone: 'bad', text: result.message };
+			return;
+		}
+		actionNote = { tone: 'ok', text: was.action === 'sync-run' ? `Started ${was.task.name}.` : `${was.task.name} is switched ${was.action === 'sync-enable' ? 'on' : 'off'}.` };
+		await invalidateAll();
+	}
+	const isRunning = (task: SyncTask): boolean => task.job?.state === 'RUNNING' || task.job?.state === 'WAITING';
 
 	async function refresh(): Promise<void> {
 		loading = true;
@@ -49,6 +89,27 @@
 								<td>
 									<strong>{task.name}</strong>
 									<div class="muted small">{task.direction === 'PUSH' ? 'sends' : 'fetches'}{task.enabled ? '' : ' · switched off'}{task.locked ? ' · dataset locked' : ''}</div>
+									{#if canWrite}
+										{#if ask && key(ask.task) === key(task)}
+											<div class="ask" role="group" aria-label="Confirm">
+												<span class="small">{ASK_TEXT[ask.action](task.name)}</span>
+												{#if ask.action === 'sync-run' && task.removesFiles}
+													<label class="small"><input type="checkbox" bind:checked={tick} /> This task deletes files ({task.mode}). I know.</label>
+												{/if}
+												<button type="button" class="primary" onclick={act} disabled={acting || (ask.action === 'sync-run' && task.removesFiles && !tick)}>{acting ? 'Working…' : 'Yes'}</button>
+												<button type="button" onclick={() => (ask = null)} disabled={acting}>Cancel</button>
+											</div>
+										{:else}
+											<div class="row-actions">
+												{#if task.enabled}
+													<button type="button" class="link" disabled={isRunning(task) || task.locked} title={task.locked ? 'Its dataset is locked' : ''} onclick={() => begin(task, 'sync-run')}>Run now</button>
+													<button type="button" class="link" disabled={isRunning(task)} onclick={() => begin(task, 'sync-disable')}>Switch off</button>
+												{:else}
+													<button type="button" class="link" onclick={() => begin(task, 'sync-enable')}>Switch on</button>
+												{/if}
+											</div>
+										{/if}
+									{/if}
 								</td>
 								<td class="mono small">
 									{task.direction === 'PUSH' ? `${task.path} → ${task.remote}` : `${task.remote} → ${task.path}`}
@@ -91,8 +152,8 @@
 	<div>
 		<h1>Cloud sync and rsync</h1>
 		<p class="muted small">
-			The tasks that copy a folder to or from a cloud storage account (cloud sync) or another host (rsync): where each goes, when it runs, and how its last run ended. Read-only for now, and no login,
-			key or script is ever read. Copies to another TrueNAS server are on the <a href={href('/replication')}>Replication</a> page.
+			The tasks that copy a folder to or from a cloud storage account (cloud sync) or another host (rsync): where each goes, when it runs, and how its last run ended. Admins can run a task now and switch one on or off; nothing else about a task
+			is changed here, and no login, key or script is ever read. Copies to another TrueNAS server are on the <a href={href('/replication')}>Replication</a> page.
 		</p>
 	</div>
 	<div class="actions">
@@ -100,6 +161,8 @@
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
 </header>
+
+{#if actionNote}<p class="panel note {actionNote.tone === 'bad' ? 'bad' : 'ok'}" role={actionNote.tone === 'bad' ? 'alert' : 'status'}>{actionNote.text}</p>{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the tasks: {data.problem}</p>{/if}
 
@@ -172,6 +235,32 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.row-actions,
+	.ask {
+		display: flex;
+		gap: 0.6rem;
+		align-items: center;
+		flex-wrap: wrap;
+		margin-top: 0.25rem;
+	}
+	.row-actions .link {
+		color: var(--accent);
+		padding-left: 0;
+		text-decoration: underline;
+	}
+	.row-actions .link:disabled {
+		color: var(--muted);
+		text-decoration: none;
+		cursor: default;
+	}
+	.ask .primary {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	.note.ok {
+		border-left: 3px solid var(--ok, #2a7);
 	}
 	.bad-text {
 		color: var(--bad, #c00);

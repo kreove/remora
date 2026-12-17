@@ -389,6 +389,13 @@ const WRITES = {
 	// speed limit, retries, hold pending snapshots; never route, direction, transport, SSH connection, snapshot task binding, naming, allow_from_scratch or encryption) and replication.delete [id]
 	// (the task only: no snapshot, dataset or SSH connection goes). Same REPLICATION_TASK_WRITE role.
 	'replication.delete': { job: false, action: 'delete a replication task' },
+	// Cloud sync and rsync tasks (user's request 2026-12-18: "do 1"): run a task now (`cloudsync.sync [id]`, `rsynctask.run [id]`, both jobs) and switch one on or off (`cloudsync.update` and
+	// `rsynctask.update` with `{enabled}` and nothing else). Roles CLOUD_SYNC_WRITE and SNAPSHOT_TASK_WRITE, which also allow create, delete, restore, abort and every field of update: none listed
+	// (sync-writes.ts is the line, a test asserts it). Never `dry_run`, `cloudsync.restore|abort|create|delete|sync_onetime`, `cloudsync.credentials.*`, `rsynctask.create|delete`.
+	'cloudsync.sync': { job: true, action: 'run a cloud sync task' },
+	'cloudsync.update': { job: false, action: 'switch a cloud sync task on or off' },
+	'rsynctask.run': { job: true, action: 'run an rsync task' },
+	'rsynctask.update': { job: false, action: 'switch an rsync task on or off' },
 	// Directory services (user's request 2026-12-17: "a control for joining a directory"; role DIRECTORY_SERVICE_WRITE, which on TrueNAS 27 needs Full Admin). Only an Active Directory
 	// join (`directoryservices.update` with a Kerberos user typed for that request, hostname and domain, nothing else) and a leave (`directoryservices.leave`, the same kind of login).
 	// Never IPA or LDAP, a Kerberos principal, idmap settings, `directoryservices.sync_keytab`, `cache_refresh`, the `kerberos.*` or `idmap.*` methods (directory-writes.ts is the line).
