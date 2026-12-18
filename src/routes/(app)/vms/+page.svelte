@@ -8,6 +8,7 @@
 	import VmDeleteDialog from '#lib/components/VmDeleteDialog.svelte';
 	import IsoFolderDialog from '#lib/components/IsoFolderDialog.svelte';
 	import VmEditDialog from '#lib/components/VmEditDialog.svelte';
+	import VmPreview from '#lib/components/VmPreview.svelte';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -201,6 +202,7 @@
 								<tr class="detail">
 									<td></td>
 									<td colspan={canWrite ? 6 : 5}>
+										<div class="top">
 										<dl>
 											<dt>CPU mode</dt><dd>{vm.cpuMode}{vm.cpuModel ? ` (${vm.cpuModel})` : ''}</dd>
 											<dt>Machine</dt><dd>{vm.machineType ?? 'default'}{vm.secureBoot ? ', secure boot' : ''}{vm.tpm ? ', TPM' : ''}</dd>
@@ -208,6 +210,10 @@
 											<dt>Graceful shutdown</dt><dd>up to {vm.shutdownTimeout} s</dd>
 											{#if vm.pid !== null}<dt>Process</dt><dd class="mono">{vm.pid}{vm.domainState ? ` · ${vm.domainState}` : ''}</dd>{/if}
 										</dl>
+										{#if canWrite && vm.state === 'RUNNING'}
+											<VmPreview vm={{ id: vm.id, name: vm.name }} onopen={() => (consoleOf = { id: vm.id, name: vm.name })} />
+										{/if}
+										</div>
 										{#if vm.devices.length}
 											<table class="inner">
 												<thead><tr><th>Boot order</th><th>Kind</th><th>Attached</th><th>Type</th></tr></thead>
@@ -439,6 +445,12 @@
 	}
 	.detail td {
 		background: var(--surface-2, transparent);
+	}
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem 2rem;
+		align-items: flex-start;
 	}
 	dl {
 		display: grid;

@@ -60,6 +60,14 @@ describe('ConsoleSessions', () => {
 		expect(sessions.size).toBe(0);
 	});
 
+	it('marks a preview session so the audit entries can say so, and a normal one is not marked', async () => {
+		const normal = await open();
+		expect(normal.preview).toBe(false);
+		const shot = await sessions.open({ server: 'primary', actor: lee, vmId: 3, vmName: 'test_vm', host: '127.0.0.1', port, preview: true });
+		expect(shot.preview).toBe(true);
+		expect(events.map((e) => e.info.preview)).toEqual([false, true]);
+	});
+
 	it('belongs to the person who opened it', async () => {
 		const info = await open();
 		expect(() => sessions.attach(info.id, lee)).toThrow(/not open any more/);

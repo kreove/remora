@@ -45,7 +45,12 @@ export interface ConsoleInfo {
 	openedAt: number;
 	/** The display was logged in to with a password Remora keeps. */
 	savedPassword: boolean;
+	/** A short session that only takes one picture of the screen for the Virtual machines page (no keyboard or pointer). */
+	preview: boolean;
 }
+
+/** A preview session is only meant to take one picture, so it never lives long even if the browser forgets to close it. */
+export const PREVIEW_LIFETIME_MS = 60_000;
 
 interface Session extends ConsoleInfo {
 	socket: net.Socket;
@@ -78,7 +83,7 @@ export class ConsoleSessions {
 	}
 
 	/** Connects to the VNC port and holds the connection (paused: nothing is read until the browser attaches). Throws a ConsoleError. */
-	async open(opts: { server: string; actor: Actor; vmId: number; vmName: string; host: string; port: number; password?: string | null }): Promise<ConsoleInfo> {
+	async open(opts: { server: string; actor: Actor; vmId: number; vmName: string; host: string; port: number; password?: string | null; preview?: boolean }): Promise<ConsoleInfo> {
 		if (this.#sessions.size >= MAX_SESSIONS) throw new ConsoleError(`${MAX_SESSIONS} consoles are open already. Close one first.`);
 		const mine = [...this.#sessions.values()].filter((s) => s.actor.id === opts.actor.id).length;
 		if (mine >= MAX_PER_USER) throw new ConsoleError(`You have ${MAX_PER_USER} consoles open already. Close one first.`);
@@ -109,13 +114,13 @@ export class ConsoleSessions {
 			}
 		}
 		const id = randomBytes(24).toString('base64url');
-		const info: ConsoleInfo = { id, server: opts.server, vmId: opts.vmId, vmName: opts.vmName, host: opts.host, port: opts.port, actor: opts.actor, openedAt: Date.now(), savedPassword: saved };
+		const info: ConsoleInfo = { id, server: opts.server, vmId: opts.vmId, vmName: opts.vmName, host: opts.host, port: opts.port, actor: opts.actor, openedAt: Date.now(), savedPassword: saved, preview: opts.preview === true };
 		const session: Session = {
 			...info,
 			socket,
 			attached: false,
 			detachTimer: null,
-			lifeTimer: setTimeout(() => this.close(id, 'time limit'), this.#timing.lifetimeMs),
+			lifeTimer: setTimeout(() => this.close(id, 'time limit'), info.preview ? Math.min(PREVIEW_LIFETIME_MS, this.#timing.lifetimeMs) : this.#timing.lifetimeMs),
 			closed: false,
 			pre: saved ? { skip: 12, stage: 0 } : null,
 			push: null,

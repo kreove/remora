@@ -600,7 +600,10 @@ export function getConsoles(): ConsoleSessions {
 			user: info.actor,
 			method: 'remora.console',
 			action: event === 'open' ? 'open console' : 'close console',
-			target: event === 'open' ? `open the console of virtual machine ${info.vmName}${info.savedPassword ? ' (with its saved password)' : ''}` : `close the console of virtual machine ${info.vmName} (${detail.reason ?? 'closed'}; ${kib(detail.down)} from the display, ${kib(detail.up)} to it)`,
+			target:
+				event === 'open'
+					? `open the console of virtual machine ${info.vmName}${info.preview ? ' for a preview picture (watch only)' : ''}${info.savedPassword ? ' (with its saved password)' : ''}`
+					: `close the console of virtual machine ${info.vmName}${info.preview ? ' (preview picture)' : ''} (${detail.reason ?? 'closed'}; ${kib(detail.down)} from the display, ${kib(detail.up)} to it)`,
 			outcome: 'ok',
 			...(info.server === PRIMARY_ID ? {} : { server: info.server })
 		});
