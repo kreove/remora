@@ -172,9 +172,14 @@
 		overflow: hidden;
 		line-height: 0;
 	}
+	.shot {
+		max-width: 100%;
+	}
+	/* A fixed width, not only a maximum: the button around it sizes itself from the picture's own 720 px and would show black beside it. */
 	.shot img {
 		display: block;
-		max-width: min(360px, 100%);
+		width: 360px;
+		max-width: 100%;
 		height: auto;
 	}
 	.placeholder {
