@@ -124,12 +124,12 @@ describe('poolEditCall: exactly one call, in exactly this shape', () => {
 });
 
 describe('the allowlist', () => {
-	it('lists the pool change methods for writes only; export, expand, import, wipe and the boot pool scrub stay out', () => {
+	it('lists the pool change methods for writes only; export, expand, import and wipe stay out', () => {
 		for (const m of ['pool.update', 'pool.replace', 'pool.attach', 'pool.detach', 'pool.offline', 'pool.online', 'pool.remove']) {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['pool.export', 'pool.expand', 'pool.import_pool', 'pool.import_find', 'boot.scrub', 'boot.replace', 'disk.wipe', 'pool.dataset.delete']) expect(isWriteMethod(m), m).toBe(m === 'pool.dataset.delete');
+		for (const m of ['pool.export', 'pool.expand', 'pool.import_pool', 'pool.import_find', 'boot.replace', 'disk.wipe', 'pool.dataset.delete']) expect(isWriteMethod(m), m).toBe(m === 'pool.dataset.delete');
 	});
 });
 

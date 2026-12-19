@@ -2,7 +2,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import { bootNotes, type BootEnv } from '#lib/boot.ts';
 	import BootDialog from '#lib/components/BootDialog.svelte';
-	import { formatBytes, formatDateTime, formatRelative } from '#lib/format.ts';
+	import { formatBytes, formatDateTime, formatDuration, formatPercent, formatRelative } from '#lib/format.ts';
+	import { leaves, scanText } from '#lib/zfs.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -44,6 +45,34 @@
 		note = e.keep ? `${e.name} is no longer kept: TrueNAS may delete it when an update needs space.` : `${e.name} is kept: TrueNAS will not delete it to make room.`;
 		await refresh();
 	}
+	const pool = $derived(b.pool);
+	const poolDisks = $derived(pool ? leaves(pool.groups.flatMap((g) => g.vdevs)) : []);
+	const used = $derived(pool?.size ? (pool.allocated ?? 0) / pool.size : 0);
+	const poolTone = $derived(!pool ? 'warn' : pool.status !== 'ONLINE' ? 'bad' : !pool.healthy || pool.warning ? 'warn' : 'ok');
+	const scanning = $derived(pool?.scan?.state === 'SCANNING');
+	let scrubAsk = $state(false);
+	let scrubBusy = $state(false);
+
+	// While the scrub runs, keep its progress current.
+	$effect(() => {
+		if (!scanning) return;
+		const timer = setInterval(() => void refresh(), 15_000);
+		return () => clearInterval(timer);
+	});
+
+	async function startScrub(): Promise<void> {
+		scrubBusy = true;
+		note = failure = null;
+		const r = await postJson('/api/boot/scrub', {});
+		scrubBusy = false;
+		scrubAsk = false;
+		if (!r.ok) {
+			failure = r.message;
+			return;
+		}
+		note = 'A scrub of the boot pool was started. It reads the whole pool once; the progress shows here.';
+		await refresh();
+	}
 	const canDelete = (e: BootEnv): boolean => !e.active && !e.activated && !e.keep;
 </script>
 
@@ -64,6 +93,74 @@
 {#if note}<p class="panel note ok" role="status">{note}</p>{/if}
 {#if failure}<p class="panel error" role="alert">{failure}</p>{/if}
 {#each notes as n (n.text)}<p class="panel note {n.level}" role="status">{n.text}</p>{/each}
+
+{#if pool}
+	<section class="panel" aria-label="Boot pool">
+		<div class="head">
+			<h2>Boot pool <span class="mono">{pool.name}</span></h2>
+			<span class="badge {poolTone}">{pool.status}{pool.status === 'ONLINE' && !pool.healthy ? ', not healthy' : ''}</span>
+			{#if scanning}<span class="badge info">scrub {pool.scan?.percentage !== null && pool.scan?.percentage !== undefined ? `${pool.scan.percentage.toFixed(0)}%` : 'running'}</span>{/if}
+			<span class="spacer"></span>
+			<span class="muted num">{formatBytes(pool.allocated)} of {formatBytes(pool.size)} used · {formatBytes(pool.free)} free</span>
+		</div>
+		<div class="bar {used >= 0.9 ? 'bad' : used >= 0.8 ? 'warn' : ''}" role="img" aria-label="{formatPercent(used * 100, 0)} full"><span style:width="{used * 100}%"></span></div>
+		{#if pool.notes.length}
+			<ul class="notes" aria-label="Worth a look">
+				{#each pool.notes as n (n.text)}
+					<li><span class="badge {n.tone}">{n.tone === 'bad' ? 'Problem' : n.tone === 'warn' ? 'Look at' : 'Note'}</span> <span>{n.text}</span></li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="small ok-text">Nothing stands out: healthy, no errors.</p>
+		{/if}
+		<dl>
+			<dt>Last scan</dt>
+			<dd>
+				{scanText(pool.scan)}
+				{#if scanning && pool.scan?.secondsLeft && (pool.scan.percentage ?? 0) >= 1 && pool.scan.secondsLeft < 30 * 86400}· about {formatDuration(pool.scan.secondsLeft)} left{/if}
+				{#if pool.scan?.endedAt}<span class="muted">({formatDateTime(pool.scan.endedAt)}{pool.scan.state === 'FINISHED' && pool.scan.bytesProcessed ? `, ${formatBytes(pool.scan.bytesProcessed)} checked` : ''})</span>{/if}
+			</dd>
+			{#if pool.fragmentation !== null}<dt>Fragmentation</dt><dd>{pool.fragmentation}%</dd>{/if}
+		</dl>
+		{#if scanning && pool.scan?.percentage !== null && pool.scan?.percentage !== undefined}
+			<div class="bar slim" role="img" aria-label="{pool.scan.percentage.toFixed(0)}% scanned"><span style:width="{pool.scan.percentage}%"></span></div>
+		{/if}
+		<div class="wrap">
+			<table>
+				<thead>
+					<tr><th>Disk</th><th>Model</th><th>Type</th><th class="num">Size</th><th class="num">Temp</th><th>State</th><th class="num">Errors (read / write / checksum)</th></tr>
+				</thead>
+				<tbody>
+					{#each poolDisks as d (d.guid || d.name)}
+						{@const bad = d.readErrors + d.writeErrors + d.checksumErrors > 0}
+						<tr>
+							<td class="mono">{d.disk?.name ?? d.device ?? d.name}</td>
+							<td>{d.disk?.model ?? '–'}</td>
+							<td>{d.disk?.type ?? '–'}</td>
+							<td class="num">{formatBytes(d.disk?.size ?? null)}</td>
+							<td class="num">{d.disk?.temperature !== null && d.disk?.temperature !== undefined ? `${d.disk.temperature} °C` : '–'}</td>
+							<td><span class="badge {d.status === 'ONLINE' ? 'ok' : 'bad'}">{d.status}</span></td>
+							<td class="num" class:errtext={bad}>{d.readErrors} / {d.writeErrors} / {d.checksumErrors}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{#if canWrite}
+			{#if scrubAsk}
+				<div class="ask" role="alertdialog" aria-label="Start a scrub of the boot pool">
+					<span>Start a scrub of the boot pool? It reads the whole pool once to check it for errors and can't be stopped from here.</span>
+					<button type="button" onclick={startScrub} disabled={scrubBusy}>{scrubBusy ? 'Starting…' : 'Yes, start it'}</button>
+					<button type="button" onclick={() => (scrubAsk = false)} disabled={scrubBusy}>Cancel</button>
+				</div>
+			{:else}
+				<div class="buttons">
+					<button type="button" onclick={() => (scrubAsk = true)} disabled={scanning || (pool.status !== 'ONLINE' && pool.status !== 'DEGRADED')} title={scanning ? 'A scan is already running.' : ''}>Start scrub…</button>
+				</div>
+			{/if}
+		{/if}
+	</section>
+{/if}
 
 <section class="panel" aria-label="Boot environments">
 	{#if envs.length}
@@ -196,6 +293,93 @@
 	.link:disabled {
 		opacity: 0.45;
 		cursor: default;
+	}
+	.panel + .panel {
+		margin-top: 0.8rem;
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		margin-bottom: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.head h2 {
+		margin: 0;
+		font-size: 1.05rem;
+	}
+	.spacer {
+		flex: 1;
+	}
+	.bar {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--panel-2);
+		overflow: hidden;
+		margin-bottom: 0.7rem;
+	}
+	.bar.slim {
+		height: 4px;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--accent, #38c);
+	}
+	.bar.warn span {
+		background: var(--warn, #b80);
+	}
+	.bar.bad span {
+		background: var(--bad, #c00);
+	}
+	.notes {
+		list-style: none;
+		margin: 0 0 0.7rem;
+		padding: 0;
+		display: grid;
+		gap: 0.3rem;
+		font-size: 0.88rem;
+	}
+	.ok-text {
+		color: var(--ok, #2a7);
+		margin: 0 0 0.7rem;
+	}
+	dl {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 0.3rem 1.2rem;
+		margin: 0 0 0.8rem;
+		font-size: 0.9rem;
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd {
+		margin: 0;
+	}
+	.errtext {
+		color: var(--bad, #c00);
+	}
+	.ask {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+		margin-top: 0.8rem;
+		font-size: 0.9rem;
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		margin-top: 0.8rem;
+	}
+	.badge.warn {
+		color: var(--warn, #b80);
+		border-color: currentColor;
+	}
+	.badge.bad {
+		color: var(--bad, #c00);
+		border-color: currentColor;
 	}
 	.note.warn {
 		border-left: 3px solid var(--warn, #b80);

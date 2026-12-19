@@ -115,7 +115,7 @@ describe('the allowlist', () => {
 		expect(isReadMethod('pool.create')).toBe(false);
 		expect(isReadMethod('disk.details')).toBe(true);
 		expect(isWriteMethod('disk.details')).toBe(false);
-		for (const m of ['pool.export', 'pool.expand', 'pool.import_pool', 'boot.scrub', 'disk.wipe']) {
+		for (const m of ['pool.export', 'pool.expand', 'pool.import_pool', 'disk.wipe']) {
 			expect(isWriteMethod(m), m).toBe(false);
 		}
 	});

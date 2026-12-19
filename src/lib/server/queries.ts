@@ -427,6 +427,11 @@ export function smbShareConnectionsQuery(): Params<'smb.status'> {
 	return ['SHARES'];
 }
 
+/** The boot pool's state: health, space, the last scan and its disks (the answer has the shape of a pool.query row). */
+export function bootStateQuery(): Params<'boot.get_state'> {
+	return [];
+}
+
 /** The boot environments (a handful of rows; sorted in code). */
 export function bootEnvironmentsQuery(): Params<'boot.environment.query'> {
 	return [[], { select: [...BOOT_ENV_FIELDS] }];

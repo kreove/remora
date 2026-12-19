@@ -370,6 +370,10 @@ function makeNotifier(services: Services, state: NotifyState): Notifier {
 			apps: () => hub.snapshot().apps,
 			snapshotTasks: () => hub.snapshot().snapshotTasks,
 			disks: () => hub.diskFacts(),
+			bootPool: async () => {
+				const p = await hub.bootPoolCached();
+				return p ? { name: p.name, status: p.status, healthy: p.healthy && !p.warning } : null;
+			},
 			quotas: () => hub.quotaRows(),
 			backups: () => hub.backupProblems(),
 			network: async () => {

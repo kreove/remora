@@ -149,6 +149,20 @@ export interface ZfsFacts {
 	roots: ReadonlyMap<string, unknown>;
 }
 
+/**
+ * The boot pool, from `boot.get_state` (it has the shape of a `pool.query` row). Not a data pool: its scrub schedule and ZFS feature upgrade are TrueNAS's own business, so those two
+ * notes are left out, and it has no root dataset settings here.
+ */
+export function toBootPool(state: unknown, disks: ReadonlyMap<string, ZfsDisk>, now = Date.now()): ZfsPool | null {
+	if (!state || typeof state !== 'object' || Array.isArray(state)) return null;
+	const [pool] = toZfsPools({ pools: [state], scrubs: [], disks, roots: new Map() }, now);
+	if (!pool) return null;
+	const { notes: _notes, ...rest } = pool;
+	// One disk on a boot pool is how many servers are built, so its missing redundancy is worth saying but not a warning.
+	const notes = poolNotes(rest, now, { scrubSchedule: true, upgrade: true }).map((n) => (n.text.includes('has no redundancy') ? { ...n, tone: 'info' as const } : n));
+	return { ...rest, notes };
+}
+
 export function toZfsPools(facts: ZfsFacts, now = Date.now()): ZfsPool[] {
 	const scrubByPool = new Map<string, ZfsScrubSchedule>();
 	for (const raw of arr(facts.scrubs)) {

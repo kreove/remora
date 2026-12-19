@@ -174,7 +174,7 @@ describe('allowlist', () => {
 			expect(isWriteMethod(`boot.environment.${m}`), m).toBe(true);
 			expect(isReadMethod(`boot.environment.${m}`), m).toBe(false);
 		}
-		for (const m of ['boot.attach', 'boot.detach', 'boot.replace', 'boot.scrub', 'boot.set_scrub_interval', 'boot.update_initramfs', 'boot.environment.create']) {
+		for (const m of ['boot.attach', 'boot.detach', 'boot.replace', 'boot.set_scrub_interval', 'boot.update_initramfs', 'boot.environment.create']) {
 			expect(isWriteMethod(m), m).toBe(false);
 			expect(isReadMethod(m), m).toBe(false);
 		}

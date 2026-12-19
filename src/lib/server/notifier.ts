@@ -90,6 +90,8 @@ export interface Sources {
 	snapshotTasks(): TaskLike[];
 	/** Disks with temperature and error counts; null when they could not be read. */
 	disks(): Promise<DiskFact[] | null>;
+	/** The boot pool's state; null when it could not be read. Optional: a source without it reports nothing about the boot pool. */
+	bootPool?(): Promise<PoolLike | null>;
 	/** Quotas and how full they are; null when they could not be read. */
 	quotas(): Promise<QuotaRow[] | null>;
 	/** What is wrong with replication, cloud sync and rsync tasks; null when they could not be read (never taken for "nothing wrong"). */
@@ -117,6 +119,8 @@ export interface ConditionInput {
 	snapshotTasks?: TaskLike[];
 	network?: NetworkLike | null;
 	disks?: DiskFact[] | null;
+	/** The boot pool's name, state and health (not part of `pools`); null when it could not be read. */
+	bootPool?: PoolLike | null;
 	quotas?: QuotaRow[] | null;
 	backups?: BackupProblem[] | null;
 	secretExpiresAt?: number | null;
@@ -141,6 +145,15 @@ export function conditionsOf(config: NotifyConfig, input: ConditionInput, expect
 			} else if (p.healthy === false) {
 				out.push({ key: `health:${name}`, kind: 'health', level: 'warn', title: `Pool ${name} is not healthy`, text: `TrueNAS reports pool ${name} as not healthy although it is online. Check the ZFS page.` });
 			}
+		}
+	}
+	if (config.events.health && input.bootPool) {
+		const name = typeof input.bootPool.name === 'string' ? input.bootPool.name : 'boot-pool';
+		const status = typeof input.bootPool.status === 'string' ? input.bootPool.status : '';
+		if (status && status !== 'ONLINE') {
+			out.push({ key: 'health:boot-pool', kind: 'health', level: PROBLEM_STATUS.has(status) ? 'bad' : 'warn', title: `Boot pool ${name} is ${status.toLowerCase()}`, text: `TrueNAS reports the boot pool ${name} as ${status}. Check the Boot environments page and TrueNAS for which disk is affected: the server may not start again if its boot disk fails.` });
+		} else if (input.bootPool.healthy === false) {
+			out.push({ key: 'health:boot-pool', kind: 'health', level: 'warn', title: `Boot pool ${name} is not healthy`, text: `TrueNAS reports the boot pool ${name} as not healthy although it is online. Check the Boot environments page.` });
 		}
 	}
 	if (config.events.alerts) {
@@ -379,13 +392,15 @@ export class Notifier {
 		}
 		let disks: DiskFact[] | null = null;
 		if (config.events.disks) disks = await sources.disks().catch(() => null);
+		let bootPool: PoolLike | null = null;
+		if (config.events.health && sources.bootPool) bootPool = await sources.bootPool().catch(() => null);
 		let quotas: QuotaRow[] | null = null;
 		if (config.events.quotas) quotas = await sources.quotas().catch(() => null);
 		let backups: BackupProblem[] | null = null;
 		if (config.events.backups) backups = await sources.backups().catch(() => null);
 		const current = conditionsOf(
 			config,
-			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, disks, quotas, backups, secretExpiresAt: sources.secretExpiresAt(), now },
+			{ pools: sources.pools(), alerts: sources.alerts(), services, forecasts: sources.forecasts(), apps: sources.apps(), snapshotTasks: sources.snapshotTasks(), network, disks, bootPool, quotas, backups, secretExpiresAt: sources.secretExpiresAt(), now },
 			this.#expected,
 			new Map(Object.entries(store.active).map(([k, v]) => [k, v.level] as const))
 		);
@@ -408,7 +423,7 @@ export class Notifier {
 		const keep: Record<string, ActiveCondition> = {};
 		for (const [key, v] of Object.entries(active)) if (enabledKey(key)) keep[key] = v;
 		// services could not be read: leave their conditions as they are
-		const unknown = (key: string) => (key.startsWith('service:') && services === null) || (key.startsWith('disk:') && disks === null) || (key.startsWith('quota:') && quotas === null) || (key.startsWith('backup:') && backups === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
+		const unknown = (key: string) => (key.startsWith('service:') && services === null) || (key === 'health:boot-pool' && !!sources.bootPool && bootPool === null) || (key.startsWith('disk:') && disks === null) || (key.startsWith('quota:') && quotas === null) || (key.startsWith('backup:') && backups === null) || ((key.startsWith('net:') || (key.startsWith('cert:') && key !== 'cert:entra')) && network === null);
 
 		const news: Condition[] = [];
 		const worse: Condition[] = [];

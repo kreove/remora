@@ -120,6 +120,7 @@ import {
 	usersQuery,
 	zfsPoolsQuery,
 	bootEnvironmentsQuery,
+	bootStateQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -162,6 +163,7 @@ import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { toUpgradeTarget, type UpgradeTarget } from './pool-upgrade.ts';
 import { toDirectory } from './directory.ts';
 import { toBootEnvironments } from './boot.ts';
+
 import type { BootEnv, BootResponse } from '../boot.ts';
 import { suggestHostname, type DirectoryInfo, type DirectoryResponse } from '../directory.ts';
 import { SpaceHistory } from './space-history.ts';
@@ -175,7 +177,7 @@ import type { PathFacts } from './catalog-writes.ts';
 import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
-import { toDisks, toZfsPools } from './zfs.ts';
+import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
 import { toQuotaRows } from './quotas.ts';
 import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
 import { leaves } from '../zfs.ts';
@@ -184,7 +186,7 @@ import { describeQuota, errorText, quotaLevel, tempLevel, type DiskFact, type Qu
 import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
 import type { Group, Range, ReportResponse } from '../reporting.ts';
 import type { ZfsDisk } from '../zfs.ts';
-import type { ZfsResponse } from '../zfs.ts';
+import type { ZfsPool, ZfsResponse } from '../zfs.ts';
 import { isDatasetName, toSnapshotRows } from './snapshots.ts';
 import { rpc, type RpcClient } from './truenas/client.ts';
 import type { CollectionUpdate } from './truenas/connection.ts';
@@ -268,6 +270,7 @@ export class Hub {
 	#realtime: RealtimeSample[] = [];
 	#datasetsVersion = 0;
 	#networkCache: { at: number; value: NetworkResponse } | null = null;
+	#bootPoolCache: { at: number; value: ZfsPool | null } | null = null;
 	#diskCache: { at: number; value: DiskFact[] | null } | null = null;
 	#glanceCache: { at: number; value: Glance } | null = null;
 	#quotaCache: { at: number; value: QuotaRow[] } | null = null;
@@ -663,10 +666,11 @@ export class Hub {
 	async diskFacts(maxAgeMs = 300_000): Promise<DiskFact[] | null> {
 		const now = Date.now();
 		if (this.#diskCache && now - this.#diskCache.at < maxAgeMs) return this.#diskCache.value;
-		const zfs = await this.zfs();
-		const value: DiskFact[] | null = zfs.problems.length
+		const [zfs, boot] = await Promise.all([this.zfs(), this.bootPoolCached()]);
+		// the boot pool's disks count too; a boot pool that could not be read makes the whole answer unknown, never "fine"
+		const value: DiskFact[] | null = zfs.problems.length || !boot
 			? null
-			: zfs.pools.flatMap((p) =>
+			: [...zfs.pools, boot].flatMap((p) =>
 					leaves(p.groups.flatMap((g) => g.vdevs)).map((v) => ({
 						pool: p.name,
 						name: v.disk?.name ?? v.device ?? v.name,
@@ -1131,10 +1135,37 @@ export class Hub {
 		}
 	}
 
-	/** The Boot environments page. */
+	/**
+	 * The boot pool: health, space, last scan and its disks (with model and temperature), read fresh. Null when TrueNAS could not answer, so it is never taken for "fine".
+	 * The disks are a courtesy: without them the pool still shows, with device names only.
+	 */
+	async bootPool(): Promise<ZfsPool | null> {
+		try {
+			const client = this.#requireClient();
+			const state = await rpc(client, 'boot.get_state', bootStateQuery());
+			const [rows, temps] = await Promise.all([rpc(client, 'disk.query', disksQuery()).catch(() => null), rpc(client, 'disk.temperatures', []).catch(() => null)]);
+			return toBootPool(state, toDisks(rows, temps));
+		} catch {
+			return null;
+		}
+	}
+
+	/** The boot pool, but at most once a minute: for the notifier, which asks every minute. */
+	async bootPoolCached(maxAgeMs = 55_000): Promise<ZfsPool | null> {
+		const now = Date.now();
+		if (this.#bootPoolCache && now - this.#bootPoolCache.at < maxAgeMs) return this.#bootPoolCache.value;
+		const value = await this.bootPool();
+		this.#bootPoolCache = { at: now, value };
+		return value;
+	}
+
+	/** The Boot environments page: the boot pool and the environments, each read on its own so one failing does not hide the other. */
 	async boot(): Promise<BootResponse> {
-		const environments = await this.bootEnvironments();
-		return { environments: environments ?? [], problems: environments ? [] : ['The boot environments could not be read.'], readAt: Date.now() };
+		const [pool, environments] = await Promise.all([this.bootPool(), this.bootEnvironments()]);
+		const problems: string[] = [];
+		if (!pool) problems.push('The boot pool could not be read.');
+		if (!environments) problems.push('The boot environments could not be read.');
+		return { pool, environments: environments ?? [], problems, readAt: Date.now() };
 	}
 
 	/** The Directory services page: the state, plus a host name to offer in the join form. */

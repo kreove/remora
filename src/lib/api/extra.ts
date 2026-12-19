@@ -231,6 +231,7 @@ export interface ExtraMethods {
 		result: number;
 	};
 	// Boot environments: one object parameter each (the 27 docs show no positional ones); none is a job.
+	'boot.scrub': { params: []; result: number };
 	'boot.environment.keep': { params: [{ id: string; value: boolean }]; result: unknown };
 	'boot.environment.activate': { params: [{ id: string }]; result: unknown };
 	'boot.environment.destroy': { params: [{ id: string }]; result: null };

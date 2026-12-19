@@ -57,6 +57,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'docker.status',
 	// the Boot environments page: the environments TrueNAS keeps on the boot pool (name, dataset, which runs now and which boots next, created, size, keep flag); nothing secret
 	'boot.environment.query',
+	// ... and the boot pool itself (health, space, last scan, its disks): boot.get_state (role READONLY_ADMIN)
+	'boot.get_state',
 	// the Directory services page: whether TrueNAS is bound to a directory and in what state, and the settings of the binding (the answer also carries the bind credential, which
 	// directory.ts never passes on: `toDirectory` picks fields, a test checks no password can come out)
 	'directoryservices.status',
@@ -419,6 +421,9 @@ const WRITES = {
 	'boot.environment.activate': { job: false, action: 'choose the boot environment for the next boot' },
 	'boot.environment.destroy': { job: false, action: 'delete a boot environment' },
 	'boot.environment.clone': { job: false, action: 'clone a boot environment' },
+	// Starting a scrub of the boot pool (user's request 2026-12-19: "build the boot pool health section"; same BOOT_ENV_WRITE role): boot.scrub takes no parameters and is a job. TrueNAS has no
+	// boot-pool method to stop one, and pool.scrub.scrub is never sent for it.
+	'boot.scrub': { job: true, action: 'start a scrub of the boot pool' },
 	// Directory services (user's request 2026-12-17: "a control for joining a directory"; role DIRECTORY_SERVICE_WRITE, which on TrueNAS 27 needs Full Admin). Only an Active Directory
 	// join (`directoryservices.update` with a Kerberos user typed for that request, hostname and domain, nothing else) and a leave (`directoryservices.leave`, the same kind of login).
 	// Never IPA or LDAP, a Kerberos principal, idmap settings, `directoryservices.sync_keytab`, `cache_refresh`, the `kerberos.*` or `idmap.*` methods (directory-writes.ts is the line).

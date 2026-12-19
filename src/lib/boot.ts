@@ -2,6 +2,8 @@
  * Boot environments (TrueNAS keeps one per update, so a bad update can be undone by booting the old one). Types and the pure rules the page and the
  * server share. Nothing here is secret.
  */
+import type { ZfsPool } from './zfs.ts';
+
 export interface BootEnv {
 	/** TrueNAS's id: the environment's name. */
 	name: string;
@@ -21,6 +23,8 @@ export interface BootEnv {
 }
 
 export interface BootResponse {
+	/** The boot pool's health, space, last scan and disks; null when TrueNAS could not say. */
+	pool: ZfsPool | null;
 	environments: BootEnv[];
 	problems: string[];
 	readAt: number;

@@ -183,7 +183,7 @@ export function leaves(vdevs: readonly ZfsVdev[]): ZfsVdev[] {
 const SCRUB_LATE_GRACE_DAYS = 14;
 
 /** What deserves a look on a pool. Facts only. */
-export function poolNotes(pool: Omit<ZfsPool, 'notes'>, now = Date.now()): ZfsNote[] {
+export function poolNotes(pool: Omit<ZfsPool, 'notes'>, now = Date.now(), skip: { scrubSchedule?: boolean; upgrade?: boolean } = {}): ZfsNote[] {
 	const notes: ZfsNote[] = [];
 	if (pool.status !== 'ONLINE') notes.push({ tone: 'bad', text: `The pool is ${pool.status}${pool.statusDetail ? `: ${pool.statusDetail}` : '.'}` });
 	else if (!pool.healthy || pool.warning) notes.push({ tone: 'warn', text: pool.statusDetail ?? 'TrueNAS reports a warning on this pool.' });
@@ -202,14 +202,16 @@ export function poolNotes(pool: Omit<ZfsPool, 'notes'>, now = Date.now()): ZfsNo
 	const scan = pool.scan;
 	if (scan?.state === 'SCANNING') notes.push({ tone: 'info', text: `${scanText(scan, now)}.` });
 	else if (scan && scan.errors > 0) notes.push({ tone: 'bad', text: `The last ${scan.kind.toLowerCase()} found ${scan.errors} error${scan.errors === 1 ? '' : 's'}.` });
-	if (!pool.scrub) notes.push({ tone: 'warn', text: 'No scrub is scheduled for this pool.' });
+	if (skip.scrubSchedule) {
+		// the pool's schedule is not known here (the boot pool): only how long ago the last scrub was could say anything, and that is not judged
+	} else if (!pool.scrub) notes.push({ tone: 'warn', text: 'No scrub is scheduled for this pool.' });
 	else if (!pool.scrub.enabled) notes.push({ tone: 'warn', text: 'The scrub schedule is switched off.' });
 	else if (scan && scan.kind === 'SCRUB' && scan.state !== 'SCANNING' && scan.endedAt) {
 		const days = (now - scan.endedAt) / 86_400_000;
 		if (days > pool.scrub.thresholdDays + SCRUB_LATE_GRACE_DAYS) notes.push({ tone: 'warn', text: `The last scrub finished ${Math.round(days)} days ago.` });
 	}
 
-	if (pool.upgraded === false) notes.push({ tone: 'info', text: 'Newer ZFS feature flags are available for this pool. Upgrading is one way: an older TrueNAS can no longer import the pool.' });
+	if (pool.upgraded === false && !skip.upgrade) notes.push({ tone: 'info', text: 'Newer ZFS feature flags are available for this pool. Upgrading is one way: an older TrueNAS can no longer import the pool.' });
 	if (pool.settings.find((s) => s.key === 'sync')?.value.toUpperCase() === 'DISABLED') {
 		notes.push({ tone: 'warn', text: 'Sync writes are disabled on the pool: recent writes can be lost if the power fails. Datasets inherit this unless they set their own.' });
 	}
