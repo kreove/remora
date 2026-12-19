@@ -84,6 +84,7 @@ describe('parsePullInput', () => {
 		expect(() => parsePullInput(body({ namingSchema: 3 }))).toThrow(/naming schema/);
 		expect(() => parsePullInput(body({ recursive: 'yes' }))).toThrow(/true or false/);
 		expect(() => parsePullInput(body({ admin: { username: 'root' } }))).toThrow(/password/);
+		expect(parsePullInput(body({ admin: null })).admin).toBeNull();
 	});
 	it('falls back to the usual schema for an empty one and leaves the certificate tick off when missing', () => {
 		expect(parsePullInput(body({ namingSchema: '  ' })).namingSchema).toBe(SCHEMA);

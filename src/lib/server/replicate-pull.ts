@@ -15,7 +15,7 @@
 import { isDatasetName } from './snapshots.ts';
 import { InputError } from './shares.ts';
 import { asObject, Blocked, bool } from './user-writes.ts';
-import { parseAdminLogin } from './power.ts';
+import { parseOptionalAdminLogin } from './power.ts';
 import type { AdminLogin } from './truenas/bootstrap-session.ts';
 import type { Actor, Writer } from './writer.ts';
 import { ensureSshConnection, ReplicateStepFailed, rhythmSchedule } from './replicate.ts';
@@ -40,7 +40,8 @@ export interface PullInput {
 	acceptUnverifiedCertificate: boolean;
 	/** The new local dataset's name, typed again. */
 	confirm: string;
-	admin: AdminLogin;
+	/** Null when none was given: only needed when the SSH connection does not exist yet. */
+	admin: AdminLogin | null;
 }
 
 const KEYS = ['source', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'namingSchema', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin'] as const;
@@ -68,7 +69,7 @@ export function parsePullInput(raw: unknown): PullInput {
 		runNow: bool(b.runNow, 'Run now'),
 		acceptUnverifiedCertificate: b.acceptUnverifiedCertificate === undefined ? false : bool(b.acceptUnverifiedCertificate, 'The certificate tick'),
 		confirm: typeof b.confirm === 'string' ? b.confirm.trim() : '',
-		admin: parseAdminLogin(b.admin)
+		admin: parseOptionalAdminLogin(b.admin)
 	};
 }
 

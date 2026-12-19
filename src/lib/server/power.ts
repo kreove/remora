@@ -48,6 +48,12 @@ export function parseAdminLogin(raw: unknown): AdminLogin {
 	return { username, password, ...(otp ? { otp } : {}) };
 }
 
+/** The login where it may be left out (a replication whose SSH connection already exists never sends it): absent is null, anything given is parsed strictly. */
+export function parseOptionalAdminLogin(raw: unknown): AdminLogin | null {
+	if (raw === undefined || raw === null) return null;
+	return parseAdminLogin(raw);
+}
+
 /** Strict: only these keys, and only these two actions. */
 export function parsePowerInput(raw: unknown): PowerInput {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('The request body must be a JSON object.');

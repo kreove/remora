@@ -16,7 +16,7 @@ import { InputError } from './shares.ts';
 import { createTask, planCreateTask } from './snapshot-task-writes.ts';
 import { createSnapshot } from './snapshot-writes.ts';
 import { asObject, Blocked, bool } from './user-writes.ts';
-import { parseAdminLogin } from './power.ts';
+import { parseOptionalAdminLogin } from './power.ts';
 import type { AdminLogin } from './truenas/bootstrap-session.ts';
 import type { Actor, Writer } from './writer.ts';
 import type { SnapshotTask } from '../live.ts';
@@ -51,7 +51,8 @@ export interface ReplicateInput {
 	acceptUnverifiedCertificate: boolean;
 	/** The target dataset's name, typed again. */
 	confirm: string;
-	admin: AdminLogin;
+	/** Null when none was given: only needed when the SSH connection does not exist yet. */
+	admin: AdminLogin | null;
 }
 
 const KEYS = ['target', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin'] as const;
@@ -77,7 +78,7 @@ export function parseReplicateInput(raw: unknown): ReplicateInput {
 		runNow: bool(b.runNow, 'Run now'),
 		acceptUnverifiedCertificate: b.acceptUnverifiedCertificate === undefined ? false : bool(b.acceptUnverifiedCertificate, 'The certificate tick'),
 		confirm: typeof b.confirm === 'string' ? b.confirm.trim() : '',
-		admin: parseAdminLogin(b.admin)
+		admin: parseOptionalAdminLogin(b.admin)
 	};
 }
 
@@ -180,7 +181,7 @@ export interface ConnectionContext {
  * An existing connection Remora made for that server is reused and then no login is sent; otherwise TrueNAS sets it up semi-automatically with the administrator's login
  * on the other server (sent once, scrubbed from errors, never kept).
  */
-export async function ensureSshConnection(c: ConnectionContext, admin: AdminLogin): Promise<{ id: number; created: boolean }> {
+export async function ensureSshConnection(c: ConnectionContext, admin: AdminLogin | null): Promise<{ id: number; created: boolean }> {
 	const where = `${c.remote.id}${c.remote.hostname ? ` (${c.remote.hostname})` : ''}`;
 	const name = connectionName(c.remote.id);
 	const existing = await c.connections();
@@ -190,6 +191,7 @@ export async function ensureSshConnection(c: ConnectionContext, admin: AdminLogi
 		if (have.host && hostOnly(c.remote.address.host) !== have.host) throw new Blocked(`The SSH connection ${name} on this server goes to ${have.host}, not to ${hostOnly(c.remote.address.host)}. Delete or rename it in TrueNAS first.`);
 		return { id: have.id, created: false };
 	}
+	if (!admin) throw new Blocked(`There is no SSH connection ${name} yet, so TrueNAS needs an administrator's user name and password for ${c.remote.hostname ?? c.remote.id} to set one up.`);
 	if (c.remote.address.fingerprint) {
 		const seen = await c.presentedFingerprint(c.remote.address.host);
 		if (!seen || norm(seen) !== norm(c.remote.address.fingerprint)) throw new Blocked('That server presents a different certificate from the one Remora saved for it, so the administrator login was not sent.');

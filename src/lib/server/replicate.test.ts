@@ -40,6 +40,12 @@ describe('parseReplicateInput', () => {
 		expect(() => parseReplicateInput(body({ admin: { username: 'root' } }))).toThrow(/password/);
 		expect(() => parseReplicateInput(body({ admin: { ...admin, extra: 1 } }))).toThrow(/Not accepted here: extra/);
 	});
+	it('the administrator login may be left out (null) but, when given, is parsed strictly', () => {
+		const { admin: _omit, ...rest } = body();
+		expect(parseReplicateInput(rest).admin).toBeNull();
+		expect(parseReplicateInput(body({ admin: null })).admin).toBeNull();
+		expect(parseReplicateInput(body()).admin).toEqual(admin);
+	});
 	it('does not treat the certificate tick as set when it is missing', () => {
 		const { acceptUnverifiedCertificate: _omit, ...rest } = body();
 		expect(parseReplicateInput(rest).acceptUnverifiedCertificate).toBe(false);
@@ -207,6 +213,21 @@ describe('against a fake TrueNAS', () => {
 		// a reused task's own naming schema is not guessed at: no snapshot of ours, but the run goes ahead
 		expect(calls('pool.snapshot.create')).toHaveLength(0);
 		expect(calls('replication.run')).toHaveLength(1);
+	});
+
+	it('reuses an existing connection with no login at all', async () => {
+		connections = [{ id: 3, name: 'remora-to-file02', host: 'file02.ad.doman.dk' }];
+		const r = await runReplicate(ctx, { ...input(), admin: null });
+		expect(r).toMatchObject({ connection: { id: 3, created: false } });
+		expect(logins).toBe(0);
+		expect(calls('keychaincredential.setup_ssh_connection')).toHaveLength(0);
+	});
+
+	it('asks for the login, before sending anything, when the connection has to be made', async () => {
+		connections = [];
+		await expect(runReplicate(ctx, { ...input(), admin: null })).rejects.toThrow(/needs an administrator's user name and password/);
+		expect(logins).toBe(0);
+		expect(server.calls.filter((c) => c.method.startsWith('keychain') || c.method.startsWith('replication.') || c.method.startsWith('pool.'))).toHaveLength(0);
 	});
 
 	it('refuses a connection of that name that goes somewhere else', async () => {

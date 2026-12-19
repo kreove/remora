@@ -62,7 +62,7 @@
 		if (schemaProblem) return schemaProblem;
 		if (!targetDataset.trim()) return 'Give the new dataset to pull into on this server.';
 		if (targetProblem) return targetProblem;
-		if (!username.trim() || !password) return `Type an administrator's name and password for ${chosen.hostname ?? chosen.name}.`;
+		if (password && !username.trim()) return `Type the administrator's user name too.`;
 		if (chosen.pinned && !acceptCert) return 'Tick the box about the certificate.';
 		if (typed !== targetDataset.trim()) return `type ${targetDataset.trim()} to confirm`;
 		return null;
@@ -120,7 +120,7 @@
 			runNow,
 			...(chosen?.pinned ? { acceptUnverifiedCertificate: acceptCert } : {}),
 			confirm: typed,
-			admin: { username: username.trim(), password, ...(otp.trim() ? { otp: otp.trim() } : {}) }
+			...(password ? { admin: { username: username.trim(), password, ...(otp.trim() ? { otp: otp.trim() } : {}) } } : {})
 		});
 		busy = false;
 		// The login is not kept past the request, here either.
@@ -192,7 +192,7 @@
 
 			<fieldset>
 				<legend>An administrator of {chosen?.hostname ?? chosen?.name ?? 'the other server'}</legend>
-				<p class="muted small">Used once, to let this server's TrueNAS install its SSH key there. Remora does not keep it, log it or write it in the audit log. It is asked for each time but not sent when the SSH connection already exists (a push to that server makes the same one).</p>
+				<p class="muted small">Used once, to let this server's TrueNAS install its SSH key there. Remora does not keep it, log it or write it in the audit log. Leave it empty if the SSH connection to that server already exists (a push to that server makes the same one); Remora says so if it does not.</p>
 				<label><span>User name</span><input type="text" bind:value={username} autocomplete="off" spellcheck="false" /></label>
 				<label><span>Password</span><input type="password" bind:value={password} autocomplete="new-password" /></label>
 				<label><span>One-time code <span class="muted">(only if it has two-factor)</span></span><input type="text" bind:value={otp} inputmode="numeric" autocomplete="off" /></label>
