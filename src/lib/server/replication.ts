@@ -12,11 +12,18 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ?
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const strings = (v: unknown): string[] => arr(v).filter((x): x is string => typeof x === 'string');
 
+/**
+ * The job that is running for a task now, or null. **TrueNAS keeps the task's last job in `job` after it finished** (state SUCCESS, FAILED or ABORTED), so only a job that is
+ * still RUNNING or WAITING counts: treating a finished one as running disabled Edit, Delete, Run now, Restore and the rest for good after the first run (found 2026-12-19,
+ * when Restore stayed off right after a successful run). A job with no state is taken as running, the careful way round. How the last run ended is the task's own `state`.
+ */
 export function toRun(raw: unknown): ReplicationRun | null {
 	const j = obj(raw);
 	if (!Object.keys(j).length) return null;
+	const state = text(j.state) ?? 'RUNNING';
+	if (state !== 'RUNNING' && state !== 'WAITING') return null;
 	const progress = obj(j.progress);
-	return { state: text(j.state) ?? 'RUNNING', percent: num(progress.percent), description: text(progress.description), startedAt: toEpochMs(j.time_started) };
+	return { state, percent: num(progress.percent), description: text(progress.description), startedAt: toEpochMs(j.time_started) };
 }
 
 export function toTask(raw: unknown): ReplicationTask | null {

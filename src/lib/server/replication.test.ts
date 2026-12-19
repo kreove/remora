@@ -62,6 +62,13 @@ describe('toTask', () => {
 		expect(toTask({ id: 1 })).toBeNull();
 		expect(toTask(null)).toBeNull();
 	});
+	it('counts only a job that is still running or waiting: TrueNAS keeps the last job after it finished', () => {
+		for (const state of ['RUNNING', 'WAITING']) expect(toTask({ ...raw, job: { id: 1, state } })!.run).toMatchObject({ state });
+		for (const state of ['SUCCESS', 'FAILED', 'ABORTED']) expect(toTask({ ...raw, job: { id: 1, state, progress: { percent: 100 } } })!.run, state).toBeNull();
+		// a job with no state at all is taken as running, the careful way round
+		expect(toTask({ ...raw, job: { id: 1 } })!.run).toMatchObject({ state: 'RUNNING' });
+	});
+
 	it('has no run when there is no job', () => {
 		expect(toTask({ ...raw, job: null })!.run).toBeNull();
 	});
