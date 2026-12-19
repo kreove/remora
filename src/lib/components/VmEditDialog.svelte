@@ -17,6 +17,7 @@
 		type VmEditState,
 		type VmGeneral
 	} from '#lib/vm-edit.ts';
+	import { DEFAULT_USB_CONTROLLER, pciProblem, pciWarnings, USB_CONTROLLERS, usbProblem } from '#lib/vm-passthrough.ts';
 	import { joinVolumeSize, ZVOL_UNITS, zvolFitProblem, type ZvolUnit } from '#lib/zvol.ts';
 	import type { DatasetDetail } from '#lib/datasets.ts';
 
@@ -94,7 +95,7 @@
 	}
 
 	// --- devices ---
-	type Panel = { kind: 'edit'; id: number } | { kind: 'remove'; id: number } | { kind: 'add'; what: 'DISK' | 'NIC' | 'CDROM' | 'DISPLAY' } | null;
+	type Panel = { kind: 'edit'; id: number } | { kind: 'remove'; id: number } | { kind: 'add'; what: 'DISK' | 'NIC' | 'CDROM' | 'DISPLAY' | 'PCI' | 'USB' } | null;
 	let panel = $state<Panel>(null);
 	const stopped = $derived(st?.state === 'STOPPED');
 
@@ -116,7 +117,11 @@
 		bus: 'VIRTIO' as 'VIRTIO' | 'AHCI',
 		confirm: '',
 		deleteVolume: false,
-		volumeTyped: ''
+		volumeTyped: '',
+		pciId: '',
+		pciAccept: false,
+		usbId: '',
+		usbController: DEFAULT_USB_CONTROLLER as string
 	});
 	let parents = $state<string[]>([]);
 	let parentFree = $state<number | null>(null);
@@ -132,8 +137,8 @@
 			if (!d) return;
 			f = { ...f, ...base, attach: d.attach ?? st.nics?.[0] ?? '', nicType: d.nicType ?? 'VIRTIO', path: d.path ?? '', dType: d.display?.type ?? 'VNC', resolution: d.display?.resolution ?? '1024x768', bind: d.display?.bind ?? '0.0.0.0', port: d.display?.port === null || d.display?.port === undefined ? '' : String(d.display.port), web: d.display?.web ?? false };
 		} else if (p.kind === 'add') {
-			f = { ...f, ...base, attach: st.nics?.[0] ?? '', nicType: 'VIRTIO', path: '', dType: 'VNC', resolution: '1024x768', bind: st.binds?.includes('0.0.0.0') ? '0.0.0.0' : (st.binds?.[0] ?? '0.0.0.0'), port: '', web: false, passwordMode: (st.consolePassword === 'unavailable' ? 'set' : 'generate') as 'generate' | 'set', parent: '', volName: `${st.general.name}_disk${st.devices.filter((x) => x.kind === 'DISK').length + 1}`, amount: '20', unit: 'GiB', bus: 'VIRTIO' };
-			if (p.what === 'DISK' && !parents.length) void loadParents();
+			f = { ...f, ...base, attach: st.nics?.[0] ?? '', nicType: 'VIRTIO', path: '', dType: 'VNC', resolution: '1024x768', bind: st.binds?.includes('0.0.0.0') ? '0.0.0.0' : (st.binds?.[0] ?? '0.0.0.0'), port: '', web: false, passwordMode: (st.consolePassword === 'unavailable' ? 'set' : 'generate') as 'generate' | 'set', parent: '', volName: `${st.general.name}_disk${st.devices.filter((x) => x.kind === 'DISK').length + 1}`, amount: '20', unit: 'GiB', bus: 'VIRTIO', pciId: pciOffered[0]?.id ?? '', pciAccept: false, usbId: usbOffered[0]?.id ?? '', usbController: DEFAULT_USB_CONTROLLER };
+				if (p.what === 'DISK' && !parents.length) void loadParents();
 		} else {
 			f = { ...f, ...base };
 		}
@@ -162,6 +167,14 @@
 			.catch(() => {});
 	});
 
+	// What the host offers for passthrough: only a device TrueNAS lists, says is usable, and this machine does not hold already. The rest are counted, not offered.
+	const pt = $derived(st?.passthrough ?? { iommu: null, pci: null, usb: null, controllers: null });
+	const holdsPci = (id: string): boolean => !!st?.devices.some((d) => d.kind === 'PCI' && d.pci?.device === id);
+	const pciOffered = $derived((pt.pci ?? []).filter((c) => !pciProblem(c, pt.iommu, pt.pci ?? []) && !holdsPci(c.id)));
+	const usbOffered = $derived((pt.usb ?? []).filter((c) => !usbProblem(c, DEFAULT_USB_CONTROLLER, pt.controllers) && !st?.devices.some((d) => d.kind === 'USB' && d.usb?.vendorId === c.vendorId && d.usb?.productId === c.productId)));
+	const pciChosen = $derived(pt.pci?.find((c) => c.id === f.pciId));
+	const usbChoices = $derived((pt.controllers ?? [...USB_CONTROLLERS]).filter((c) => (USB_CONTROLLERS as readonly string[]).includes(c)));
+
 	const portNum = $derived(f.port.trim() === '' ? null : num(f.port));
 	const diskBytes = $derived(joinVolumeSize(f.amount, f.unit));
 	const label = (d: EditDevice): string => {
@@ -174,6 +187,14 @@
 				return `Disk (${d.diskBus ?? '?'}): ${d.zvol ?? d.path ?? '?'}`;
 			case 'DISPLAY':
 				return `Display (${d.display?.type}) ${d.display?.resolution}, listening on ${d.display?.bind}${d.display?.port ? `:${d.display.port}` : ''}${d.display?.passwordSet ? ', password set' : ', no password'}`;
+			case 'PCI': {
+				const c = pt.pci?.find((x) => x.id === d.pci?.device);
+				return `PCI device: ${c?.description ?? d.pci?.device ?? '?'}`;
+			}
+			case 'USB': {
+				const c = pt.usb?.find((x) => x.vendorId === d.usb?.vendorId && x.productId === d.usb?.productId);
+				return `USB device: ${c?.description ?? `${d.usb?.vendorId ?? '?'}:${d.usb?.productId ?? '?'}`}${d.usb?.controller ? ` (on a ${d.usb.controller} controller)` : ''}`;
+			}
 			default:
 				return 'Another kind of device (change it in TrueNAS)';
 		}
@@ -198,8 +219,21 @@
 			if (st.binds && !st.binds.includes(f.bind.trim())) return `${f.bind.trim()} is not one of the addresses TrueNAS offers.`;
 			return null;
 		}
-		if (kind === 'DISK' && p.kind === 'add') {
-			if (!f.parent.trim()) return 'Say which dataset the disk goes in.';
+			if (kind === 'PCI') {
+				if (!pciChosen) return pt.pci === null ? 'The PCI devices TrueNAS offers could not be read.' : 'Pick a PCI device.';
+				const bad = pciProblem(pciChosen, pt.iommu, pt.pci ?? []);
+				if (bad) return bad;
+				if (f.confirm !== st.general.name) return `Type ${st.general.name} to give it a PCI device.`;
+				if (!f.pciAccept) return 'Tick the box to say you know the host loses this device while the machine runs.';
+				return null;
+			}
+			if (kind === 'USB') {
+				const c = pt.usb?.find((x) => x.id === f.usbId);
+				if (!c) return pt.usb === null ? 'The USB devices TrueNAS offers could not be read.' : 'Pick a USB device.';
+				return usbProblem(c, f.usbController, pt.controllers);
+			}
+			if (kind === 'DISK' && p.kind === 'add') {
+				if (!f.parent.trim()) return 'Say which dataset the disk goes in.';
 			if (parents.length && !parents.includes(f.parent.trim())) return `${f.parent.trim()} is not a dataset on this server.`;
 			if (!f.volName.trim()) return 'Give the volume a name.';
 			if (typeof diskBytes !== 'number') return 'Give the disk size, a number like 20.';
@@ -300,6 +334,8 @@
 		if (p.what === 'DISK') device = { kind: 'DISK', parent: f.parent.trim(), name: f.volName.trim(), size: diskBytes, bus: f.bus };
 		else if (p.what === 'NIC') device = { kind: 'NIC', attach: f.attach, type: f.nicType };
 		else if (p.what === 'CDROM') device = { kind: 'CDROM', path: f.path.trim() };
+		else if (p.what === 'PCI') device = { kind: 'PCI', device: f.pciId, confirm: f.confirm, accept: f.pciAccept };
+		else if (p.what === 'USB') device = { kind: 'USB', device: f.usbId, controller: f.usbController };
 		else device = { kind: 'DISPLAY', type: f.dType, resolution: f.resolution, bind: f.bind.trim(), port: portNum, web: f.web, ...(f.passwordMode === 'generate' ? { generatePassword: true } : { password: f.password }) };
 		const typedAdd = p.what === 'DISPLAY' && f.passwordMode === 'set' && rememberConsole ? f.password : null;
 		const ok = await send({ action: 'device-add', device }, 'Device added.');
@@ -328,7 +364,7 @@
 <dialog bind:this={dialog} oncancel={(e) => (e.preventDefault(), close())} aria-labelledby="vme-title">
 	<div class="body">
 		<h2 id="vme-title">Edit {vm.name}</h2>
-		<p class="muted small">Settings are saved to TrueNAS one change at a time. {#if st && st.state !== 'STOPPED'}This machine is {st.state === 'RUNNING' ? 'running' : st.state.toLowerCase()}: settings and device changes only apply the next time it starts, and devices can only be added or removed while it is stopped.{:else}Devices can be added and removed while it is stopped.{/if} CPU pinning, passthrough devices, boot order and machine type are for TrueNAS.</p>
+		<p class="muted small">Settings are saved to TrueNAS one change at a time. {#if st && st.state !== 'STOPPED'}This machine is {st.state === 'RUNNING' ? 'running' : st.state.toLowerCase()}: settings and device changes only apply the next time it starts, and devices can only be added or removed while it is stopped.{:else}Devices can be added and removed while it is stopped.{/if} CPU pinning, boot order and machine type are for TrueNAS.</p>
 		{#if loadError}<p class="error" role="alert">Could not read this machine: {loadError}</p>{/if}
 		{#if notice}<p class="ok small" role="status">{notice}</p>{/if}
 
@@ -398,7 +434,7 @@
 								<span class="small">{label(d)}</span>
 								{#if d.kind !== 'OTHER'}
 									<span class="acts">
-										{#if d.kind !== 'DISK'}<button type="button" class="link" disabled={busy} onclick={() => open({ kind: 'edit', id: d.id })}>Change…</button>{/if}
+										{#if d.kind !== 'DISK' && d.kind !== 'PCI' && d.kind !== 'USB'}<button type="button" class="link" disabled={busy} onclick={() => open({ kind: 'edit', id: d.id })}>Change…</button>{/if}
 										<button type="button" class="link" disabled={busy || !stopped} title={stopped ? '' : 'Stop the machine first'} onclick={() => open({ kind: 'remove', id: d.id })}>Remove…</button>
 									</span>
 								{/if}
@@ -406,7 +442,7 @@
 							{#if panel && (panel.kind === 'edit' || panel.kind === 'remove') && panel.id === d.id}
 								<form class="panel" onsubmit={submitPanel}>
 									{#if panel.kind === 'remove'}
-										<p class="small">Remove this {d.kind === 'NIC' ? 'network card' : d.kind === 'CDROM' ? 'CD-ROM' : d.kind === 'DISK' ? 'disk' : 'display'} from {st.general.name}?{d.kind === 'DISK' ? ' The guest loses the disk. The volume itself is kept unless you tick the box below.' : ''}</p>
+										<p class="small">Remove this {d.kind === 'NIC' ? 'network card' : d.kind === 'CDROM' ? 'CD-ROM' : d.kind === 'DISK' ? 'disk' : d.kind === 'PCI' ? 'PCI device' : d.kind === 'USB' ? 'USB device' : 'display'} from {st.general.name}?{d.kind === 'DISK' ? ' The guest loses the disk. The volume itself is kept unless you tick the box below.' : ''}</p>
 										{#if d.kind === 'DISK'}
 											<label class="small">Type <span class="mono">{st.general.name}</span> to confirm <input type="text" bind:value={f.confirm} autocomplete="off" spellcheck="false" /></label>
 											{#if d.zvol}
@@ -437,8 +473,8 @@
 
 				<div class="adds">
 					<span class="muted small">Add:</span>
-					{#each [['DISK', 'a disk'], ['NIC', 'a network card'], ['CDROM', 'a CD-ROM'], ['DISPLAY', 'a display']] as [what, text] (what)}
-						<button type="button" class="link" disabled={busy || !stopped || (what === 'DISPLAY' && st.devices.some((x) => x.kind === 'DISPLAY'))} onclick={() => open({ kind: 'add', what: what as 'DISK' })}>{text}…</button>
+					{#each [['DISK', 'a disk'], ['NIC', 'a network card'], ['CDROM', 'a CD-ROM'], ['DISPLAY', 'a display'], ['PCI', 'a PCI device'], ['USB', 'a USB device']] as [what, text] (what)}
+						<button type="button" class="link" disabled={busy || !stopped || (what === 'DISPLAY' && st.devices.some((x) => x.kind === 'DISPLAY')) || (what === 'PCI' && !pciOffered.length) || (what === 'USB' && !usbOffered.length)} title={what === 'PCI' && !pciOffered.length ? (pt.iommu === false ? 'The host has no IOMMU switched on.' : 'TrueNAS offers no PCI device that can be given to a virtual machine.') : what === 'USB' && !usbOffered.length ? 'TrueNAS offers no USB device.' : ''} onclick={() => open({ kind: 'add', what: what as 'DISK' })}>{text}…</button>
 					{/each}
 				</div>
 				{#if !stopped}<p class="muted small">Stop the machine to add or remove devices.</p>{/if}
@@ -464,14 +500,29 @@
 								<label>Attach to <select bind:value={f.attach}>{#each st.nics ?? [] as n (n)}<option value={n}>{n}</option>{/each}</select></label>
 								<label>Card <select bind:value={f.nicType}>{#each VM_NIC_TYPES as t (t)}<option value={t}>{t === 'VIRTIO' ? 'VirtIO (fast)' : 'Intel E1000'}</option>{/each}</select></label>
 							</div>
-						{:else if panel.what === 'CDROM'}
-							<IsoPicker bind:path={f.path} />
-						{:else}
-							{@render displayFields()}
-						{/if}
-						{#if panelProblem}<p class="muted small" role="status">Not ready: {panelProblem}</p>{/if}
-						<div class="buttons">
-							<button type="submit" class="primary" disabled={busy || !!panelProblem}>{busy ? 'Adding…' : 'Add'}</button>
+							{:else if panel.what === 'CDROM'}
+								<IsoPicker bind:path={f.path} />
+							{:else if panel.what === 'PCI'}
+								<label>PCI device <select bind:value={f.pciId}>{#each pciOffered as c (c.id)}<option value={c.id}>{c.description}</option>{/each}</select></label>
+								<p class="muted small">{pciOffered.length} of the {pt.pci?.length ?? 0} devices TrueNAS lists are offered. The others are in use by the host, critical to it, bridges, or share an IOMMU group with something the host uses.</p>
+								{#if pciChosen}
+									<ul class="warns small">{#each pciWarnings(pciChosen) as w (w)}<li>{w}</li>{/each}</ul>
+								{/if}
+								<label class="small">Type <span class="mono">{st.general.name}</span> to confirm <input type="text" bind:value={f.confirm} autocomplete="off" spellcheck="false" /></label>
+								<label class="check small"><input type="checkbox" bind:checked={f.pciAccept} /> I know the host loses this device while {st.general.name} runs.</label>
+								<p class="muted small">The device is only attached to the machine's settings now; nothing happens to the host until the machine is started.</p>
+							{:else if panel.what === 'USB'}
+								<div class="grid">
+									<label>USB device <select bind:value={f.usbId}>{#each usbOffered as c (c.id)}<option value={c.id}>{c.description}</option>{/each}</select></label>
+									<label>Controller <select bind:value={f.usbController}>{#each usbChoices as c (c)}<option value={c}>{c}</option>{/each}</select></label>
+								</div>
+								<p class="muted small">The machine gets the device by its vendor and product number, so it finds the device again if it is plugged in somewhere else. While the machine runs, the host cannot use it.</p>
+							{:else}
+								{@render displayFields()}
+							{/if}
+							{#if panelProblem}<p class="muted small" role="status">Not ready: {panelProblem}</p>{/if}
+							<div class="buttons">
+								<button type="submit" class="primary" disabled={busy || !!panelProblem}>{busy ? 'Adding…' : 'Add'}</button>
 							<button type="button" onclick={() => (panel = null)} disabled={busy}>Cancel</button>
 						</div>
 					</form>
@@ -553,6 +604,11 @@
 		text-transform: none;
 		letter-spacing: 0;
 		color: var(--text);
+	}
+	.warns {
+		margin: 0;
+		padding-left: 1.2rem;
+		color: var(--warn, inherit);
 	}
 	.sec {
 		display: grid;

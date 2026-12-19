@@ -77,6 +77,10 @@ import {
 	vmDevicesRawQuery,
 	vmBindChoicesQuery,
 	vmNicChoicesQuery,
+	vmPciChoicesQuery,
+	vmUsbChoicesQuery,
+	vmUsbControllerChoicesQuery,
+	vmIommuQuery,
 	appRegistriesQuery,
 	staticRoutesQuery,
 	iscsiAuthQuery,
@@ -136,6 +140,8 @@ import type { ReplicationResponse } from '../replication.ts';
 import type { SyncTasksResponse } from '../sync-tasks.ts';
 import { toSyncTasks } from './sync-tasks.ts';
 import type { VmsResponse } from '../vms.ts';
+import type { Passthrough } from '../vm-passthrough.ts';
+import { toPassthrough } from './vm-passthrough.ts';
 import { toReplication } from './replication.ts';
 import { toDisplays, toVms } from './vms.ts';
 import type { DisplayInfo } from '../vm-console.ts';
@@ -815,6 +821,19 @@ export class Hub {
 	async vmNicChoices(): Promise<string[]> {
 		const c = await rpc(this.#requireClient(), 'vm.device.nic_attach_choices', vmNicChoicesQuery());
 		return [...new Set([...(c.BRIDGE ?? []), ...(c.MACVLAN ?? [])])];
+	}
+
+	/** The host's PCI and USB devices a VM could be given, read fresh; a part TrueNAS can't answer is null (never taken for "nothing offered"). */
+	async vmPassthrough(): Promise<Passthrough> {
+		const client = this.#requireClient();
+		const ask = async <T>(call: Promise<T>): Promise<T | null> => call.catch(() => null);
+		const [iommu, pci, usb, controllers] = await Promise.all([
+			ask(rpc(client, 'vm.device.iommu_enabled', vmIommuQuery())),
+			ask(rpc(client, 'vm.device.passthrough_device_choices', vmPciChoicesQuery())),
+			ask(rpc(client, 'vm.device.usb_passthrough_choices', vmUsbChoicesQuery())),
+			ask(rpc(client, 'vm.device.usb_controller_choices', vmUsbControllerChoicesQuery()))
+		]);
+		return toPassthrough({ iommu, pci, usb, controllers });
 	}
 
 	/** The Virtual machines page, read fresh. A part that fails is listed in `problems`; the rest still shows. */

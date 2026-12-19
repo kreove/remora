@@ -1,9 +1,10 @@
 /**
  * Editing a virtual machine (user's OK 2026-12-16: "allow to edit vm settings": general settings, network card and CD-ROM, display, and adding and
  * removing devices). The shapes the dialog and the server share, and the pure rules. Settings TrueNAS keeps but Remora does not offer: CPU pinning,
- * NUMA sets, command-line arguments, machine type, hyper-V options, PCI, USB and raw-disk devices, a disk's own settings, boot order.
+ * NUMA sets, command-line arguments, machine type, hyper-V options, raw-disk devices, a disk's own settings, boot order. PCI and USB devices can be added and removed (never edited), see vm-passthrough.ts.
  * An edit to a running VM only takes effect at its next start.
  */
+import type { Passthrough } from './vm-passthrough.ts';
 import { MIB, draftProblems, isoPathProblem, type VmCreateDraft, type VmBootloader, type VmDiskBus, type VmNicType, type VmTime } from './vm-create.ts';
 
 export const EDIT_CPU_MODES = ['HOST-MODEL', 'HOST-PASSTHROUGH', 'CUSTOM'] as const;
@@ -64,7 +65,7 @@ export const GENERAL_LABEL: Record<keyof VmGeneral, string> = {
 
 // --- devices -------------------------------------------------------------------------------------------------------------------------------
 
-/** The kinds Remora edits, adds and removes; PCI, USB and raw disks are left to TrueNAS. */
+/** The kinds Remora edits, adds and removes. PCI and USB devices are added and removed only (below); raw disks are left to TrueNAS. */
 export const EDITABLE_KINDS = ['DISK', 'NIC', 'CDROM', 'DISPLAY'] as const;
 export type EditableKind = (typeof EDITABLE_KINDS)[number];
 
@@ -81,7 +82,7 @@ export interface DisplaySettings {
 /** One device of a VM as the edit dialog needs it (read by the server; never a password or a MAC address). */
 export interface EditDevice {
 	id: number;
-	kind: EditableKind | 'OTHER';
+	kind: EditableKind | 'PCI' | 'USB' | 'OTHER';
 	order: number;
 	/** NIC: what it attaches to and its type. */
 	attach?: string | null;
@@ -93,6 +94,9 @@ export interface EditDevice {
 	/** DISK: the volume's name when the disk is a ZFS volume (what "also delete the volume" would delete). */
 	zvol?: string | null;
 	display?: DisplaySettings & { passwordSet: boolean };
+	/** PCI: the host device (TrueNAS's identifier). USB: the vendor and product identifiers, the controller type and the host device path when it was given by path. */
+	pci?: { device: string | null };
+	usb?: { vendorId: string | null; productId: string | null; controller: string | null; device: string | null };
 }
 
 /** Everything the dialog needs about one VM, read fresh. */
@@ -105,6 +109,8 @@ export interface VmEditState {
 	host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean };
 	nics: string[] | null;
 	binds: string[] | null;
+	/** The PCI and USB devices the host offers (each part null when TrueNAS could not say). */
+	passthrough: Passthrough;
 	/** Remora's own saved console password for this VM: saved, none, or nowhere to keep one. */
 	consolePassword: 'saved' | 'none' | 'unavailable';
 }

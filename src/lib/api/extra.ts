@@ -216,6 +216,9 @@ export interface ExtraMethods {
 					| { dtype: 'DISK'; type: 'VIRTIO' | 'AHCI'; create_zvol: true; zvol_name: string; zvol_volsize: number }
 					| { dtype: 'NIC'; type: 'VIRTIO' | 'E1000'; nic_attach: string }
 					| { dtype: 'CDROM'; path: string }
+					// Passthrough (user's OK 2026-12-19): only an identifier TrueNAS listed; see vm-passthrough.ts.
+					| { dtype: 'PCI'; pptdev: string }
+					| { dtype: 'USB'; usb: { vendor_id: string | null; product_id: string | null }; controller_type: string; device: null }
 					| { dtype: 'DISPLAY'; type: 'VNC' | 'SPICE'; resolution: string; bind: string; port: number | null; web: boolean; wait: false; password?: string };
 			}
 		];

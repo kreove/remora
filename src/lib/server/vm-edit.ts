@@ -8,13 +8,16 @@
  *   device-add     `vm.device.create [{vm, attributes}]` for a disk (a new volume), a NIC, a CD-ROM or a display; the VM must be stopped.
  *   device-remove  `vm.device.delete [deviceId, {force: false, raw_file: false, zvol: false}]` for a disk, NIC, CD-ROM or display of a stopped VM. With a typed volume name the volume is
  *                  then deleted through the existing, separately checked `pool.dataset.delete` (never `zvol: true`).
- * **Never** `vm.delete`, `vm.clone`, PCI, USB or raw-disk devices, a display's `wait` (the VM would not start until a client connected), a MAC address, boot order, `force`.
+ * PCI and USB passthrough devices can be added (`vm.device.create` with `{dtype: 'PCI', pptdev}` or `{dtype: 'USB', usb: {vendor_id, product_id}, controller_type, device: null}`) and removed, never edited:
+ * only a device TrueNAS lists and says is usable, picked by the identifier TrueNAS gave (the browser never names a vendor or product), on a STOPPED VM, a PCI device with the VM's name typed.
+ * **Never** `vm.delete`, `vm.clone`, raw-disk devices, a display's `wait` (the VM would not start until a client connected), a MAC address, boot order, `force`.
  * The display password is write-only: typed once, passed to `Writer.run` as `redact`, never logged, audited or returned; the audit target names fields only.
  * `generatePassword: true` (instead of a typed `password`) lets Remora choose one: the route makes it (`generateDisplayPassword`), keeps it in the saved console passwords
  * and sends it to TrueNAS, so nobody has to know it; it is refused on a running VM, where TrueNAS applies a new password only at the next start.
  */
 import { formatBytes } from '../format.ts';
 import { isProtectedDataset, type DatasetDetail } from '../datasets.ts';
+import { USB_CONTROLLERS, pciProblem, usbProblem, type Passthrough, type UsbController } from '../vm-passthrough.ts';
 import { VM_DISK_BUSES, VM_BOOTLOADERS, VM_NIC_TYPES, VM_TIMES, MIB, isoPathProblem } from '../vm-create.ts';
 import {
 	DISPLAY_RESOLUTIONS,
@@ -56,7 +59,11 @@ export type DeviceAdd =
 	| { kind: 'DISK'; parent: string; name: string; size: number; bus: (typeof VM_DISK_BUSES)[number] }
 	| { kind: 'NIC'; attach: string; type: (typeof VM_NIC_TYPES)[number] }
 	| { kind: 'CDROM'; path: string }
-	| { kind: 'DISPLAY'; type: DisplaySettings['type']; resolution: DisplaySettings['resolution']; bind: string; port: number | null; web: boolean; password?: string; generatePassword?: true };
+	| { kind: 'DISPLAY'; type: DisplaySettings['type']; resolution: DisplaySettings['resolution']; bind: string; port: number | null; web: boolean; password?: string; generatePassword?: true }
+	/** A host PCI device by TrueNAS's identifier; the VM's name typed again and the tick that the host loses the device while the VM runs. */
+	| { kind: 'PCI'; device: string; confirm: string; accept: boolean }
+	/** A host USB device by TrueNAS's identifier, and the virtual controller it is plugged into. */
+	| { kind: 'USB'; device: string; controller: UsbController };
 
 export type VmEditInput =
 	| { action: 'vm-update'; id: number; changes: Partial<VmGeneral> }
@@ -143,8 +150,16 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 		}
 		case 'device-add': {
 			only(['device']);
-			const d0 = asObject(probe.device, ['kind', 'parent', 'name', 'size', 'bus', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword']);
-			const kind = oneOf(d0.kind, ['DISK', 'NIC', 'CDROM', 'DISPLAY'] as const, 'a device kind');
+			const d0 = asObject(probe.device, ['kind', 'parent', 'name', 'size', 'bus', 'attach', 'type', 'path', 'resolution', 'bind', 'port', 'web', 'password', 'generatePassword', 'device', 'controller', 'confirm', 'accept']);
+				const kind = oneOf(d0.kind, ['DISK', 'NIC', 'CDROM', 'DISPLAY', 'PCI', 'USB'] as const, 'a device kind');
+				if (kind === 'PCI') {
+					const d = asObject(d0, ['kind', 'device', 'confirm', 'accept']);
+					return { action, id, device: { kind, device: str(d.device, 'The PCI device'), confirm: d.confirm === undefined ? '' : str(d.confirm, 'The confirmation'), accept: d.accept === true } };
+				}
+				if (kind === 'USB') {
+					const d = asObject(d0, ['kind', 'device', 'controller']);
+					return { action, id, device: { kind, device: str(d.device, 'The USB device'), controller: oneOf(d.controller, USB_CONTROLLERS, 'the USB controller type') } };
+				}
 			if (kind === 'DISK') {
 				const d = asObject(d0, ['kind', 'parent', 'name', 'size', 'bus']);
 				const parent = datasetName(d.parent, 'Parent');
@@ -236,6 +251,12 @@ export function toEditDevice(d: RawDevice): EditDevice {
 					passwordSet: typeof a.password === 'string' && a.password.length > 0
 				}
 			};
+		case 'PCI':
+			return { ...base, kind: 'PCI', pci: { device: asStr(a.pptdev) } };
+		case 'USB': {
+			const u = asRec(a.usb);
+			return { ...base, kind: 'USB', usb: { vendorId: asStr(u.vendor_id), productId: asStr(u.product_id), controller: asStr(a.controller_type), device: asStr(a.device) } };
+		}
 		default:
 			return { ...base, kind: 'OTHER' };
 	}
@@ -259,7 +280,7 @@ export function generalOf(vm: VmRow): VmGeneral {
 	};
 }
 
-export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawDevice[], host: VmHost, nics: string[] | null, binds: string[] | null, consolePassword: VmEditState['consolePassword'] = 'unavailable'): VmEditState {
+export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawDevice[], host: VmHost, nics: string[] | null, binds: string[] | null, consolePassword: VmEditState['consolePassword'] = 'unavailable', passthrough: Passthrough = { iommu: null, pci: null, usb: null, controllers: null }): VmEditState {
 	return {
 		id: vm.id,
 		state: vm.state,
@@ -269,6 +290,7 @@ export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawD
 		host: { maxVcpus: host.maxVcpus, availableMemory: host.availableMemory, supported: host.supported },
 		nics,
 		binds,
+		passthrough,
 		consolePassword
 	};
 }
@@ -282,6 +304,8 @@ export interface VmEditContext {
 	devices: readonly RawDevice[] | null;
 	nicChoices: readonly string[] | null;
 	bindChoices: readonly string[] | null;
+	/** What the host offers for PCI and USB passthrough (only read when a PCI or USB device is being added). */
+	passthrough?: Passthrough | null;
 	/** A new disk: its parent and the dataset it would be. */
 	parent: DatasetDetail | null;
 	target: DatasetDetail | null;
@@ -364,6 +388,27 @@ export function vmEditBlocked(input: VmEditInput, ctx: VmEditContext): string | 
 				return ctx.nicChoices.includes(d.attach) ? null : `${d.attach} is not one of the interfaces or bridges TrueNAS offers.`;
 			}
 			if (d.kind === 'CDROM') return isoPathProblem(d.path);
+			if (d.kind === 'PCI') {
+				const pt = ctx.passthrough;
+				if (!pt || pt.pci === null) return 'The PCI devices TrueNAS offers could not be read, so nothing is added.';
+				const c = pt.pci.find((x) => x.id === d.device);
+				const bad = pciProblem(c, pt.iommu, pt.pci);
+				if (bad) return bad;
+				if (ctx.devices.some((x) => x.vm === vm.id && x.attributes.dtype === 'PCI' && x.attributes.pptdev === d.device)) return `${c!.description} is already one of this virtual machine's devices.`;
+				// One device can only belong to one VM that may run; another VM holding it is the person's to sort out.
+				if (d.confirm !== vm.name) return `Type the virtual machine's name (${vm.name}) to give it a PCI device.`;
+				if (!d.accept) return 'Tick the box to say you know the host loses this device while the virtual machine runs.';
+				return null;
+			}
+			if (d.kind === 'USB') {
+				const pt = ctx.passthrough;
+				if (!pt || pt.usb === null) return 'The USB devices TrueNAS offers could not be read, so nothing is added.';
+				const c = pt.usb.find((x) => x.id === d.device);
+				const bad = usbProblem(c, d.controller, pt.controllers);
+				if (bad) return bad;
+				if (ctx.devices.some((x) => x.vm === vm.id && x.attributes.dtype === 'USB' && asRec(x.attributes.usb).vendor_id === c!.vendorId && asRec(x.attributes.usb).product_id === c!.productId)) return `${c!.description} is already one of this virtual machine's devices.`;
+				return null;
+			}
 			if (ctx.devices.some((x) => x.vm === vm.id && x.attributes.dtype === 'DISPLAY')) return 'This virtual machine has a display already. Change that one.';
 			if (!d.password && !d.generatePassword) return 'TrueNAS needs a password on every display.';
 			const problems = displayProblems({ type: d.type, resolution: d.resolution, bind: d.bind, port: d.port, web: d.web }, d.password ?? null);
@@ -377,7 +422,7 @@ export function vmEditBlocked(input: VmEditInput, ctx: VmEditContext): string | 
 			const dev = ctx.devices.find((d) => d.id === input.deviceId && d.vm === vm.id);
 			if (!dev) return 'That device is gone. Reload the list.';
 			const kind = dev.attributes.dtype;
-			if (kind !== 'DISK' && kind !== 'NIC' && kind !== 'CDROM' && kind !== 'DISPLAY') return 'Remora only removes disks, network cards, CD-ROMs and displays. Remove this device in TrueNAS.';
+			if (kind !== 'DISK' && kind !== 'NIC' && kind !== 'CDROM' && kind !== 'DISPLAY' && kind !== 'PCI' && kind !== 'USB') return 'Remora only removes disks, network cards, CD-ROMs, displays and PCI and USB devices. Remove this device in TrueNAS.';
 			if (kind === 'DISK' && input.confirm !== vm.name) return `Type the virtual machine's name (${vm.name}) to remove a disk.`;
 			if (input.deleteVolume !== null) {
 				if (kind !== 'DISK') return 'Only a disk has a volume to delete.';
@@ -421,7 +466,7 @@ export function withPassword(input: VmEditInput, password: string): VmEditInput 
 	return input;
 }
 
-const KIND_WORD = { NIC: 'network card', CDROM: 'CD-ROM', DISPLAY: 'display', DISK: 'disk' } as const;
+const KIND_WORD = { NIC: 'network card', CDROM: 'CD-ROM', DISPLAY: 'display', DISK: 'disk', PCI: 'PCI device', USB: 'USB device' } as const;
 
 /** Sends what `vmEditBlocked` allowed, each call in exactly the shape described at the top. */
 export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput, ctx: VmEditContext & { readVolume?: (name: string) => Promise<ZvolContext> }): Promise<VmEditResult> {
@@ -507,6 +552,13 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 				await writer.run(actor, 'vm.device.create', [{ vm: vm.id, attributes: { dtype: 'DISK', type: d.bus, create_zvol: true, zvol_name: zvol, zvol_volsize: d.size } }], `add a ${d.bus} disk (new volume ${zvol}, ${formatBytes(d.size)}) to virtual machine ${vm.name}`);
 			} else if (d.kind === 'NIC') {
 				await writer.run(actor, 'vm.device.create', [{ vm: vm.id, attributes: { dtype: 'NIC', type: d.type, nic_attach: d.attach } }], `add a ${d.type} network card on ${d.attach} to virtual machine ${vm.name}`);
+			} else if (d.kind === 'PCI') {
+				const c = ctx.passthrough!.pci!.find((x) => x.id === d.device)!;
+				// Exactly this shape: the identifier TrueNAS gave, nothing else.
+				await writer.run(actor, 'vm.device.create', [{ vm: vm.id, attributes: { dtype: 'PCI', pptdev: c.id } }], `add the PCI device ${c.description}${c.address ? ` (${c.address})` : ''} to virtual machine ${vm.name}`);
+			} else if (d.kind === 'USB') {
+				const c = ctx.passthrough!.usb!.find((x) => x.id === d.device)!;
+				await writer.run(actor, 'vm.device.create', [{ vm: vm.id, attributes: { dtype: 'USB', usb: { vendor_id: c.vendorId, product_id: c.productId }, controller_type: d.controller, device: null } }], `add the USB device ${c.description} (${c.vendorId}:${c.productId}, on a ${d.controller} controller) to virtual machine ${vm.name}`);
 			} else if (d.kind === 'CDROM') {
 				await writer.run(actor, 'vm.device.create', [{ vm: vm.id, attributes: { dtype: 'CDROM', path: d.path } }], `add a CD-ROM (${d.path}) to virtual machine ${vm.name}`);
 			} else {
@@ -524,7 +576,7 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 			const dev = ctx.devices!.find((d) => d.id === input.deviceId)!;
 			const shown = toEditDevice(dev);
 			const kind = dev.attributes.dtype as keyof typeof KIND_WORD;
-			const what = kind === 'DISK' ? `disk ${shown.zvol ?? shown.path ?? ''}`.trim() : kind === 'NIC' ? `network card${shown.attach ? ` on ${shown.attach}` : ''}` : kind === 'CDROM' ? `CD-ROM${shown.path ? ` (${shown.path})` : ''}` : 'display';
+			const what = kind === 'PCI' ? `PCI device${shown.pci?.device ? ` ${shown.pci.device}` : ''}` : kind === 'USB' ? `USB device${shown.usb?.vendorId ? ` ${shown.usb.vendorId}:${shown.usb.productId ?? ''}` : ''}` : kind === 'DISK' ? `disk ${shown.zvol ?? shown.path ?? ''}`.trim() : kind === 'NIC' ? `network card${shown.attach ? ` on ${shown.attach}` : ''}` : kind === 'CDROM' ? `CD-ROM${shown.path ? ` (${shown.path})` : ''}` : 'display';
 			// Exactly this shape: nothing forced, no raw file and no volume deleted by this call.
 			await writer.run(actor, 'vm.device.delete', [dev.id, { force: false, raw_file: false, zvol: false }], `remove the ${what} from virtual machine ${vm.name}`);
 			if (input.deleteVolume === null || !shown.zvol) return { done: input.action, appliesAtNextStart: false };

@@ -354,6 +354,12 @@ export function vmDevicesRawQuery(vmId: number): Params<'vm.device.query'> {
 /** The addresses a VM display may listen on. */
 export const vmBindChoicesQuery = (): Params<'vm.device.bind_choices'> => [];
 
+/** The host's PCI and USB devices a VM could be given, the USB controller types, and whether the host has an IOMMU (PCI passthrough needs one). */
+export const vmPciChoicesQuery = (): Params<'vm.device.passthrough_device_choices'> => [];
+export const vmUsbChoicesQuery = (): Params<'vm.device.usb_passthrough_choices'> => [];
+export const vmUsbControllerChoicesQuery = (): Params<'vm.device.usb_controller_choices'> => [];
+export const vmIommuQuery = (): Params<'vm.device.iommu_enabled'> => [];
+
 /** The host bridges and interfaces a VM's network card may attach to. */
 export const vmNicChoicesQuery = (): Params<'vm.device.nic_attach_choices'> => [];
 

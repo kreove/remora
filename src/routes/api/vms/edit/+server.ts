@@ -25,13 +25,13 @@ export const GET: RequestHandler = async (event) => {
 	const id = Number(event.url.searchParams.get('id'));
 	if (!Number.isInteger(id) || id < 0) return json({ message: 'Which virtual machine?' }, { status: 400, headers: NO_STORE });
 	const { hub } = await getServices();
-	const [read, nics, binds, rows] = await Promise.all([hub.vms(), hub.vmNicChoices().catch(() => null), hub.vmBindChoices().catch(() => null), hub.vmDeviceRows(id).catch(() => null)]);
+	const [read, nics, binds, rows, passthrough] = await Promise.all([hub.vms(), hub.vmNicChoices().catch(() => null), hub.vmBindChoices().catch(() => null), hub.vmDeviceRows(id).catch(() => null), hub.vmPassthrough()]);
 	const vm = read.vms?.find((v) => v.id === id);
 	if (!vm) return json({ message: 'That virtual machine does not exist (any more).' }, { status: 404, headers: NO_STORE });
 	if (rows === null) return json({ message: 'TrueNAS did not give the devices of this virtual machine.' }, { status: 502, headers: NO_STORE });
 	const store = await getConsolePasswords();
 	const consolePassword = !store || store.problem ? 'unavailable' : store.has(currentServerId(), id) ? 'saved' : 'none';
-	return json(toEditState(vm, read.vms ?? [], toRawDevices(rows), read.host, nics, binds, consolePassword), { headers: NO_STORE });
+	return json(toEditState(vm, read.vms ?? [], toRawDevices(rows), read.host, nics, binds, consolePassword, passthrough), { headers: NO_STORE });
 };
 
 export const POST: RequestHandler = async (event) => {
@@ -73,6 +73,7 @@ export const POST: RequestHandler = async (event) => {
 			host: read.host,
 			devices: rows,
 			nicChoices: (device && device.kind === 'NIC') || input.action === 'device-update' ? await hub.vmNicChoices().catch(() => null) : [],
+			passthrough: device && (device.kind === 'PCI' || device.kind === 'USB') ? await hub.vmPassthrough() : null,
 			bindChoices: (device && device.kind === 'DISPLAY') || input.action === 'device-update' ? await hub.vmBindChoices().catch(() => null) : [],
 			parent: device?.kind === 'DISK' ? await detail(device.parent) : null,
 			target: device?.kind === 'DISK' ? await detail(`${device.parent}/${device.name}`) : null,

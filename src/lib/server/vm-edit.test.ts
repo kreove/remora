@@ -74,7 +74,7 @@ describe('parseVmEditInput', () => {
 		expect(() => parse({ action: 'device-update', deviceId: 1, change: { kind: 'NIC', mac: '00:00:00:00:00:00' } })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'device-update', deviceId: 1, change: { kind: 'DISPLAY', wait: true } })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'device-update', deviceId: 1, change: { kind: 'DISPLAY', removePassword: true } })).toThrow(/Not accepted/);
-		expect(() => parse({ action: 'device-add', device: { kind: 'PCI' } })).toThrow(/Pick a device kind/);
+		expect(() => parse({ action: 'device-add', device: { kind: 'RAW' } })).toThrow(/Pick a device kind/);
 		expect(() => parse({ action: 'device-add', device: { kind: 'DISPLAY', type: 'VNC', bind: '0.0.0.0', wait: true } })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'device-add', device: { kind: 'DISK', parent: 'tank/vms', name: 'd', size: 1, bus: 'VIRTIO', exists: true } })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'device-remove', deviceId: 1, force: true })).toThrow(/Not accepted/);
@@ -92,7 +92,8 @@ describe('what the dialog is told', () => {
 		expect(text).not.toMatch(/00:a0:98|\*{4}|password"\s*:\s*"/);
 		expect(state.devices.find((d) => d.kind === 'DISPLAY')?.display).toMatchObject({ type: 'VNC', bind: '0.0.0.0', port: 5900, passwordSet: true });
 		expect(state.devices.find((d) => d.kind === 'DISK')?.zvol).toBe('tank/vms/web_disk');
-		expect(state.devices.find((d) => d.id === 15)?.kind).toBe('OTHER');
+		expect(state.devices.find((d) => d.id === 15)).toMatchObject({ kind: 'PCI', pci: { device: 'pci_0000_01_00_0' } });
+		expect(toEditDevice(dev(2, { dtype: 'RAW', path: '/x' })).kind).toBe('OTHER');
 	});
 	it('a display without a password says so', () => {
 		expect(toEditDevice(dev(1, { dtype: 'DISPLAY', type: 'SPICE', password: null })).display?.passwordSet).toBe(false);
@@ -165,14 +166,15 @@ describe('vmEditBlocked', () => {
 		expect(add({ kind: 'DISPLAY', type: 'VNC', resolution: '1024x768', bind: '0.0.0.0', port: null, web: false, password: 'pw' }, noDisplay)).toBeNull();
 		expect(add({ kind: 'DISPLAY', type: 'VNC', resolution: '1024x768', bind: '10.9.9.9', port: null, web: false, password: 'pw' }, noDisplay)).toMatch(/not one of the addresses/);
 	});
-	it('removing: disks, cards, CD-ROMs and displays; a disk needs the VM name; the rest is TrueNAS’s', () => {
+	it('removing: disks, cards, CD-ROMs, displays and PCI and USB devices; a disk needs the VM name; the rest is TrueNAS’s', () => {
 		const rm = (deviceId: number, extra: Partial<Extract<VmEditInput, { action: 'device-remove' }>> = {}, c = ctx()) => vmEditBlocked({ action: 'device-remove', id: 3, deviceId, confirm: '', deleteVolume: null, ...extra }, c);
 		expect(rm(11)).toBeNull();
 		expect(rm(12)).toBeNull();
 		expect(rm(13)).toBeNull();
 		expect(rm(14)).toMatch(/Type the virtual machine's name/);
 		expect(rm(14, { confirm: 'web' })).toBeNull();
-		expect(rm(15)).toMatch(/Remove this device in TrueNAS/);
+		expect(rm(15)).toBeNull();
+		expect(rm(16, {}, ctx({ devices: [dev(16, { dtype: 'RAW', path: '/mnt/x.img' })] }))).toMatch(/Remove this device in TrueNAS/);
 		expect(rm(99)).toMatch(/gone/);
 	});
 	it('removing a disk with its volume: the volume name typed, and nothing else may hold it', () => {

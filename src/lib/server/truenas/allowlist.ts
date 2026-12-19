@@ -86,6 +86,11 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'vm.maximum_supported_vcpus',
 	'vm.device.nic_attach_choices',
 	'vm.device.bind_choices',
+	// the PCI and USB devices a VM could be given (Virtual machine edit: add and remove PCI and USB passthrough devices); reads only, nothing here changes a device.
+	'vm.device.passthrough_device_choices',
+	'vm.device.usb_passthrough_choices',
+	'vm.device.usb_controller_choices',
+	'vm.device.iommu_enabled',
 	'system.general.config',
 	'system.general.timezone_choices',
 	'system.general.kbdmap_choices',
