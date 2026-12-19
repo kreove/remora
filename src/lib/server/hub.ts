@@ -188,6 +188,7 @@ import { toQuotaRows } from './quotas.ts';
 import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
 import { leaves } from '../zfs.ts';
 import { backupProblems, type BackupProblem } from '../backups.ts';
+import { hostFindings, type HostFinding } from '../host-findings.ts';
 import { describeQuota, errorText, quotaLevel, tempLevel, type DiskFact, type QuotaRow } from '../watch.ts';
 import { requestsFor, toReportingIndex, toReportResponse, type ReportingIndex } from './reporting.ts';
 import type { Group, Range, ReportResponse } from '../reporting.ts';
@@ -281,6 +282,7 @@ export class Hub {
 	#glanceCache: { at: number; value: Glance } | null = null;
 	#quotaCache: { at: number; value: QuotaRow[] } | null = null;
 	#backupCache: { at: number; value: BackupProblem[] | null } | null = null;
+	#hostFindingsCache: { at: number; value: { findings: HostFinding[]; unread: string[] } } | null = null;
 	#datasetCache = new Map<string, { at: number; value: Promise<DatasetPageResponse> }>();
 	#snapshotTasks: SnapshotTask[] = [];
 	#snapshotsVersion = 0;
@@ -610,7 +612,10 @@ export class Hub {
 			if (p.forecast?.state === 'ok' && p.forecast.daysLeft !== null && p.forecast.daysLeft <= 60) attention.push(`Pool ${p.name} is forecast to be full in ${describeDays(p.forecast.daysLeft)}`);
 		}
 		for (const pool of this.#pools) if (typeof pool.status === 'string' && pool.status !== 'ONLINE') attention.push(`Pool ${String(pool.name)} is ${pool.status.toLowerCase()}`);
-		const [disks, quotas, backups] = await Promise.all([this.diskFacts().catch(() => null), this.quotaRows().catch(() => null), this.backupProblems().catch(() => null)]);
+		const [disks, quotas, backups, host] = await Promise.all([this.diskFacts().catch(() => null), this.quotaRows().catch(() => null), this.backupProblems().catch(() => null), this.hostFindings().catch(() => null)]);
+		if (host === null) problems.push('Boot pool and SMB checks: could not be read');
+		for (const u of host?.unread ?? []) problems.push(u);
+		for (const f of host?.findings ?? []) attention.push(f.text.replace(/\.$/, ''));
 		if (disks === null) problems.push('Disks: could not be read');
 		if (quotas === null) problems.push('Dataset quotas: could not be read');
 		if (backups === null) problems.push('Backup tasks: could not be read');
@@ -639,13 +644,16 @@ export class Hub {
 	async glance(now = Date.now()): Promise<Glance> {
 		if (this.#glanceCache && now - this.#glanceCache.at < 30_000) return this.#glanceCache.value;
 		const problems: string[] = [];
-		const [system, network, disks, quotas, backups] = await Promise.all([
+		const [system, network, disks, quotas, backups, host] = await Promise.all([
 			this.system().catch((err: Error) => (problems.push(`System: ${err.message}`), null)),
 			this.networkCached().catch((err: Error) => (problems.push(`Network: ${err.message}`), null)),
 			this.diskFacts().catch(() => null),
 			this.quotaRows().catch(() => null),
-			this.backupProblems().catch(() => null)
+			this.backupProblems().catch(() => null),
+			this.hostFindings().catch(() => null)
 		]);
+		if (host === null) problems.push('Boot pool and SMB checks: could not be read');
+		for (const u of host?.unread ?? []) problems.push(u);
 		for (const p of [...(system?.problems ?? []), ...(network?.problems ?? [])]) problems.push(p);
 		if (disks === null) problems.push('Disks: could not be read');
 		if (quotas === null) problems.push('Dataset quotas: could not be read');
@@ -660,7 +668,7 @@ export class Hub {
 				const points = samples.filter((s) => s.pools[name]).map((s) => ({ t: s.t, value: s.pools[name]![0] }));
 				return { name, change7: rec ? changeOver(samples, (s) => s.pools[name]?.[0], rec[0], 7, now) : null, forecast: rec ? forecast(points, rec[1], now) : null };
 			});
-		const value = toGlance({ system, network, disks, quotas, backups, pools, problems, now }, typeof this.#system?.version === 'string' ? this.#system.version : null);
+		const value = toGlance({ system, network, disks, quotas, backups, host: host?.findings ?? [], pools, problems, now }, typeof this.#system?.version === 'string' ? this.#system.version : null);
 		this.#glanceCache = { at: now, value };
 		return value;
 	}
@@ -712,6 +720,28 @@ export class Hub {
 		const readable = replication.tasks !== null && sync.cloud !== null && sync.rsync !== null && !replication.problems.length && !sync.problems.length;
 		const value = readable ? backupProblems(replication.tasks!, [...sync.cloud!, ...sync.rsync!], now) : null;
 		this.#backupCache = { at: now, value };
+		return value;
+	}
+
+	/**
+	 * What deserves a look about the boot pool, the boot environments and the SMB settings (`lib/host-findings.ts`), for the Overview and the weekly summary (cached five minutes).
+	 * A part that could not be read is named in `unread` and leaves no finding: an unreadable part is never taken for "fine".
+	 */
+	async hostFindings(maxAgeMs = 300_000): Promise<{ findings: HostFinding[]; unread: string[] }> {
+		const now = Date.now();
+		if (this.#hostFindingsCache && now - this.#hostFindingsCache.at < maxAgeMs) return this.#hostFindingsCache.value;
+		const [bootPool, envs, smbRaw] = await Promise.all([
+			this.bootPoolCached(),
+			this.bootEnvironments(),
+			rpc(this.#requireClient(), 'smb.config', smbConfigQuery()).catch(() => null)
+		]);
+		const smb = toSmbSettings(smbRaw);
+		const unread: string[] = [];
+		if (!bootPool) unread.push('Boot pool: could not be read');
+		if (!envs) unread.push('Boot environments: could not be read');
+		if (!smb) unread.push('SMB settings: could not be read');
+		const value = { findings: hostFindings({ bootPool, bootEnvironments: envs, smb }), unread };
+		this.#hostFindingsCache = { at: now, value };
 		return value;
 	}
 

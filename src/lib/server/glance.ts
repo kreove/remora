@@ -1,4 +1,5 @@
 import type { BackupProblem } from '../backups.ts';
+import type { HostFinding } from '../host-findings.ts';
 import type { Glance, GlanceNote, GlanceTone } from '../glance.ts';
 import { CERT_URGENT_DAYS, CERT_WARN_DAYS, type NetworkResponse } from '../network.ts';
 import { describeDays, type SpaceForecast } from '../space.ts';
@@ -12,6 +13,8 @@ export interface GlanceInput {
 	quotas: QuotaRow[] | null;
 	/** What is wrong with replication, cloud sync and rsync tasks; null when they could not be read. */
 	backups?: BackupProblem[] | null;
+	/** The boot pool, boot environment and SMB findings (empty when none, or when they could not be read: that is in `problems`). */
+	host?: HostFinding[];
 	pools: Array<{ name: string; change7: number | null; forecast: SpaceForecast | null }>;
 	problems: string[];
 	now: number;
@@ -31,6 +34,7 @@ export function toGlance(input: GlanceInput, version: string | null): Glance {
 	for (const n of network?.notes ?? []) if (n.tone !== 'info') notes.push({ tone: n.tone, text: n.text, href: '/network' });
 
 	for (const b of input.backups ?? []) notes.push({ tone: b.level, text: `${b.title}.`, href: b.href });
+	for (const f of input.host ?? []) notes.push({ tone: f.tone, text: f.text, href: f.href });
 
 	const pools = input.pools.map((p) => ({ name: p.name, change7: p.change7, forecast: p.forecast ? { state: p.forecast.state, daysLeft: p.forecast.daysLeft } : null }));
 	for (const p of pools) {

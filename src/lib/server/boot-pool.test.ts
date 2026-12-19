@@ -203,3 +203,46 @@ describe('Hub: the boot pool and the disk facts', () => {
 		hub.stop();
 	});
 });
+
+describe('Hub: host findings', () => {
+	const make = async (withBoot: boolean, smbSmb1: boolean | null) => {
+		const { Hub } = await import('./hub.ts');
+		const { FixtureClient } = await import('./truenas/fixtures.ts');
+		const { bootEnvironmentsQuery, smbConfigQuery } = await import('./queries.ts');
+		const client = new FixtureClient({
+			meta: { apiVersion: 'v27.0.0', recordedAt: '2026-12-19T00:00:00Z', boxVersion: '27.0.0' },
+			calls: [
+				{ method: 'system.info', params: [], result: { version: '27.0.0', hostname: 'file03' } },
+				{ method: 'pool.query', params: [], result: [] },
+				{ method: 'alert.list', params: [], result: [] },
+				{ method: 'core.get_jobs', params: [], result: [] },
+				{ method: 'sharing.smb.query', params: [], result: [] },
+				{ method: 'sharing.nfs.query', params: [], result: [] },
+				{ method: 'app.query', params: [], result: [] },
+				{ method: 'app.upgrade_summary', params: [], result: {} },
+				{ method: 'disk.query', params: [], result: [] },
+				{ method: 'disk.temperatures', params: [], result: {} },
+				{ method: 'boot.environment.query', params: bootEnvironmentsQuery(), result: [{ id: '27.0.0', dataset: 'boot-pool/ROOT/27.0.0', active: true, activated: true, created: { $date: 1 }, used_bytes: 1, keep: false, can_activate: true }] },
+				...(smbSmb1 === null ? [] : [{ method: 'smb.config', params: smbConfigQuery(), result: { netbiosname: 'F', workgroup: 'W', minimum_protocol: smbSmb1 ? 'SMB1' : 'SMB2', encryption: 'DEFAULT', ntlmv1_auth: false } }]),
+				...(withBoot ? [{ method: 'boot.get_state', params: [], result: state() }] : [])
+			],
+			datasets: [],
+			events: []
+		});
+		return new Hub({ client, mode: 'fixtures', host: 'fixtures' });
+	};
+	it('collects the findings of all three parts', async () => {
+		const hub = await make(true, true);
+		const r = await hub.hostFindings(0);
+		expect(r.unread).toEqual([]);
+		expect(r.findings.map((f) => f.key).sort()).toEqual(['boot:single', 'smb:smb1']);
+		hub.stop();
+	});
+	it('names a part that could not be read and concludes nothing from it', async () => {
+		const hub = await make(false, null);
+		const r = await hub.hostFindings(0);
+		expect(r.unread).toEqual(['Boot pool: could not be read', 'SMB settings: could not be read']);
+		expect(r.findings.map((f) => f.key)).toEqual(['boot:single']);
+		hub.stop();
+	});
+});
