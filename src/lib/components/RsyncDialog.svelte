@@ -169,7 +169,7 @@
 					</select>
 				</label>
 				<label class="field"><span class="small muted">Runs as (on this server)</span>
-					<input bind:value={user} list="rsync-users" autocomplete="off" spellcheck="false" aria-label="Runs as" placeholder="account name" />
+					<input bind:value={user} list="rsync-users" class="wide" autocomplete="off" spellcheck="false" aria-label="Runs as" placeholder="account name" />
 					<datalist id="rsync-users">{#each choices?.users ?? [] as u (u)}<option value={u}></option>{/each}</datalist>
 				</label>
 			</div>
@@ -289,6 +289,9 @@
 	}
 	.num {
 		width: 5rem;
+	}
+	.wide {
+		width: 14rem;
 	}
 	.days {
 		gap: 0.9rem;
