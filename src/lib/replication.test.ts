@@ -68,6 +68,10 @@ describe('retentionText and triggerText', () => {
 });
 
 describe('replicationNotes', () => {
+	it('does not double the full stop when the error already ends with one', () => {
+		const n = replicationNotes([task({ state: { state: 'ERROR', at: NOW, lastSnapshot: null, error: 'dataset is busy.' } })], NOW);
+		expect(n[0]!.text).toMatch(/: dataset is busy\.$/);
+	});
 	it('flags a failed task with its error', () => {
 		const n = replicationNotes([task({ state: { state: 'ERROR', at: NOW, lastSnapshot: null, error: 'connection refused' } })], NOW);
 		expect(n).toHaveLength(1);

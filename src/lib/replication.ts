@@ -115,7 +115,7 @@ const DAY = 86_400_000;
 export function replicationNotes(tasks: readonly ReplicationTask[], now: number): ReplicationNote[] {
 	const notes: ReplicationNote[] = [];
 	for (const t of tasks) {
-		if (t.state.state === 'ERROR') notes.push({ tone: 'bad', task: t.name, text: `${t.name} failed${t.state.error ? `: ${t.state.error}` : ''}.` });
+		if (t.state.state === 'ERROR') notes.push({ tone: 'bad', task: t.name, text: `${t.name} failed${t.state.error ? `: ${t.state.error.replace(/[.\s]+$/, '')}` : ''}.` });
 		if (!t.enabled) continue;
 		if (t.auto && t.snapshotTasks.length > 0 && t.snapshotTasks.every((s) => !s.enabled)) notes.push({ tone: 'warn', task: t.name, text: `${t.name} is bound to periodic snapshot tasks that are all switched off, so nothing new is made to send.` });
 		else if (t.auto && t.state.at !== null && t.state.state === 'FINISHED' && now - t.state.at > 7 * DAY) notes.push({ tone: 'warn', task: t.name, text: `${t.name} last finished more than a week ago.` });

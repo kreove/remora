@@ -20,7 +20,8 @@ export interface BackupProblem {
 export const STALE_DAYS = 7;
 const DAY = 86_400_000;
 
-const clip = (s: string): string => (s.length > 300 ? `${s.slice(0, 297)}…` : s);
+/** The error text cut to 300 characters, without a closing full stop (the sentence around it adds one; TrueNAS's messages usually end in one already). */
+const clip = (s: string): string => (s.length > 300 ? `${s.slice(0, 297)}…` : s.replace(/[.\s]+$/, ''));
 
 /** A task that failed its last run (even a task switched off since: it did not finish) is red; an enabled automatic task whose last success is over a week old is amber. */
 export function backupProblems(replication: readonly ReplicationTask[], sync: readonly SyncTask[], now: number): BackupProblem[] {

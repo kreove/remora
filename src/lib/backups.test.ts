@@ -16,6 +16,11 @@ describe('backupProblems', () => {
 	it('says nothing about healthy tasks', () => {
 		expect(backupProblems([repl()], [sync(), sync({ kind: 'rsync', id: 3 })], NOW)).toEqual([]);
 	});
+	it('does not double the full stop when TrueNAS ends its error with one', () => {
+		const p = backupProblems([repl({ state: { state: 'ERROR', error: 'cannot receive incremental stream: dataset is busy.' } })], [], NOW);
+		expect(p[0]!.text).toContain('dataset is busy. The Replication page');
+		expect(p[0]!.text).not.toContain('..');
+	});
 	it('reports a failed replication task in red with its error, keyed by task', () => {
 		const p = backupProblems([repl({ state: { state: 'ERROR', error: 'connection refused' } })], [], NOW);
 		expect(p).toHaveLength(1);

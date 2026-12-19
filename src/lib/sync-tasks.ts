@@ -95,7 +95,7 @@ export function syncNotes(tasks: readonly SyncTask[], now: number): SyncNote[] {
 	const notes: SyncNote[] = [];
 	for (const t of tasks) {
 		const label = `${t.kind === 'cloud' ? 'Cloud sync' : 'Rsync'} task “${t.name}”`;
-		if (t.job?.state === 'FAILED') notes.push({ tone: 'bad', text: `${label} failed${t.job.error ? `: ${t.job.error}` : ''}.` });
+		if (t.job?.state === 'FAILED') notes.push({ tone: 'bad', text: `${label} failed${t.job.error ? `: ${t.job.error.replace(/[.\s]+$/, '')}` : ''}.` });
 		if (!t.enabled) continue;
 		if (t.locked) notes.push({ tone: 'warn', text: `${label} is on a locked dataset, so it cannot run.` });
 		else if (t.job?.state === 'SUCCESS' && t.job.finishedAt !== null && t.schedule !== 'when run by hand' && now - t.job.finishedAt > 7 * DAY) notes.push({ tone: 'warn', text: `${label} last succeeded more than a week ago.` });
