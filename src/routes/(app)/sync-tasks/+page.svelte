@@ -6,6 +6,8 @@
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
+	import RsyncDeleteDialog from '#lib/components/RsyncDeleteDialog.svelte';
+	import RsyncDialog from '#lib/components/RsyncDialog.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -50,6 +52,16 @@
 	}
 	const isRunning = (task: SyncTask): boolean => task.job?.state === 'RUNNING' || task.job?.state === 'WAITING';
 
+	// Make, edit and delete rsync tasks: one dialog at a time. `{}` is a new task.
+	let rsyncDialog = $state<{ task?: SyncTask } | null>(null);
+	let deleting = $state<SyncTask | null>(null);
+	async function dialogDone(text: string): Promise<void> {
+		rsyncDialog = null;
+		deleting = null;
+		actionNote = { tone: 'ok', text };
+		await invalidateAll();
+	}
+
 	async function refresh(): Promise<void> {
 		loading = true;
 		try {
@@ -68,7 +80,10 @@
 </script>
 
 {#snippet section(title: string, empty: string, tasks: SyncTask[] | null, unread: string)}
-	<h2>{title}</h2>
+	<div class="sect-head">
+		<h2>{title}</h2>
+		{#if title === 'Rsync' && canWrite && tasks !== null}<button type="button" onclick={() => (rsyncDialog = {})}>New rsync task…</button>{/if}
+	</div>
 	{#if tasks === null}
 		<p class="muted">{unread}</p>
 	{:else if tasks.length === 0}
@@ -106,6 +121,10 @@
 													<button type="button" class="link" disabled={isRunning(task)} onclick={() => begin(task, 'sync-disable')}>Switch off</button>
 												{:else}
 													<button type="button" class="link" onclick={() => begin(task, 'sync-enable')}>Switch on</button>
+												{/if}
+												{#if task.kind === 'rsync'}
+													<button type="button" class="link" disabled={isRunning(task)} title={isRunning(task) ? 'It is running: wait until it has finished.' : 'Change its description, schedule or options'} onclick={() => (rsyncDialog = { task })}>Edit…</button>
+													<button type="button" class="link" disabled={isRunning(task)} title={isRunning(task) ? 'It is running: wait until it has finished.' : 'Delete the task (no file is deleted)'} onclick={() => (deleting = task)}>Delete…</button>
 												{/if}
 											</div>
 										{/if}
@@ -152,8 +171,8 @@
 	<div>
 		<h1>Cloud sync and rsync</h1>
 		<p class="muted small">
-			The tasks that copy a folder to or from a cloud storage account (cloud sync) or another host (rsync): where each goes, when it runs, and how its last run ended. Admins can run a task now and switch one on or off; nothing else about a task
-			is changed here, and no login, key or script is ever read. Copies to another TrueNAS server are on the <a href={href('/replication')}>Replication</a> page.
+			The tasks that copy a folder to or from a cloud storage account (cloud sync) or another host (rsync): where each goes, when it runs, and how its last run ended. Admins can run a task now, switch one on or off, and make, edit and delete rsync tasks (over an SSH connection that exists in TrueNAS);
+			cloud sync tasks and their accounts are set up in TrueNAS. No login, key or script is ever read. Copies to another TrueNAS server are on the <a href={href('/replication')}>Replication</a> page.
 		</p>
 	</div>
 	<div class="actions">
@@ -163,6 +182,9 @@
 </header>
 
 {#if actionNote}<p class="panel note {actionNote.tone === 'bad' ? 'bad' : 'ok'}" role={actionNote.tone === 'bad' ? 'alert' : 'status'}>{actionNote.text}</p>{/if}
+
+{#if rsyncDialog}<RsyncDialog task={rsyncDialog.task} onclose={() => (rsyncDialog = null)} ondone={dialogDone} />{/if}
+{#if deleting}<RsyncDeleteDialog task={deleting} onclose={() => (deleting = null)} ondone={dialogDone} />{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the tasks: {data.problem}</p>{/if}
 
@@ -174,6 +196,12 @@
 {/if}
 
 <style>
+	.sect-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
 	.page-head {
 		display: flex;
 		align-items: flex-start;

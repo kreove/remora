@@ -155,7 +155,10 @@ export interface ExtraMethods {
 	'cloudsync.sync': { params: [number]; result: number };
 	'cloudsync.update': { params: [number, { enabled: boolean }]; result: unknown };
 	'rsynctask.run': { params: [number]; result: number };
-	'rsynctask.update': { params: [number, { enabled: boolean }]; result: unknown };
+	// Rsync tasks (user's request 2026-12-19): create over SSH, change the description, schedule and option flags, delete. See server/rsync-writes.ts for what is ever sent.
+	'rsynctask.update': { params: [number, RsyncUpdateParam]; result: unknown };
+	'rsynctask.create': { params: [RsyncCreateParam]; result: { id: number } };
+	'rsynctask.delete': { params: [number]; result: boolean };
 	// Upgrading a pool's ZFS feature flags (user's request 2026-12-17): the pool's id and nothing else; one way, see pool-upgrade.ts.
 	'pool.upgrade': { params: [number]; result: true };
 	// Deleting a VM (user's request 2026-12-17): never `zvols: true` or `force: true`.
@@ -289,6 +292,45 @@ export interface ReplicationUpdateParam {
 	speed_limit?: number | null;
 	retries?: number;
 	hold_pending_snapshots?: boolean;
+}
+
+/** An rsync task over SSH with an existing SSH connection (user's request 2026-12-19). No `extra`, `ssh_keyscan` or `quiet`, and never a module. */
+export interface RsyncCreateParam {
+	path: string;
+	user: string;
+	mode: 'SSH';
+	remotehost: string;
+	remoteport: number;
+	ssh_credentials: number;
+	remotepath: string;
+	direction: 'PUSH' | 'PULL';
+	desc: string;
+	schedule: { minute: string; hour: string; dom: string; month: string; dow: string };
+	recursive: boolean;
+	times: boolean;
+	compress: boolean;
+	archive: boolean;
+	delete: boolean;
+	preserveperm: boolean;
+	preserveattr: boolean;
+	delayupdates: boolean;
+	enabled: boolean;
+	validate_rpath: boolean;
+}
+
+/** What an update ever carries: the description, the schedule, the option flags, or `enabled` alone (switching on and off, sync-writes.ts). */
+export interface RsyncUpdateParam {
+	desc?: string;
+	schedule?: { minute: string; hour: string; dom: string; month: string; dow: string };
+	enabled?: boolean;
+	recursive?: boolean;
+	times?: boolean;
+	compress?: boolean;
+	archive?: boolean;
+	delete?: boolean;
+	preserveperm?: boolean;
+	preserveattr?: boolean;
+	delayupdates?: boolean;
 }
 
 /** An automatic pull over SSH on its own schedule (no snapshot task is bound to a pull) into a new dataset here: the other shape Remora creates (user's request 2026-12-19). */

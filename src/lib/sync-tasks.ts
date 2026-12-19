@@ -3,7 +3,21 @@
  * and what deserves a look. Types and pure rules shared by the server's shaping and the page. **Nothing secret is here**: no cloud login, no encryption password or salt,
  * no pre or post script, no rsync arguments, no SSH key.
  */
-import { describeSchedule } from './snapshots.ts';
+import { describeSchedule, type TaskSchedule } from './snapshots.ts';
+
+/** The rsync options that can be on or off, as TrueNAS names them. */
+export const RSYNC_FLAGS = ['archive', 'recursive', 'times', 'compress', 'delete', 'preserveperm', 'preserveattr', 'delayupdates'] as const;
+export type RsyncFlag = (typeof RSYNC_FLAGS)[number];
+export type RsyncFlags = Record<RsyncFlag, boolean>;
+
+/** What editing an rsync task needs and the list does not show: the description as stored, the account it runs as, the method, the options and the schedule's cron fields. */
+export interface RsyncDetail {
+	desc: string;
+	user: string | null;
+	mode: 'SSH' | 'MODULE';
+	flags: RsyncFlags;
+	cron: TaskSchedule | null;
+}
 
 export interface SyncJob {
 	/** SUCCESS, FAILED, ABORTED, RUNNING, WAITING… as TrueNAS names it. */
@@ -37,6 +51,8 @@ export interface SyncTask {
 	job: SyncJob | null;
 	/** Does this task remove files at the destination that the source no longer has? */
 	removesFiles: boolean;
+	/** Rsync tasks only: what the edit dialog starts from. Null for a cloud sync task. */
+	rsync: RsyncDetail | null;
 }
 
 export interface SyncTasksResponse {

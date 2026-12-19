@@ -19,6 +19,7 @@ function task(over: Partial<SyncTask> = {}): SyncTask {
 		locked: false,
 		job: { state: 'SUCCESS', percent: null, description: null, startedAt: NOW - DAY - 600_000, finishedAt: NOW - DAY, error: null },
 		removesFiles: false,
+		rsync: null,
 		...over
 	};
 }

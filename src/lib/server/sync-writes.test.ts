@@ -7,7 +7,7 @@ import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
 import { Writer } from './writer.ts';
 import type { SyncTask } from '../sync-tasks.ts';
 
-const task = (over: Partial<SyncTask> = {}): SyncTask => ({ kind: 'cloud', id: 2, name: 'photos', enabled: true, path: '/mnt/a/photos', direction: 'PUSH', remote: 'b/x on B2', schedule: 'daily at 00:00', mode: 'copy (never deletes)', options: [], locked: false, job: null, removesFiles: false, ...over });
+const task = (over: Partial<SyncTask> = {}): SyncTask => ({ kind: 'cloud', id: 2, name: 'photos', enabled: true, path: '/mnt/a/photos', direction: 'PUSH', remote: 'b/x on B2', schedule: 'daily at 00:00', mode: 'copy (never deletes)', options: [], locked: false, job: null, removesFiles: false, rsync: null, ...over });
 const job = (state: string) => ({ state, percent: null, description: null, startedAt: null, finishedAt: null, error: null });
 
 describe('parseSyncActionInput', () => {
@@ -100,12 +100,12 @@ describe('against a fake TrueNAS', () => {
 });
 
 describe('allowlist', () => {
-	it('lists only the four calls as writes and never create, delete, restore, abort or a one-time sync', () => {
+	it('lists the four calls as writes and never a cloud sync create, delete, restore, abort or a one-time sync (rsync create and delete are tested in rsync-writes.test.ts)', () => {
 		for (const m of ['cloudsync.sync', 'cloudsync.update', 'rsynctask.run', 'rsynctask.update']) {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['cloudsync.create', 'cloudsync.delete', 'cloudsync.restore', 'cloudsync.abort', 'cloudsync.sync_onetime', 'cloudsync.credentials.create', 'cloudsync.list_buckets', 'rsynctask.create', 'rsynctask.delete']) {
+		for (const m of ['cloudsync.create', 'cloudsync.delete', 'cloudsync.restore', 'cloudsync.abort', 'cloudsync.sync_onetime', 'cloudsync.credentials.create', 'cloudsync.list_buckets']) {
 			expect(isWriteMethod(m), m).toBe(false);
 		}
 	});

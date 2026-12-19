@@ -3,7 +3,8 @@
  * The queries never ask for a cloud login (`credentials.provider`), the encryption password or salt, the pre and post scripts, the extra arguments or an SSH key, and nothing here reads them.
  */
 import { toEpochMs } from '../format.ts';
-import { cloudMode, scheduleText, syncNotes, type SyncJob, type SyncTask, type SyncTasksResponse } from '../sync-tasks.ts';
+import { toTaskSchedule } from '../snapshots.ts';
+import { cloudMode, RSYNC_FLAGS, scheduleText, syncNotes, type RsyncFlags, type SyncJob, type SyncTask, type SyncTasksResponse } from '../sync-tasks.ts';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
@@ -81,7 +82,8 @@ export function toCloudTask(raw: unknown): SyncTask | null {
 		options,
 		locked: r.locked === true,
 		job: toJob(r.job),
-		removesFiles: mode === 'SYNC' || mode === 'MOVE'
+		removesFiles: mode === 'SYNC' || mode === 'MOVE',
+		rsync: null
 	};
 }
 
@@ -111,7 +113,14 @@ export function toRsyncTask(raw: unknown): SyncTask | null {
 		options: modes,
 		locked: r.locked === true,
 		job: toJob(r.job),
-		removesFiles: r.delete === true
+		removesFiles: r.delete === true,
+		rsync: {
+			desc: text(r.desc) ?? '',
+			user,
+			mode: r.mode === 'MODULE' ? 'MODULE' : 'SSH',
+			flags: Object.fromEntries(RSYNC_FLAGS.map((f) => [f, r[f] === true])) as RsyncFlags,
+			cron: r.schedule && typeof r.schedule === 'object' ? toTaskSchedule(r.schedule) : null
+		}
 	};
 }
 

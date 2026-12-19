@@ -395,11 +395,16 @@ const WRITES = {
 	'replication.restore': { job: false, action: 'restore from a replication task' },
 	// Cloud sync and rsync tasks (user's request 2026-12-18: "do 1"): run a task now (`cloudsync.sync [id]`, `rsynctask.run [id]`, both jobs) and switch one on or off (`cloudsync.update` and
 	// `rsynctask.update` with `{enabled}` and nothing else). Roles CLOUD_SYNC_WRITE and SNAPSHOT_TASK_WRITE, which also allow create, delete, restore, abort and every field of update: none listed
-	// (sync-writes.ts is the line, a test asserts it). Never `dry_run`, `cloudsync.restore|abort|create|delete|sync_onetime`, `cloudsync.credentials.*`, `rsynctask.create|delete`.
+	// (sync-writes.ts is the line, a test asserts it). Never `dry_run`, `cloudsync.restore|abort|create|delete|sync_onetime`, `cloudsync.credentials.*`.
+	// Rsync tasks can also be created, edited and deleted (user's request 2026-12-19: "Build rsync tasks"; rsync-writes.ts is the line, a test asserts the exact shapes): `rsynctask.create` over
+	// SSH with an existing connection, `rsynctask.update` with only the description, schedule and option flags that differ (or `{enabled}` from sync-writes.ts), `rsynctask.delete [id]`.
+	// Never `extra`, `ssh_keyscan`, `quiet`, a module setup, a change of folder, account, other end, connection or direction.
 	'cloudsync.sync': { job: true, action: 'run a cloud sync task' },
 	'cloudsync.update': { job: false, action: 'switch a cloud sync task on or off' },
 	'rsynctask.run': { job: true, action: 'run an rsync task' },
-	'rsynctask.update': { job: false, action: 'switch an rsync task on or off' },
+	'rsynctask.update': { job: false, action: 'change an rsync task' },
+	'rsynctask.create': { job: false, action: 'create an rsync task' },
+	'rsynctask.delete': { job: false, action: 'delete an rsync task' },
 	// Directory services (user's request 2026-12-17: "a control for joining a directory"; role DIRECTORY_SERVICE_WRITE, which on TrueNAS 27 needs Full Admin). Only an Active Directory
 	// join (`directoryservices.update` with a Kerberos user typed for that request, hostname and domain, nothing else) and a leave (`directoryservices.leave`, the same kind of login).
 	// Never IPA or LDAP, a Kerberos principal, idmap settings, `directoryservices.sync_keytab`, `cache_refresh`, the `kerberos.*` or `idmap.*` methods (directory-writes.ts is the line).

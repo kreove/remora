@@ -60,6 +60,19 @@ describe('shaping', () => {
 		expect(t.options).toEqual(['archive', 'deletes extra files at the destination']);
 		expect(JSON.stringify(t)).not.toContain('SECRET');
 	});
+	it('carries what the edit dialog starts from: the description, account, method, the eight options and the cron fields (days as numbers), and nothing for a cloud task', () => {
+		const t = toRsyncTask(rsync)!;
+		expect(t.rsync).toEqual({
+			desc: 'docs',
+			user: 'root',
+			mode: 'SSH',
+			flags: { archive: true, recursive: false, times: false, compress: false, delete: true, preserveperm: false, preserveattr: false, delayupdates: false },
+			cron: { minute: '30', hour: '3', dom: '*', month: '*', dow: '7', begin: '00:00', end: '23:59' }
+		});
+		expect(toRsyncTask({ ...rsync, mode: 'MODULE' })!.rsync!.mode).toBe('MODULE');
+		expect(toRsyncTask({ ...rsync, schedule: null })!.rsync!.cron).toBeNull();
+		expect(toCloudTask(cloud)!.rsync).toBeNull();
+	});
 	it('names an rsync module, and falls back to the path or id for a nameless task', () => {
 		expect(toRsyncTask({ ...rsync, mode: 'MODULE', remotemodule: 'backups' })!.remote).toBe('module backups on backup.lan');
 		expect(toRsyncTask({ id: 9, path: '/mnt/x' })!.name).toBe('/mnt/x');
