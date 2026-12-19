@@ -173,7 +173,12 @@
 					<datalist id="rsync-users">{#each choices?.users ?? [] as u (u)}<option value={u}></option>{/each}</datalist>
 				</label>
 			</div>
-			{#if direction === 'PULL'}<p class="small warn">A fetch writes into this folder: files here that the other host does not have are removed if “Delete extra files” is on.</p>{/if}
+			{#if direction === 'PULL'}
+				<p class="small warn">A fetch writes into this folder: files here that the other host does not have are removed if “Delete extra files” is on.</p>
+				<p class="small muted">The account above must be able to write in the folder. A dataset made just now belongs to root, so the run would fail with “rsync command returned 23”: change its owner first (Files page, Properties).</p>
+			{:else}
+				<p class="small muted">The account above must be able to read the folder, and the SSH connection’s user must be able to write at the other end.</p>
+			{/if}
 			<div class="row">
 				<label class="field grow"><span class="small muted">The other host</span><input bind:value={remoteHost} spellcheck="false" autocomplete="off" aria-label="The other host" placeholder="file02.lan or user@file02.lan" /></label>
 				<label class="field"><span class="small muted">SSH port</span><input type="number" min="1" max="65535" bind:value={remotePort} class="num" aria-label="SSH port" /></label>
