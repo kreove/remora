@@ -117,7 +117,7 @@ export async function pullBlocked(ctx: PullContext, input: PullInput): Promise<s
 	if (tp) return tp;
 	const names = await ctx.local.replicationNames();
 	if (names === null) return 'The replication tasks of this server could not be read, so Remora cannot tell whether this one exists already.';
-	if (names.some((n) => n.toLowerCase() === pullTaskName(input.source, input.sourceDataset, input.targetDataset).toLowerCase())) return 'A replication task for this dataset and source already exists on this server.';
+	if (names.some((n) => n.toLowerCase() === pullTaskName(ctx.source.hostname || input.source, input.sourceDataset, input.targetDataset).toLowerCase())) return 'A replication task for this dataset and source already exists on this server.';
 	if (ctx.source.address.fingerprint && !input.acceptUnverifiedCertificate) return 'That server uses a certificate TrueNAS cannot check (Remora pins it). Tick the box to let this one connection go ahead without that check.';
 	return null;
 }
@@ -135,7 +135,7 @@ export async function runPull(ctx: PullContext, input: PullInput): Promise<PullR
 	);
 
 	// 2. the replication task
-	const name = pullTaskName(input.source, input.sourceDataset, input.targetDataset);
+	const name = pullTaskName(ctx.source.hostname || input.source, input.sourceDataset, input.targetDataset);
 	let replicationId: number;
 	try {
 		const { result } = await writer.run(

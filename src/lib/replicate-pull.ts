@@ -8,7 +8,7 @@
 import { namingProblem } from './snapshots.ts';
 import { parentOf, targetNameProblem } from './replicate.ts';
 
-/** The task's name: readable in TrueNAS and unique for the other server, its dataset and the local dataset. */
+/** The task name: readable in TrueNAS and unique for the other server (its host name, not its Remora id: that is `primary` for the main server), its dataset and the local dataset. */
 export function pullTaskName(sourceId: string, source: string, target: string): string {
 	return `${sourceId}:${source} to ${target}`.slice(0, 120);
 }
