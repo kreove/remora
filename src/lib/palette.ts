@@ -59,6 +59,7 @@ export const PAGES: Command[] = [
 	{ id: 'page:zfs', title: 'ZFS', group: 'Page', keywords: 'pool status health scrub resilver vdev raidz mirror disks settings temperature', href: '/zfs' },
 	{ id: 'page:monitoring', title: 'Monitoring', group: 'Page', keywords: 'reporting graphs charts history cpu memory ram network traffic disk io temperature load performance', href: '/monitoring' },
 	{ id: 'page:shares', title: 'Shares', group: 'Page', keywords: 'smb nfs cifs exports', href: '/shares' },
+	{ id: 'page:share-settings', title: 'SMB and NFS settings', group: 'Page', keywords: 'smb nfs cifs service settings workgroup netbios protocol encryption multichannel listen address bind mountd statd versions ports', href: '/shares/settings' },
 	{ id: 'page:sync-tasks', title: 'Cloud sync and rsync', group: 'Page', keywords: 'cloudsync rsync backup copy s3 b2 backblaze dropbox google drive onedrive remote tasks', href: '/sync-tasks' },
 	{ id: 'page:replication', title: 'Replication', group: 'Page', keywords: 'replicate backup copy send receive push pull ssh remote target zettarepl tasks', href: '/replication' },
 	{ id: 'page:snapshots', title: 'Snapshots', group: 'Page', keywords: 'zfs snapshot tasks periodic retention backup', href: '/snapshots' },

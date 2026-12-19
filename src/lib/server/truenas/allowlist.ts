@@ -160,6 +160,11 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'nvmet.port.transport_address_choices',
 	// the S3 page (read-only for everyone): the S3 service's settings, the buckets, the access keys (never a secret: see S3_KEY_FIELDS) and the addresses it
 	// can listen on. TrueNAS returns a secret only from s3.accesskey.create and a rotating update, never from a query.
+	// the SMB and NFS service settings page: the global settings of the two services and the addresses they may listen on (picked field by field in share-settings.ts: never `smb_options`, the SID)
+	'smb.config',
+	'smb.bindip_choices',
+	'nfs.config',
+	'nfs.bindip_choices',
 	's3.config',
 	's3.bindip_choices',
 	's3.accesskey.query',
@@ -178,6 +183,10 @@ export interface WriteMethod {
 
 const WRITES = {
 	'sharing.smb.create': { job: false, action: 'create SMB share' },
+	// SMB and NFS service settings (user's request 2026-12-19; roles SHARING_SMB_WRITE and SHARING_NFS_WRITE): one object parameter with only the fields that differ, in the shapes share-settings.ts builds. Never
+	// ntlmv1_auth, smb_options, admin_group, the guest account, masks, aliases, syslog, debug, or for NFS the nfsd count, allow_nonroot, Kerberos, the NFSv4 domain, logging and RDMA.
+	'smb.update': { job: false, action: 'change the SMB service settings' },
+	'nfs.update': { job: false, action: 'change the NFS service settings' },
 	'sharing.smb.update': { job: false, action: 'change SMB share' },
 	'sharing.smb.delete': { job: false, action: 'delete SMB share' },
 	'sharing.nfs.create': { job: false, action: 'create NFS share' },

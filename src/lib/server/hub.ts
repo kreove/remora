@@ -121,6 +121,10 @@ import {
 	zfsPoolsQuery,
 	bootEnvironmentsQuery,
 	bootStateQuery,
+	nfsBindipQuery,
+	nfsConfigQuery,
+	smbBindipQuery,
+	smbConfigQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -178,6 +182,8 @@ import { toAccounts } from './accounts.ts';
 import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
+import { toAddresses, toNfsSettings, toSmbSettings } from './share-settings.ts';
+import type { ShareSettingsResponse } from '../share-settings.ts';
 import { toQuotaRows } from './quotas.ts';
 import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
 import { leaves } from '../zfs.ts';
@@ -1157,6 +1163,39 @@ export class Hub {
 		const value = await this.bootPool();
 		this.#bootPoolCache = { at: now, value };
 		return value;
+	}
+
+	/**
+	 * The SMB and NFS service settings page, and the facts the change rules decide on: the two configurations, the addresses each may listen on, whether each service runs and starts at boot,
+	 * and whether the server is bound to a directory. Each part is read on its own and is null when TrueNAS could not answer (and then no change is decided on it).
+	 */
+	async shareSettings(): Promise<ShareSettingsResponse> {
+		const client = this.#requireClient();
+		const [smb, nfs, smbAddr, nfsAddr, smbSvc, nfsSvc, dir] = await Promise.all([
+			rpc(client, 'smb.config', smbConfigQuery()).catch(() => null),
+			rpc(client, 'nfs.config', nfsConfigQuery()).catch(() => null),
+			rpc(client, 'smb.bindip_choices', smbBindipQuery()).catch(() => null),
+			rpc(client, 'nfs.bindip_choices', nfsBindipQuery()).catch(() => null),
+			this.serviceTarget('cifs').catch(() => null),
+			this.serviceTarget('nfs').catch(() => null),
+			this.directoryInfo()
+		]);
+		const out: ShareSettingsResponse = {
+			smb: toSmbSettings(smb),
+			nfs: toNfsSettings(nfs),
+			smbAddresses: toAddresses(smbAddr),
+			nfsAddresses: toAddresses(nfsAddr),
+			smbService: { state: smbSvc?.state ?? null, enabled: smbSvc ? smbSvc.enabled : null },
+			nfsService: { state: nfsSvc?.state ?? null, enabled: nfsSvc ? nfsSvc.enabled : null },
+			directoryBound: dir ? dir.type !== null : null,
+			problems: [],
+			readAt: Date.now()
+		};
+		if (!out.smb) out.problems.push('The SMB settings could not be read.');
+		if (!out.nfs) out.problems.push('The NFS settings could not be read.');
+		if (out.smb && out.smbAddresses === null) out.problems.push('The addresses SMB may listen on could not be read.');
+		if (out.nfs && out.nfsAddresses === null) out.problems.push('The addresses NFS may listen on could not be read.');
+		return out;
 	}
 
 	/** The Boot environments page: the boot pool and the environments, each read on its own so one failing does not hide the other. */

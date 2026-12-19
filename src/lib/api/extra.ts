@@ -231,6 +231,8 @@ export interface ExtraMethods {
 		result: number;
 	};
 	// Boot environments: one object parameter each (the 27 docs show no positional ones); none is a job.
+	'smb.update': { params: [{ netbiosname?: string; workgroup?: string; description?: string; minimum_protocol?: 'SMB1' | 'SMB2' | 'SMB3'; encryption?: 'DEFAULT' | 'NEGOTIATE' | 'DESIRED' | 'REQUIRED'; aapl_extensions?: boolean; localmaster?: boolean; multichannel?: boolean; bindip?: string[] }]; result: unknown };
+	'nfs.update': { params: [{ protocols?: Array<'NFSV3' | 'NFSV4'>; bindip?: string[]; mountd_port?: number | null; rpcstatd_port?: number | null; rpclockd_port?: number | null; userd_manage_gids?: boolean }]; result: unknown };
 	'boot.scrub': { params: []; result: number };
 	'boot.environment.keep': { params: [{ id: string; value: boolean }]; result: unknown };
 	'boot.environment.activate': { params: [{ id: string }]; result: unknown };

@@ -94,6 +94,7 @@ const GROUPS: ReadonlyArray<{ id: string; label: string | null; items: readonly 
 		label: 'Sharing',
 		items: [
 			{ href: '/shares', label: 'Shares', icon: 'shares' },
+			{ href: '/shares/settings', label: 'SMB and NFS settings', icon: 'settings' },
 			{ href: '/iscsi', label: 'iSCSI', icon: 'iscsi' },
 			{ href: '/nvmeof', label: 'NVMe-oF', icon: 'nvmeof' },
 			{ href: '/s3', label: 'S3', icon: 's3' }

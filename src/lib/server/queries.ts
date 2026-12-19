@@ -427,6 +427,12 @@ export function smbShareConnectionsQuery(): Params<'smb.status'> {
 	return ['SHARES'];
 }
 
+/** The global settings of the SMB and NFS services, and the addresses each may listen on (no parameters). */
+export const smbConfigQuery = (): Params<'smb.config'> => [];
+export const nfsConfigQuery = (): Params<'nfs.config'> => [];
+export const smbBindipQuery = (): Params<'smb.bindip_choices'> => [];
+export const nfsBindipQuery = (): Params<'nfs.bindip_choices'> => [];
+
 /** The boot pool's state: health, space, the last scan and its disks (the answer has the shape of a pool.query row). */
 export function bootStateQuery(): Params<'boot.get_state'> {
 	return [];
