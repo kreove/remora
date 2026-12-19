@@ -230,6 +230,11 @@ export interface ExtraMethods {
 		params: [{ service_type: 'ACTIVEDIRECTORY'; credential: { credential_type: 'KERBEROS_USER'; username: string; password: string }; enable: true; configuration: { service_type: 'ACTIVEDIRECTORY'; hostname: string; domain: string; computer_account_ou?: string } }];
 		result: number;
 	};
+	// Boot environments: one object parameter each (the 27 docs show no positional ones); none is a job.
+	'boot.environment.keep': { params: [{ id: string; value: boolean }]; result: unknown };
+	'boot.environment.activate': { params: [{ id: string }]; result: unknown };
+	'boot.environment.destroy': { params: [{ id: string }]; result: null };
+	'boot.environment.clone': { params: [{ id: string; target: string }]; result: unknown };
 	'directoryservices.leave': { params: [{ credential: { credential_type: 'KERBEROS_USER'; username: string; password: string } }]; result: number };
 	'catalog.update': { params: [{ preferred_trains: string[] }]; result: unknown };
 	'catalog.sync': { params: []; result: number };

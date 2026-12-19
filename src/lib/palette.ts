@@ -62,6 +62,7 @@ export const PAGES: Command[] = [
 	{ id: 'page:sync-tasks', title: 'Cloud sync and rsync', group: 'Page', keywords: 'cloudsync rsync backup copy s3 b2 backblaze dropbox google drive onedrive remote tasks', href: '/sync-tasks' },
 	{ id: 'page:replication', title: 'Replication', group: 'Page', keywords: 'replicate backup copy send receive push pull ssh remote target zettarepl tasks', href: '/replication' },
 	{ id: 'page:snapshots', title: 'Snapshots', group: 'Page', keywords: 'zfs snapshot tasks periodic retention backup', href: '/snapshots' },
+	{ id: 'page:boot', title: 'Boot environments', group: 'Page', keywords: 'boot environment rollback update activate next boot clone keep', href: '/boot' },
 	{ id: 'page:vms', title: 'Virtual machines', group: 'Page', keywords: 'vm kvm guest hypervisor cpu memory console display zvol nic', href: '/vms' },
 	{ id: 'page:apps', title: 'Apps', group: 'Page', keywords: 'applications containers docker upgrades', href: '/apps' },
 	{ id: 'page:alerts', title: 'Alerts', group: 'Page', keywords: 'warnings errors notifications', href: '/alerts' },

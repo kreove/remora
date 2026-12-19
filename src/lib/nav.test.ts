@@ -17,8 +17,8 @@ describe('buildNav', () => {
 	it('shows every page exactly once', () => {
 		const all = hrefs(buildNav({ filesEnabled: true, isAdmin: true, multiServer: true }));
 		expect(new Set(all).size).toBe(all.length);
-		expect(all).toHaveLength(26);
-		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(25);
+		expect(all).toHaveLength(27);
+		expect(hrefs(buildNav({ filesEnabled: true, isAdmin: true }))).toHaveLength(26);
 	});
 
 	it('shows the page with all the servers only when there are several, and the Servers page to admins', () => {
@@ -62,7 +62,7 @@ describe('currentHref', () => {
 
 	it('lists System settings in the Server group, after System', () => {
 		const server = buildNav({ filesEnabled: true, isAdmin: false }).find((x) => x.id === 'server')!;
-		expect(server.items.map((i) => i.href).slice(0, 3)).toEqual(['/system', '/system/settings', '/directory']);
+		expect(server.items.map((i) => i.href).slice(0, 3)).toEqual(['/system', '/system/settings', '/boot']);
 	});
 });
 

@@ -119,6 +119,7 @@ import {
 	upgradeSummaryQuery,
 	usersQuery,
 	zfsPoolsQuery,
+	bootEnvironmentsQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -160,6 +161,8 @@ import type { ServiceRow, SmbClients, SystemResponse } from '../system.ts';
 import { toScrubTarget, type ScrubTarget } from './scrub-writes.ts';
 import { toUpgradeTarget, type UpgradeTarget } from './pool-upgrade.ts';
 import { toDirectory } from './directory.ts';
+import { toBootEnvironments } from './boot.ts';
+import type { BootEnv, BootResponse } from '../boot.ts';
 import { suggestHostname, type DirectoryInfo, type DirectoryResponse } from '../directory.ts';
 import { SpaceHistory } from './space-history.ts';
 import { toSample, toSpace } from './space.ts';
@@ -1117,6 +1120,21 @@ export class Hub {
 		} catch {
 			return null;
 		}
+	}
+
+	/** The boot environments, read fresh. Null when TrueNAS could not answer, so a change is never decided on a partial answer. */
+	async bootEnvironments(): Promise<BootEnv[] | null> {
+		try {
+			return toBootEnvironments(await rpc(this.#requireClient(), 'boot.environment.query', bootEnvironmentsQuery()));
+		} catch {
+			return null;
+		}
+	}
+
+	/** The Boot environments page. */
+	async boot(): Promise<BootResponse> {
+		const environments = await this.bootEnvironments();
+		return { environments: environments ?? [], problems: environments ? [] : ['The boot environments could not be read.'], readAt: Date.now() };
 	}
 
 	/** The Directory services page: the state, plus a host name to offer in the join form. */

@@ -55,6 +55,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the Apps settings page: the Docker service (status, pool, address pools, mirrors), the catalog's trains, the images on the box, the registries (never selecting a password: REGISTRY_FIELDS) and the space left
 	'docker.config',
 	'docker.status',
+	// the Boot environments page: the environments TrueNAS keeps on the boot pool (name, dataset, which runs now and which boots next, created, size, keep flag); nothing secret
+	'boot.environment.query',
 	// the Directory services page: whether TrueNAS is bound to a directory and in what state, and the settings of the binding (the answer also carries the bind credential, which
 	// directory.ts never passes on: `toDirectory` picks fields, a test checks no password can come out)
 	'directoryservices.status',
@@ -410,6 +412,13 @@ const WRITES = {
 	'rsynctask.update': { job: false, action: 'change an rsync task' },
 	'rsynctask.create': { job: false, action: 'create an rsync task' },
 	'rsynctask.delete': { job: false, action: 'delete an rsync task' },
+	// Boot environments (user's request 2026-12-19: "build the boot environments page"; role BOOT_ENV_WRITE, which on TrueNAS 27 needs Full Admin). Keep flag, use at the next boot,
+	// delete and clone, each sent as one object parameter in the shapes boot-writes.ts builds, for an environment read fresh; none is a job. Everything else about the boot pool
+	// (`boot.attach`, `boot.detach`, `boot.replace`, `boot.scrub`, `boot.set_scrub_interval`, `boot.update_initramfs`) stays unlisted.
+	'boot.environment.keep': { job: false, action: 'keep or stop keeping a boot environment' },
+	'boot.environment.activate': { job: false, action: 'choose the boot environment for the next boot' },
+	'boot.environment.destroy': { job: false, action: 'delete a boot environment' },
+	'boot.environment.clone': { job: false, action: 'clone a boot environment' },
 	// Directory services (user's request 2026-12-17: "a control for joining a directory"; role DIRECTORY_SERVICE_WRITE, which on TrueNAS 27 needs Full Admin). Only an Active Directory
 	// join (`directoryservices.update` with a Kerberos user typed for that request, hostname and domain, nothing else) and a leave (`directoryservices.leave`, the same kind of login).
 	// Never IPA or LDAP, a Kerberos principal, idmap settings, `directoryservices.sync_keytab`, `cache_refresh`, the `kerberos.*` or `idmap.*` methods (directory-writes.ts is the line).

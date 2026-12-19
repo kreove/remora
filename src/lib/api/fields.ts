@@ -165,6 +165,9 @@ export const APP_FIELDS = [
 	'active_workloads'
 ] as const;
 
+/** Boot environments (nothing secret in them). */
+export const BOOT_ENV_FIELDS = ['id', 'dataset', 'active', 'activated', 'created', 'used_bytes', 'keep', 'can_activate'] as const;
+
 /** Periodic snapshot tasks. None of these is secret (`vmware_sync` is left out: unused here). */
 export const SNAPSHOT_TASK_FIELDS = [
 	'id',

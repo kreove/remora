@@ -86,7 +86,7 @@ describe('the allowlist', () => {
 		expect(isReadMethod('update.run')).toBe(false);
 		expect(isReadMethod('update.available_versions')).toBe(true);
 		expect(isWriteMethod('update.available_versions')).toBe(false);
-		for (const m of ['update.update', 'update.download', 'update.manual', 'update.file', 'system.reboot', 'system.shutdown', 'boot.environment.activate']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['update.update', 'update.download', 'update.manual', 'update.file', 'system.reboot', 'system.shutdown']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });
 

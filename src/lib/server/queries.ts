@@ -2,7 +2,7 @@
  * The exact calls Remora makes, in one place. The hub, the datasets endpoint and the fixture
  * recorder all use these, so recorded fixtures match what the app asks for.
  */
-import { APP_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, S3_BUCKET_FIELDS, S3_KEY_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, NVME_HOST_FIELDS, NVME_LINK_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
+import { APP_FIELDS, BOOT_ENV_FIELDS, DATASET_DETAIL_FIELDS, DATASET_FIELDS, DISK_FIELDS, GROUP_FIELDS, ISCSI_AUTH_FIELDS, S3_BUCKET_FIELDS, S3_KEY_FIELDS, ISCSI_EXTENT_FIELDS, JOB_FIELDS, NFS_FIELDS, NVME_HOST_FIELDS, NVME_LINK_FIELDS, POOL_FIELDS, SMB_FIELDS, SNAPSHOT_FIELDS, SNAPSHOT_TASK_FIELDS, USER_FIELDS, ZFS_POOL_FIELDS } from '../api/fields.ts';
 import type { Params } from '../api/types.ts';
 
 export function poolQuery(): Params<'pool.query'> {
@@ -425,6 +425,11 @@ export function smbSessionsQuery(): Params<'smb.status'> {
 /** Which shares each SMB session is connected to. */
 export function smbShareConnectionsQuery(): Params<'smb.status'> {
 	return ['SHARES'];
+}
+
+/** The boot environments (a handful of rows; sorted in code). */
+export function bootEnvironmentsQuery(): Params<'boot.environment.query'> {
+	return [[], { select: [...BOOT_ENV_FIELDS] }];
 }
 
 /** The services and whether they run and start at boot. `pids` and the rest are not needed. */
