@@ -23,6 +23,7 @@
 		type SysSettingsInfo,
 		type WebAccess
 	} from '#lib/sys-settings.ts';
+	import SshPanel from '#lib/components/SshPanel.svelte';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
@@ -445,6 +446,8 @@
 		</section>
 	{/if}
 {/if}
+
+{#if data.ssh}<SshPanel ssh={data.ssh} {canWrite} />{/if}
 
 <style>
 	.page-head {

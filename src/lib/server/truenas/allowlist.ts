@@ -165,6 +165,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'smb.bindip_choices',
 	'nfs.config',
 	'nfs.bindip_choices',
+	// the SSH service settings (picked field by field in ssh-settings.ts: ssh.config also holds the host's private keys, which are never passed on)
+	'ssh.config',
+	'ssh.bindiface_choices',
 	's3.config',
 	's3.bindip_choices',
 	's3.accesskey.query',
@@ -185,6 +188,8 @@ const WRITES = {
 	'sharing.smb.create': { job: false, action: 'create SMB share' },
 	// SMB and NFS service settings (user's request 2026-12-19; roles SHARING_SMB_WRITE and SHARING_NFS_WRITE): one object parameter with only the fields that differ, in the shapes share-settings.ts builds. Never
 	// ntlmv1_auth, smb_options, admin_group, the guest account, masks, aliases, syslog, debug, or for NFS the nfsd count, allow_nonroot, Kerberos, the NFSv4 domain, logging and RDMA.
+	// SSH service settings (user's request 2026-12-19; role SSH_WRITE): one object parameter with only the fields that differ. Never the host keys, the free-text options, Kerberos, the password-login groups, weak ciphers or SFTP logging.
+	'ssh.update': { job: false, action: 'change the SSH service settings' },
 	'smb.update': { job: false, action: 'change the SMB service settings' },
 	'nfs.update': { job: false, action: 'change the NFS service settings' },
 	'sharing.smb.update': { job: false, action: 'change SMB share' },

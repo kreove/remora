@@ -125,6 +125,8 @@ import {
 	nfsConfigQuery,
 	smbBindipQuery,
 	smbConfigQuery,
+	sshBindifaceQuery,
+	sshConfigQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -183,6 +185,8 @@ import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
 import { toAddresses, toNfsSettings, toSmbSettings } from './share-settings.ts';
+import { toInterfaces, toSshSettings } from './ssh-settings.ts';
+import type { SshSettingsResponse } from '../ssh-settings.ts';
 import type { ShareSettingsResponse } from '../share-settings.ts';
 import { toQuotaRows } from './quotas.ts';
 import { toScrubScheduleState, type ScrubScheduleState } from './scrub-schedule-writes.ts';
@@ -1225,6 +1229,23 @@ export class Hub {
 		if (!out.nfs) out.problems.push('The NFS settings could not be read.');
 		if (out.smb && out.smbAddresses === null) out.problems.push('The addresses SMB may listen on could not be read.');
 		if (out.nfs && out.nfsAddresses === null) out.problems.push('The addresses NFS may listen on could not be read.');
+		return out;
+	}
+
+	/**
+	 * The SSH service settings, and the facts the change rules decide on: the configuration (picked field by field: `ssh.config` holds the host's private keys), the interfaces it may listen on and whether
+	 * the service runs. Each part is read on its own and is null when TrueNAS could not answer (and then no change is decided on it).
+	 */
+	async sshSettings(): Promise<SshSettingsResponse> {
+		const client = this.#requireClient();
+		const [cfg, ifaces, svc] = await Promise.all([
+			rpc(client, 'ssh.config', sshConfigQuery()).catch(() => null),
+			rpc(client, 'ssh.bindiface_choices', sshBindifaceQuery()).catch(() => null),
+			this.serviceTarget('ssh').catch(() => null)
+		]);
+		const out: SshSettingsResponse = { ssh: toSshSettings(cfg), interfaces: toInterfaces(ifaces), state: svc?.state ?? null, atBoot: svc ? svc.enabled : null, problems: [], readAt: Date.now() };
+		if (!out.ssh) out.problems.push('The SSH settings could not be read.');
+		else if (out.interfaces === null) out.problems.push('The interfaces SSH may listen on could not be read.');
 		return out;
 	}
 

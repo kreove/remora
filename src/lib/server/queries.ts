@@ -428,6 +428,8 @@ export function smbShareConnectionsQuery(): Params<'smb.status'> {
 }
 
 /** The global settings of the SMB and NFS services, and the addresses each may listen on (no parameters). */
+export const sshConfigQuery = (): Params<'ssh.config'> => [];
+export const sshBindifaceQuery = (): Params<'ssh.bindiface_choices'> => [];
 export const smbConfigQuery = (): Params<'smb.config'> => [];
 export const nfsConfigQuery = (): Params<'nfs.config'> => [];
 export const smbBindipQuery = (): Params<'smb.bindip_choices'> => [];

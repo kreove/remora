@@ -68,7 +68,7 @@ describe('the allowlist', () => {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['service.reload', 'service.control', 'ssh.update']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['service.reload', 'service.control']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });
 
