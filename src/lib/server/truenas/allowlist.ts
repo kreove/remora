@@ -378,7 +378,7 @@ const WRITES = {
 	'vm.delete': { job: false, action: 'delete a virtual machine' },
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
-	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.update|delete|restore|run_onetime`, `keychaincredential.create|update|delete`, `replication.config.update`,
+	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.run_onetime` (update, delete and restore are listed later, each with its own rules), `keychaincredential.create|update|delete`, `replication.config.update`,
 	// `allow_from_scratch`, a pull, encryption or a netcat transport (replicate-writes.ts is the line, `lib/replicate.ts` the rules).
 	'keychaincredential.setup_ssh_connection': { job: false, action: 'set up an SSH connection to another server' },
 	'replication.create': { job: false, action: 'create a replication task' },
@@ -389,6 +389,9 @@ const WRITES = {
 	// speed limit, retries, hold pending snapshots; never route, direction, transport, SSH connection, snapshot task binding, naming, allow_from_scratch or encryption) and replication.delete [id]
 	// (the task only: no snapshot, dataset or SSH connection goes). Same REPLICATION_TASK_WRITE role.
 	'replication.delete': { job: false, action: 'delete a replication task' },
+	// ... and (user's request 2026-12-19) restoring from a push task: `replication.restore [id, {name, target_dataset}]` and nothing else, always into a NEW dataset on this server
+	// (replication-restore.ts is the line; a test asserts the exact call). Same REPLICATION_TASK_WRITE role; `run_onetime` stays unlisted.
+	'replication.restore': { job: false, action: 'restore from a replication task' },
 	// Cloud sync and rsync tasks (user's request 2026-12-18: "do 1"): run a task now (`cloudsync.sync [id]`, `rsynctask.run [id]`, both jobs) and switch one on or off (`cloudsync.update` and
 	// `rsynctask.update` with `{enabled}` and nothing else). Roles CLOUD_SYNC_WRITE and SNAPSHOT_TASK_WRITE, which also allow create, delete, restore, abort and every field of update: none listed
 	// (sync-writes.ts is the line, a test asserts it). Never `dry_run`, `cloudsync.restore|abort|create|delete|sync_onetime`, `cloudsync.credentials.*`, `rsynctask.create|delete`.

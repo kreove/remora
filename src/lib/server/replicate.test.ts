@@ -283,7 +283,7 @@ describe('allowlist', () => {
 			expect(isReadMethod(m)).toBe(false);
 		}
 		expect(isReadMethod('keychaincredential.query')).toBe(true);
-		for (const m of ['replication.restore', 'replication.run_onetime', 'replication.config.update', 'keychaincredential.create', 'keychaincredential.update', 'keychaincredential.delete', 'keychaincredential.generate_ssh_key_pair', 'keychaincredential.remote_ssh_semiautomatic_setup']) {
+		for (const m of ['replication.run_onetime', 'replication.config.update', 'keychaincredential.create', 'keychaincredential.update', 'keychaincredential.delete', 'keychaincredential.generate_ssh_key_pair', 'keychaincredential.remote_ssh_semiautomatic_setup']) {
 			expect(isWriteMethod(m), m).toBe(false);
 			expect(isReadMethod(m), m).toBe(false);
 		}

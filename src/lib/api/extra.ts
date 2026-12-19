@@ -140,6 +140,8 @@ export interface ExtraMethods {
 	'replication.update': { params: [number, ReplicationUpdateParam]; result: unknown };
 	// Deleting a task (user's request 2026-12-17): the id and nothing else; no snapshot, dataset or SSH connection is removed.
 	'replication.delete': { params: [number]; result: boolean };
+	// Restoring from a push task (user's request 2026-12-19): the task's id, a name for the new pull task and a NEW local dataset; answers the task it made.
+	'replication.restore': { params: [number, { name: string; target_dataset: string }]; result: { id: number; enabled?: boolean } };
 	// Virtual machine power (user's OK 2026-12-16): never overcommit, never force. stop and restart are jobs.
 	'vm.start': { params: [number, { overcommit: false }]; result: null };
 	'vm.stop': { params: [number, { force: false; force_after_timeout: false }]; result: number };

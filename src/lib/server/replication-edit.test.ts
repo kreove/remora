@@ -225,7 +225,7 @@ describe('the allowlist', () => {
 			expect(isWriteMethod(m), m).toBe(true);
 			expect(isReadMethod(m), m).toBe(false);
 		}
-		for (const m of ['replication.restore', 'replication.run_onetime', 'replication.config.update', 'keychaincredential.delete']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['replication.run_onetime', 'replication.config.update', 'keychaincredential.delete']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });
 

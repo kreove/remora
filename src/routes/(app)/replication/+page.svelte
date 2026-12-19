@@ -7,6 +7,8 @@
 	import ReplicateDialog from '#lib/components/ReplicateDialog.svelte';
 	import ReplicationEditDialog from '#lib/components/ReplicationEditDialog.svelte';
 	import ReplicationDeleteDialog from '#lib/components/ReplicationDeleteDialog.svelte';
+	import ReplicationRestoreDialog from '#lib/components/ReplicationRestoreDialog.svelte';
+	import { restoreSourceProblem } from '#lib/replication-restore.ts';
 	import type { ReplicationTask } from '#lib/replication.ts';
 	import { getLive } from '#lib/live.svelte.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -21,9 +23,11 @@
 	// Edit and delete open their own dialogs; the server checks the task again.
 	let editing = $state<ReplicationTask | null>(null);
 	let deleting = $state<ReplicationTask | null>(null);
+	let restoring = $state<ReplicationTask | null>(null);
 	async function afterChange(text: string): Promise<void> {
 		editing = null;
 		deleting = null;
+		restoring = null;
 		actionNote = { tone: 'ok', text };
 		await invalidateAll();
 	}
@@ -108,6 +112,9 @@
 {#if deleting}
 	<ReplicationDeleteDialog task={deleting} onclose={() => (deleting = null)} ondone={afterChange} />
 {/if}
+{#if restoring}
+	<ReplicationRestoreDialog task={restoring} others={(r?.tasks ?? []).map((x) => x.name)} onclose={() => (restoring = null)} ondone={afterChange} />
+{/if}
 {#if actionNote}<p class="panel note {actionNote.tone === 'bad' ? 'bad' : 'ok'}" role={actionNote.tone === 'bad' ? 'alert' : 'status'}>{actionNote.text}</p>{/if}
 
 {#if data.problem}<p class="panel error" role="alert">Could not read the replication tasks: {data.problem}</p>{/if}
@@ -157,6 +164,10 @@
 													<button type="button" class="link" onclick={() => ((ask = { id: t.id, name: t.name, action: 'replication-enable' }), (actionNote = null))}>Switch on</button>
 												{/if}
 												<button type="button" class="link" disabled={t.run !== null} onclick={() => ((editing = t), (actionNote = null))}>Edit…</button>
+												{#if t.direction === 'PUSH'}
+													{@const why = restoreSourceProblem(t)}
+													<button type="button" class="link" disabled={why !== null} title={why ?? 'Copy what this task sent back to this server, into a new dataset'} onclick={() => ((restoring = t), (actionNote = null))}>Restore…</button>
+												{/if}
 												<button type="button" class="link" disabled={t.run !== null} onclick={() => ((deleting = t), (actionNote = null))}>Delete…</button>
 											</div>
 										{/if}

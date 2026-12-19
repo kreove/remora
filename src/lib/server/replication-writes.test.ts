@@ -97,6 +97,6 @@ describe('allowlist', () => {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);
 		}
-		for (const m of ['replication.restore', 'replication.run_onetime', 'replication.config.update']) expect(isWriteMethod(m), m).toBe(false);
+		for (const m of ['replication.run_onetime', 'replication.config.update']) expect(isWriteMethod(m), m).toBe(false);
 	});
 });
