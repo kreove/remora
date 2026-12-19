@@ -5,6 +5,7 @@
 	import { route } from '#lib/replication.ts';
 	import { taskStateTone } from '#lib/snapshots.ts';
 	import ReplicateDialog from '#lib/components/ReplicateDialog.svelte';
+	import PullDialog from '#lib/components/PullDialog.svelte';
 	import ReplicationEditDialog from '#lib/components/ReplicationEditDialog.svelte';
 	import ReplicationDeleteDialog from '#lib/components/ReplicationDeleteDialog.svelte';
 	import ReplicationRestoreDialog from '#lib/components/ReplicationRestoreDialog.svelte';
@@ -20,6 +21,7 @@
 	const viewer = getViewer();
 	const canWrite = $derived(!!viewer?.isAdmin && live.connection.writes.enabled);
 	let replicating = $state(false);
+	let pulling = $state(false);
 	// Edit and delete open their own dialogs; the server checks the task again.
 	let editing = $state<ReplicationTask | null>(null);
 	let deleting = $state<ReplicationTask | null>(null);
@@ -83,12 +85,15 @@
 	<div>
 		<h1>Replication</h1>
 		<p class="muted small">
-			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Admins can set up a push to another server Remora knows, run a task now and switch it on or off; other changes are made in TrueNAS. The snapshots themselves are on the
+			The replication tasks that copy snapshots to or from another dataset or server: where each goes, what triggers it, and how its last run ended. Admins can set up a push to, or a pull from, another server Remora knows, restore from a push, run a task now, switch it on or off, edit it and delete it; other changes are made in TrueNAS. The snapshots themselves are on the
 			<a href={href('/snapshots')}>Snapshots</a> page.
 		</p>
 	</div>
 	<div class="actions">
-		{#if canWrite && data.targets.length}<button type="button" onclick={() => (replicating = true)}>Replicate to another server…</button>{/if}
+		{#if canWrite && data.targets.length}
+			<button type="button" onclick={() => (replicating = true)}>Replicate to another server…</button>
+			<button type="button" onclick={() => (pulling = true)}>Pull from another server…</button>
+		{/if}
 		{#if r}<span class="muted small" title={formatDateTime(r.readAt)}>Read {formatRelative(r.readAt)}</span>{/if}
 		<button type="button" onclick={refresh} disabled={loading}>{loading ? 'Reading…' : 'Refresh'}</button>
 	</div>
@@ -101,6 +106,17 @@
 		ondone={() => void invalidateAll()}
 		onclose={() => {
 			replicating = false;
+			void invalidateAll();
+		}}
+	/>
+{/if}
+
+{#if pulling}
+	<PullDialog
+		servers={data.targets}
+		ondone={() => void invalidateAll()}
+		onclose={() => {
+			pulling = false;
 			void invalidateAll();
 		}}
 	/>

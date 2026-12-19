@@ -379,7 +379,8 @@ const WRITES = {
 	// Replicate to another server (user's OK 2026-12-16): one SSH connection to the other registered server (`keychaincredential.setup_ssh_connection`, semi-automatic, with an administrator's
 	// login on the other server that is sent once and never kept), one automatic push `replication.create` bound to periodic snapshot tasks, and a first `replication.run`. Roles
 	// KEYCHAIN_CREDENTIAL_WRITE and REPLICATION_TASK_WRITE. **Never** `replication.run_onetime` (update, delete and restore are listed later, each with its own rules), `keychaincredential.create|update|delete`, `replication.config.update`,
-	// `allow_from_scratch`, a pull, encryption or a netcat transport (replicate-writes.ts is the line, `lib/replicate.ts` the rules).
+	// `allow_from_scratch`, encryption or a netcat transport (replicate.ts is the line, `lib/replicate.ts` the rules). Since 2026-12-19 `replication.create` is also sent as an automatic PULL over
+	// SSH into a new local dataset (replicate-pull.ts, `lib/replicate-pull.ts`; the same SSH connection step), and `replication.restore` is listed further down.
 	'keychaincredential.setup_ssh_connection': { job: false, action: 'set up an SSH connection to another server' },
 	'replication.create': { job: false, action: 'create a replication task' },
 	'replication.run': { job: true, action: 'run a replication task' },

@@ -277,7 +277,7 @@ describe('against a fake TrueNAS', () => {
 });
 
 describe('allowlist', () => {
-	it('lists exactly the three writes and the one read, and no way to restore or run once (changing and deleting are in replication-edit.test.ts)', () => {
+	it('lists exactly the three writes and the one read, and no way to run once (changing, deleting and restoring are in replication-edit.test.ts and replication-restore.test.ts)', () => {
 		for (const m of ['keychaincredential.setup_ssh_connection', 'replication.create', 'replication.run']) {
 			expect(isWriteMethod(m)).toBe(true);
 			expect(isReadMethod(m)).toBe(false);

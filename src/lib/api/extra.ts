@@ -134,7 +134,7 @@ export interface ExtraMethods {
 	// Apps settings (user's OK 2026-12-16): the Docker service, the catalog's trains, images and registries.
 	// Replicate to another server (user's OK 2026-12-16): the SSH connection, an automatic push task, and a first run (a job).
 	'keychaincredential.setup_ssh_connection': { params: [SshSetupParam]; result: { id: number; name: string } };
-	'replication.create': { params: [ReplicationCreateParam]; result: { id: number } };
+	'replication.create': { params: [ReplicationCreateParam | ReplicationPullParam]; result: { id: number } };
 	'replication.run': { params: [number]; result: number };
 	// Switch a task on or off: `enabled` is the only field ever sent.
 	'replication.update': { params: [number, ReplicationUpdateParam]; result: unknown };
@@ -291,7 +291,26 @@ export interface ReplicationUpdateParam {
 	hold_pending_snapshots?: boolean;
 }
 
-/** An automatic push replication bound to periodic snapshot tasks: the only shape Remora creates. */
+/** An automatic pull over SSH on its own schedule (no snapshot task is bound to a pull) into a new dataset here: the other shape Remora creates (user's request 2026-12-19). */
+export interface ReplicationPullParam {
+	name: string;
+	direction: 'PULL';
+	transport: 'SSH';
+	ssh_credentials: number;
+	source_datasets: [string];
+	target_dataset: string;
+	recursive: boolean;
+	naming_schema: [string];
+	auto: true;
+	schedule: { minute: string; hour: string; dom: string; month: string; dow: string; begin: string; end: string };
+	retention_policy: 'SOURCE';
+	readonly: 'SET';
+	allow_from_scratch: false;
+	encryption: false;
+	enabled: true;
+}
+
+/** An automatic push replication bound to periodic snapshot tasks: one of the two shapes Remora creates. */
 export interface ReplicationCreateParam {
 	name: string;
 	direction: 'PUSH';

@@ -164,6 +164,63 @@ export function findSnapshotTask(tasks: readonly SnapshotTask[], dataset: string
 	return tasks.find((t) => t.dataset === dataset && t.enabled !== false && Boolean(t.recursive) === recursive && typeof t.naming_schema === 'string' && t.naming_schema.length > 0) ?? null;
 }
 
+/** What the SSH connection step needs: this server's writer, its connections, and the other server (to push to or pull from). */
+export interface ConnectionContext {
+	actor: Actor;
+	writer: Writer;
+	/** The SSH connections of this server; null when they could not be read. */
+	connections(): Promise<SshConnectionRow[] | null>;
+	remote: { id: string; hostname: string | null; address: { host: string; fingerprint: string } };
+	allowLogin(): boolean;
+	presentedFingerprint(host: string): Promise<string | null>;
+}
+
+/**
+ * The SSH connection from this server to another registered one (the same one serves a push and a pull: TrueNAS always connects from the server that runs the task).
+ * An existing connection Remora made for that server is reused and then no login is sent; otherwise TrueNAS sets it up semi-automatically with the administrator's login
+ * on the other server (sent once, scrubbed from errors, never kept).
+ */
+export async function ensureSshConnection(c: ConnectionContext, admin: AdminLogin): Promise<{ id: number; created: boolean }> {
+	const where = `${c.remote.id}${c.remote.hostname ? ` (${c.remote.hostname})` : ''}`;
+	const name = connectionName(c.remote.id);
+	const existing = await c.connections();
+	if (existing === null) throw new Blocked('The SSH connections of this server could not be read.');
+	const have = existing.find((x) => x.name === name);
+	if (have) {
+		if (have.host && hostOnly(c.remote.address.host) !== have.host) throw new Blocked(`The SSH connection ${name} on this server goes to ${have.host}, not to ${hostOnly(c.remote.address.host)}. Delete or rename it in TrueNAS first.`);
+		return { id: have.id, created: false };
+	}
+	if (c.remote.address.fingerprint) {
+		const seen = await c.presentedFingerprint(c.remote.address.host);
+		if (!seen || norm(seen) !== norm(c.remote.address.fingerprint)) throw new Blocked('That server presents a different certificate from the one Remora saved for it, so the administrator login was not sent.');
+	}
+	if (!c.allowLogin()) throw new LoginLimited();
+	const secrets = [admin.password, ...(admin.otp ? [admin.otp] : [])];
+	const made = await c.writer.run(
+		c.actor,
+		'keychaincredential.setup_ssh_connection',
+		[
+			{
+				private_key: { generate_key: true, name: `${name}-key` },
+				connection_name: name,
+				setup_type: 'SEMI-AUTOMATIC',
+				semi_automatic_setup: {
+					url: `https://${c.remote.address.host}`,
+					verify_ssl: !c.remote.address.fingerprint,
+					admin_username: admin.username,
+					password: admin.password,
+					...(admin.otp ? { otp_token: admin.otp } : {})
+				}
+			}
+		],
+		`set up SSH connection ${name} to ${where} (as administrator ${admin.username})`,
+		secrets
+	);
+	const id = made.result?.id;
+	if (typeof id !== 'number') throw new ReplicateStepFailed('TrueNAS made the SSH connection but did not say which one. Look under Credentials, Backup credentials in TrueNAS, then try again.');
+	return { id, created: true };
+}
+
 export async function runReplicate(ctx: ReplicateContext, input: ReplicateInput): Promise<ReplicateResult> {
 	const blocked = await replicateBlocked(ctx, input);
 	if (blocked) throw new Blocked(blocked);
@@ -172,44 +229,10 @@ export async function runReplicate(ctx: ReplicateContext, input: ReplicateInput)
 
 	// 1. the SSH connection
 	const name = connectionName(ctx.target.id);
-	const existing = await ctx.source.connections();
-	if (existing === null) throw new Blocked('The SSH connections of this server could not be read.');
-	const have = existing.find((c) => c.name === name);
-	let connection: { id: number; created: boolean };
-	if (have) {
-		if (have.host && hostOnly(ctx.target.address.host) !== have.host) throw new Blocked(`The SSH connection ${name} on this server goes to ${have.host}, not to ${hostOnly(ctx.target.address.host)}. Delete or rename it in TrueNAS first.`);
-		connection = { id: have.id, created: false };
-	} else {
-		if (ctx.target.address.fingerprint) {
-			const seen = await ctx.presentedFingerprint(ctx.target.address.host);
-			if (!seen || norm(seen) !== norm(ctx.target.address.fingerprint)) throw new Blocked('That server presents a different certificate from the one Remora saved for it, so the administrator login was not sent.');
-		}
-		if (!ctx.allowLogin()) throw new LoginLimited();
-		const secrets = [input.admin.password, ...(input.admin.otp ? [input.admin.otp] : [])];
-		const made = await writer.run(
-			actor,
-			'keychaincredential.setup_ssh_connection',
-			[
-				{
-					private_key: { generate_key: true, name: `${name}-key` },
-					connection_name: name,
-					setup_type: 'SEMI-AUTOMATIC',
-					semi_automatic_setup: {
-						url: `https://${ctx.target.address.host}`,
-						verify_ssl: !ctx.target.address.fingerprint,
-						admin_username: input.admin.username,
-						password: input.admin.password,
-						...(input.admin.otp ? { otp_token: input.admin.otp } : {})
-					}
-				}
-			],
-			`set up SSH connection ${name} to ${where} (as administrator ${input.admin.username})`,
-			secrets
-		);
-		const id = made.result?.id;
-		if (typeof id !== 'number') throw new ReplicateStepFailed('TrueNAS made the SSH connection but did not say which one. Look under Credentials, Backup credentials in TrueNAS, then try again.');
-		connection = { id, created: true };
-	}
+	const connection = await ensureSshConnection(
+		{ actor, writer, connections: () => ctx.source.connections(), remote: ctx.target, allowLogin: () => ctx.allowLogin(), presentedFingerprint: (h) => ctx.presentedFingerprint(h) },
+		input.admin
+	);
 
 	// 2. the snapshot task
 	const reused = findSnapshotTask(ctx.source.snapshotTasks(), input.sourceDataset, input.recursive);
