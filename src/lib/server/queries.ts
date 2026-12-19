@@ -430,6 +430,8 @@ export function smbShareConnectionsQuery(): Params<'smb.status'> {
 /** The global settings of the SMB and NFS services, and the addresses each may listen on (no parameters). */
 export const sshConfigQuery = (): Params<'ssh.config'> => [];
 export const sshBindifaceQuery = (): Params<'ssh.bindiface_choices'> => [];
+/** One SMB share's own permission list (not the folder's ACL). */
+export const smbShareAclQuery = (shareName: string): Params<'sharing.smb.getacl'> => [{ share_name: shareName }];
 export const smbConfigQuery = (): Params<'smb.config'> => [];
 export const nfsConfigQuery = (): Params<'nfs.config'> => [];
 export const smbBindipQuery = (): Params<'smb.bindip_choices'> => [];

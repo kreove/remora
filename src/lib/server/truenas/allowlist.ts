@@ -41,6 +41,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// shares (phase 2)
 	'sharing.smb.query',
 	'sharing.nfs.query',
+	// the share-level permissions of one SMB share (the "Share permissions" list; read role SHARING_SMB_READ)
+	'sharing.smb.getacl',
 	// apps (phase 2)
 	'app.query',
 	// snapshots (phase 2): periodic snapshot tasks, and one dataset's snapshots at a time
@@ -194,6 +196,8 @@ const WRITES = {
 	'nfs.update': { job: false, action: 'change the NFS service settings' },
 	'sharing.smb.update': { job: false, action: 'change SMB share' },
 	'sharing.smb.delete': { job: false, action: 'delete SMB share' },
+	// the share-level permissions (user's request 2026-12-20: "build the SMB share permissions"); role SHARING_SMB_WRITE; sent as {share_name, share_acl} and nothing else
+	'sharing.smb.setacl': { job: false, action: 'change SMB share permissions' },
 	'sharing.nfs.create': { job: false, action: 'create NFS share' },
 	'sharing.nfs.update': { job: false, action: 'change NFS share' },
 	'sharing.nfs.delete': { job: false, action: 'delete NFS share' },

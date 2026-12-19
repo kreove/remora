@@ -125,6 +125,7 @@ import {
 	nfsConfigQuery,
 	smbBindipQuery,
 	smbConfigQuery,
+	smbShareAclQuery,
 	sshBindifaceQuery,
 	sshConfigQuery,
 	type DatasetPage
@@ -185,6 +186,7 @@ import type { AccountsResponse } from '../accounts.ts';
 import { toDatasetDetail } from './datasets.ts';
 import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
 import { toAddresses, toNfsSettings, toSmbSettings } from './share-settings.ts';
+import { toShareAcl, type ShareAclFacts } from './smb-acl.ts';
 import { toInterfaces, toSshSettings } from './ssh-settings.ts';
 import type { SshSettingsResponse } from '../ssh-settings.ts';
 import type { ShareSettingsResponse } from '../share-settings.ts';
@@ -1230,6 +1232,25 @@ export class Hub {
 		if (out.smb && out.smbAddresses === null) out.problems.push('The addresses SMB may listen on could not be read.');
 		if (out.nfs && out.nfsAddresses === null) out.problems.push('The addresses NFS may listen on could not be read.');
 		return out;
+	}
+
+	/**
+	 * One SMB share's own permission list and what the change rules decide on, all read fresh: the share names, the list (null when TrueNAS could not answer), and the users and groups a name can be looked up in.
+	 * A part that could not be read is null and stops the change.
+	 */
+	async smbShareAclFacts(share: string): Promise<ShareAclFacts> {
+		const client = this.#requireClient();
+		const [shares, acl, accounts] = await Promise.all([
+			rpc(client, 'sharing.smb.query', smbSharesQuery()).catch(() => null),
+			rpc(client, 'sharing.smb.getacl', smbShareAclQuery(share)).catch(() => null),
+			this.accounts().catch(() => null)
+		]);
+		return {
+			shareNames: Array.isArray(shares) ? shares.map((s) => String((s as { name?: unknown }).name)) : null,
+			current: acl ? toShareAcl(acl) : null,
+			users: accounts ? accounts.users.map((u) => ({ name: u.username, uid: u.uid, local: u.local, smb: u.smb })) : null,
+			groups: accounts ? accounts.groups.map((g) => ({ name: g.name, gid: g.gid, local: g.local, smb: g.smb })) : null
+		};
 	}
 
 	/**

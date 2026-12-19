@@ -246,6 +246,6 @@ describe('the allowlist', () => {
 	it('the two configs and the address lists are reads; the two updates are the only writes', () => {
 		for (const m of ['smb.config', 'smb.bindip_choices', 'nfs.config', 'nfs.bindip_choices']) expect([m, isReadMethod(m), isWriteMethod(m)]).toEqual([m, true, false]);
 		for (const m of ['smb.update', 'nfs.update']) expect([m, isReadMethod(m), isWriteMethod(m)]).toEqual([m, false, true]);
-		for (const m of ['smb.unixcharset_choices', 'smb.reset', 'nfs.reset', 'nfs.add_principal', 'smb.status_override', 'sharing.smb.setacl']) expect([m, isWriteMethod(m)], m).toEqual([m, false]);
+		for (const m of ['smb.unixcharset_choices', 'smb.reset', 'nfs.reset', 'nfs.add_principal', 'smb.status_override']) expect([m, isWriteMethod(m)], m).toEqual([m, false]);
 	});
 });
