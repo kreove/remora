@@ -170,6 +170,11 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	// the SSH service settings (picked field by field in ssh-settings.ts: ssh.config also holds the host's private keys, which are never passed on)
 	'ssh.config',
 	'ssh.bindiface_choices',
+	// the UPS and SNMP service settings (picked field by field in ups-settings.ts and snmp-settings.ts: `ups.config` returns the monitor password and `snmp.config` the community string and the SNMPv3 secrets, none of which is passed on)
+	'ups.config',
+	'ups.driver_choices',
+	'ups.port_choices',
+	'snmp.config',
 	's3.config',
 	's3.bindip_choices',
 	's3.accesskey.query',
@@ -192,6 +197,10 @@ const WRITES = {
 	// ntlmv1_auth, smb_options, admin_group, the guest account, masks, aliases, syslog, debug, or for NFS the nfsd count, allow_nonroot, Kerberos, the NFSv4 domain, logging and RDMA.
 	// SSH service settings (user's request 2026-12-19; role SSH_WRITE): one object parameter with only the fields that differ. Never the host keys, the free-text options, Kerberos, the password-login groups, weak ciphers or SFTP logging.
 	'ssh.update': { job: false, action: 'change the SSH service settings' },
+	// UPS and SNMP service settings (user's request 2026-12-20; role SYSTEM_GENERAL_WRITE): one object parameter with only the fields that differ. Never the UPS shutdown command, the free-text UPS
+	// and SNMP options or the extra UPS users; the monitor password, the community string and the SNMPv3 secrets are write-only and redacted.
+	'ups.update': { job: false, action: 'change the UPS service settings' },
+	'snmp.update': { job: false, action: 'change the SNMP service settings' },
 	'smb.update': { job: false, action: 'change the SMB service settings' },
 	'nfs.update': { job: false, action: 'change the NFS service settings' },
 	'sharing.smb.update': { job: false, action: 'change SMB share' },

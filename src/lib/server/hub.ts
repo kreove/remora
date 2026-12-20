@@ -128,6 +128,10 @@ import {
 	smbShareAclQuery,
 	sshBindifaceQuery,
 	sshConfigQuery,
+	snmpConfigQuery,
+	upsConfigQuery,
+	upsDriverChoicesQuery,
+	upsPortChoicesQuery,
 	type DatasetPage
 } from './queries.ts';
 import { summarizeRealtime } from './realtime.ts';
@@ -192,6 +196,10 @@ import { toNfsOptions, type NfsAccountFacts } from './nfs-share-options.ts';
 import type { NfsOptionsFacts } from '../nfs-share-options.ts';
 import type { ShareOptionsFacts } from '../smb-share-options.ts';
 import { toInterfaces, toSshSettings } from './ssh-settings.ts';
+import { toUpsChoices, toUpsSettings } from './ups-settings.ts';
+import { toSnmpSettings } from './snmp-settings.ts';
+import type { UpsSettingsResponse } from '../ups-settings.ts';
+import type { SnmpSettingsResponse } from '../snmp-settings.ts';
 import type { SshSettingsResponse } from '../ssh-settings.ts';
 import type { ShareSettingsResponse } from '../share-settings.ts';
 import { toQuotaRows } from './quotas.ts';
@@ -1293,6 +1301,33 @@ export class Hub {
 		const out: SshSettingsResponse = { ssh: toSshSettings(cfg), interfaces: toInterfaces(ifaces), state: svc?.state ?? null, atBoot: svc ? svc.enabled : null, problems: [], readAt: Date.now() };
 		if (!out.ssh) out.problems.push('The SSH settings could not be read.');
 		else if (out.interfaces === null) out.problems.push('The interfaces SSH may listen on could not be read.');
+		return out;
+	}
+
+	/**
+	 * The UPS service settings, the drivers and ports TrueNAS offers and whether the service runs. `ups.config` returns the monitor password: only fields are picked from it. Each part is read on its
+	 * own and is null when TrueNAS could not answer (and then no change is decided on it).
+	 */
+	async upsSettings(): Promise<UpsSettingsResponse> {
+		const client = this.#requireClient();
+		const [cfg, drivers, ports, svc] = await Promise.all([
+			rpc(client, 'ups.config', upsConfigQuery()).catch(() => null),
+			rpc(client, 'ups.driver_choices', upsDriverChoicesQuery()).catch(() => null),
+			rpc(client, 'ups.port_choices', upsPortChoicesQuery()).catch(() => null),
+			this.serviceTarget('ups').catch(() => null)
+		]);
+		const out: UpsSettingsResponse = { ups: toUpsSettings(cfg), choices: toUpsChoices(drivers, ports), state: svc?.state ?? null, atBoot: svc ? svc.enabled : null, problems: [], readAt: Date.now() };
+		if (!out.ups) out.problems.push('The UPS settings could not be read.');
+		else if (out.choices === null) out.problems.push('The drivers and ports TrueNAS offers could not be read.');
+		return out;
+	}
+
+	/** The SNMP service settings (the community string and the SNMPv3 secrets are never passed on) and whether the service runs. */
+	async snmpSettings(): Promise<SnmpSettingsResponse> {
+		const client = this.#requireClient();
+		const [cfg, svc] = await Promise.all([rpc(client, 'snmp.config', snmpConfigQuery()).catch(() => null), this.serviceTarget('snmp').catch(() => null)]);
+		const out: SnmpSettingsResponse = { snmp: toSnmpSettings(cfg), state: svc?.state ?? null, atBoot: svc ? svc.enabled : null, problems: [], readAt: Date.now() };
+		if (!out.snmp) out.problems.push('The SNMP settings could not be read.');
 		return out;
 	}
 

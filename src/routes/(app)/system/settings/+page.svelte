@@ -23,7 +23,9 @@
 		type SysSettingsInfo,
 		type WebAccess
 	} from '#lib/sys-settings.ts';
+	import SnmpPanel from '#lib/components/SnmpPanel.svelte';
 	import SshPanel from '#lib/components/SshPanel.svelte';
+	import UpsPanel from '#lib/components/UpsPanel.svelte';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
 	import type { PageProps } from './$types';
@@ -448,6 +450,8 @@
 {/if}
 
 {#if data.ssh}<SshPanel ssh={data.ssh} {canWrite} />{/if}
+{#if data.ups}<UpsPanel ups={data.ups} {canWrite} />{/if}
+{#if data.snmp}<SnmpPanel snmp={data.snmp} {canWrite} />{/if}
 
 <style>
 	.page-head {

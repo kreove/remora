@@ -232,6 +232,14 @@ export interface ExtraMethods {
 	};
 	// Boot environments: one object parameter each (the 27 docs show no positional ones); none is a job.
 	'ssh.update': { params: [{ tcpport?: number; bindiface?: string[]; passwordauth?: boolean; tcpfwd?: boolean; compression?: boolean }]; result: unknown };
+	'ups.update': {
+		params: [{ mode?: 'MASTER' | 'SLAVE'; identifier?: string; description?: string; driver?: string; port?: string; remotehost?: string; remoteport?: number; shutdown?: 'LOWBATT' | 'BATT'; shutdowntimer?: number; powerdown?: boolean; nocommwarntime?: number | null; hostsync?: number; rmonitor?: boolean; monuser?: string; monpwd?: string }];
+		result: unknown;
+	};
+	'snmp.update': {
+		params: [{ location?: string; contact?: string; traps?: boolean; v3?: boolean; v3_username?: string; v3_authtype?: '' | 'MD5' | 'SHA'; v3_privproto?: 'AES' | 'DES' | null; loglevel?: number; zilstat?: boolean; community?: string; v3_password?: string; v3_privpassphrase?: string }];
+		result: unknown;
+	};
 	// The share-level permissions of one SMB share, the whole list at once. Each entry names its principal in exactly one way.
 	'sharing.smb.setacl': {
 		params: [{ share_name: string; share_acl: Array<{ ae_perm: 'FULL' | 'CHANGE' | 'READ'; ae_type: 'ALLOWED' | 'DENIED'; ae_who_sid?: string; ae_who_id?: { id_type: 'USER' | 'GROUP'; id: number }; ae_who_str?: string }> }];
