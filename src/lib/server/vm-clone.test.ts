@@ -7,7 +7,7 @@ import { FakeTrueNAS } from './truenas/testing/fake-truenas.ts';
 import { Writer } from './writer.ts';
 import type { VmRow } from '../vms.ts';
 
-const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'test_vm', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 1, cores: 1, threads: 1, memory: 512 * 1024 ** 2, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'CUSTOM', cpuModel: null, machineType: null, shutdownTimeout: 90, time: 'LOCAL', hasDisplay: false, devices: [], ...over });
+const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'test_vm', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 1, cores: 1, threads: 1, memory: 512 * 1024 ** 2, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'CUSTOM', cpuModel: null, machineType: null, shutdownTimeout: 90, cpuset: null, pinVcpus: false, time: 'LOCAL', hasDisplay: false, devices: [], ...over });
 
 describe('parseVmCloneInput', () => {
 	it('takes an id and a name, nothing else', () => {

@@ -11,7 +11,7 @@ import type { VmRow } from '../vms.ts';
 import type { DatasetDetail } from '../datasets.ts';
 import { GIB, MIB } from '../vm-create.ts';
 
-const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, time: 'LOCAL', hasDisplay: true, devices: [], ...over });
+const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, cpuset: null, pinVcpus: false, time: 'LOCAL', hasDisplay: true, devices: [], ...over });
 const dev = (id: number, attributes: Record<string, unknown>, over: Partial<RawDevice> = {}): RawDevice => ({ id, vm: 3, order: 1000 + id, attributes, ...over });
 const nic = dev(11, { dtype: 'NIC', type: 'VIRTIO', nic_attach: 'br0', mac: '00:a0:98:11:22:33', trust_guest_rx_filters: false });
 const cd = dev(12, { dtype: 'CDROM', path: '/mnt/tank/iso/a.iso' });
@@ -22,7 +22,7 @@ const volume = (over: Partial<DatasetDetail> = {}) => ({ name: 'tank/vms/web_dis
 const fsd = (over: Partial<DatasetDetail> = {}) => ({ name: 'tank/vms', type: 'FILESYSTEM', locked: false, available: 100 * GIB, ...over }) as unknown as DatasetDetail;
 const ctx = (over: Partial<VmEditContext> = {}): VmEditContext => ({
 	vms: [vm(), vm({ id: 4, name: 'other' })],
-	host: { maxVcpus: 16, supported: true },
+	host: { maxVcpus: 16, supported: true, cores: 8 },
 	devices: [nic, cd, display, diskDev, pci],
 	nicChoices: ['br0', 'enp3s0'],
 	bindChoices: ['0.0.0.0', '127.0.0.1', '10.0.0.5'],
@@ -36,7 +36,7 @@ const ctx = (over: Partial<VmEditContext> = {}): VmEditContext => ({
 const parse = (o: Record<string, unknown>) => parseVmEditInput({ id: 3, ...o });
 
 describe('shared rules', () => {
-	const g: VmGeneral = { name: 'web', description: '', vcpus: 2, cores: 1, threads: 1, memoryMiB: 2048, bootloader: 'UEFI', secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', time: 'LOCAL', autostart: false, shutdownTimeout: 90 };
+	const g: VmGeneral = { name: 'web', description: '', vcpus: 2, cores: 1, threads: 1, memoryMiB: 2048, bootloader: 'UEFI', secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', time: 'LOCAL', autostart: false, shutdownTimeout: 90, cpuset: '', pinVcpus: false };
 	it('only what differs is a change', () => {
 		expect(generalChanges(g, g)).toEqual({});
 		expect(generalChanges(g, { ...g, memoryMiB: 4096, autostart: true })).toEqual({ memoryMiB: 4096, autostart: true });
@@ -65,7 +65,7 @@ describe('shared rules', () => {
 describe('parseVmEditInput', () => {
 	it('takes only the keys each action names', () => {
 		expect(parse({ action: 'vm-update', changes: { memoryMiB: 4096 } })).toEqual({ action: 'vm-update', id: 3, changes: { memoryMiB: 4096 } });
-		expect(() => parse({ action: 'vm-update', changes: { cpuset: '0-3' } })).toThrow(/Not accepted/);
+		expect(() => parse({ action: 'vm-update', changes: { nodeset: '0' } })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'vm-update', changes: { memoryMiB: 1 }, devices: [] })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'vm-update', changes: {}, deviceId: 1 })).toThrow(/Not accepted/);
 		expect(() => parse({ action: 'vm-update', changes: { cpuMode: 'FAST' } })).toThrow(/Pick the CPU mode/);
@@ -87,7 +87,7 @@ describe('parseVmEditInput', () => {
 
 describe('what the dialog is told', () => {
 	it('never a password or a MAC address', () => {
-		const state = toEditState(vm(), [vm()], [nic, cd, display, diskDev, pci], { supported: true, unsupportedReason: null, availableMemory: GIB, maxVcpus: 16 }, ['br0'], ['0.0.0.0']);
+		const state = toEditState(vm(), [vm()], [nic, cd, display, diskDev, pci], { supported: true, unsupportedReason: null, availableMemory: GIB, maxVcpus: 16, cores: 8 }, ['br0'], ['0.0.0.0']);
 		const text = JSON.stringify(state);
 		expect(text).not.toMatch(/00:a0:98|\*{4}|password"\s*:\s*"/);
 		expect(state.devices.find((d) => d.kind === 'DISPLAY')?.display).toMatchObject({ type: 'VNC', bind: '0.0.0.0', port: 5900, passwordSet: true });

@@ -929,7 +929,7 @@ export class Hub {
 				}
 			})
 		);
-		return toVms({ vms, devices, memoryInUse, supported, details, availableMemory, maxVcpus, problems, now: Date.now() });
+		return toVms({ vms, devices, memoryInUse, supported, details, availableMemory, maxVcpus, hostCores: this.snapshot().system?.cores ?? null, problems, now: Date.now() });
 	}
 
 	/** The System settings page, read fresh. A part that fails is listed in `problems`; the rest still shows. */

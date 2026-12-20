@@ -159,11 +159,11 @@ describe('the USB rules', () => {
 
 // --- the VM edit flow ---
 
-const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, time: 'LOCAL', hasDisplay: false, devices: [], ...over });
+const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, cpuset: null, pinVcpus: false, time: 'LOCAL', hasDisplay: false, devices: [], ...over });
 const dev = (id: number, attributes: Record<string, unknown>): RawDevice => ({ id, vm: 3, order: 1000 + id, attributes });
 const ctx = (over: Partial<VmEditContext> = {}): VmEditContext => ({
 	vms: [vm()],
-	host: { maxVcpus: 16, supported: true },
+	host: { maxVcpus: 16, supported: true, cores: 8 },
 	devices: [],
 	nicChoices: [],
 	bindChoices: [],

@@ -1,8 +1,11 @@
 /**
  * Editing a virtual machine (user's OK 2026-12-16): `POST /api/vms/edit {action, id, …}`, admins, same-origin; `GET /api/vms/edit?id=` reads what the dialog needs.
  *
- * Four actions, each exactly one change (a disk's "also delete the volume" is a second, separately checked call):
- *   vm-update      `vm.update [id, {only the settings that differ}]`; never `devices`, CPU pinning or sets, `command_line_args`, `machine_type`, `arch_type`, hyper-V or MSR options.
+ * Five actions, each exactly one change (a disk's "also delete the volume" is a second, separately checked call):
+ *   vm-update      `vm.update [id, {only the settings that differ}]`; never `devices`, NUMA sets (`nodeset`), `command_line_args`, `machine_type`, `arch_type`, hyper-V or MSR options.
+ *   vm-update also takes the host cores (`cpuset`, `null` when empty) and `pin_vcpus`.
+ *   device-move    `vm.device.update [deviceId, {order}]` for a disk, CD-ROM or network card: one step up or down among the bootable devices, as one or two or (to break ties) a few writes of
+ *                  order numbers only (`moveInBootOrder`); never attributes, never another kind of device.
  *   device-update  `vm.device.update [deviceId, {attributes}]` for a NIC (attachment, type), a CD-ROM (image) or a display (type, resolution, address, port, web, password);
  *                  a device's attributes are sent whole, so they are read whole here, on the server, and merged with the change (the answer never leaves this file).
  *   device-add     `vm.device.create [{vm, attributes}]` for a disk (a new volume), a NIC, a CD-ROM or a display; the VM must be stopped.
@@ -10,7 +13,7 @@
  *                  then deleted through the existing, separately checked `pool.dataset.delete` (never `zvol: true`).
  * PCI and USB passthrough devices can be added (`vm.device.create` with `{dtype: 'PCI', pptdev}` or `{dtype: 'USB', usb: {vendor_id, product_id}, controller_type, device: null}`) and removed, never edited:
  * only a device TrueNAS lists and says is usable, picked by the identifier TrueNAS gave (the browser never names a vendor or product), on a STOPPED VM, a PCI device with the VM's name typed.
- * **Never** `vm.delete`, `vm.clone`, raw-disk devices, a display's `wait` (the VM would not start until a client connected), a MAC address, boot order, `force`.
+ * **Never** `vm.delete`, `vm.clone`, raw-disk devices, a display's `wait` (the VM would not start until a client connected), a MAC address, `force`.
  * The display password is write-only: typed once, passed to `Writer.run` as `redact`, never logged, audited or returned; the audit target names fields only.
  * `generatePassword: true` (instead of a typed `password`) lets Remora choose one: the route makes it (`generateDisplayPassword`), keeps it in the saved console passwords
  * and sends it to TrueNAS, so nobody has to know it; it is refused on a running VM, where TrueNAS applies a new password only at the next start.
@@ -20,6 +23,10 @@ import { isProtectedDataset, type DatasetDetail } from '../datasets.ts';
 import { USB_CONTROLLERS, pciProblem, usbProblem, type Passthrough, type UsbController } from '../vm-passthrough.ts';
 import { VM_DISK_BUSES, VM_BOOTLOADERS, VM_NIC_TYPES, VM_TIMES, MIB, isoPathProblem } from '../vm-create.ts';
 import {
+	isBootKind,
+	canMove,
+	moveInBootOrder,
+	normalizeCpuset,
 	DISPLAY_RESOLUTIONS,
 	DISPLAY_TYPES,
 	EDIT_CPU_MODES,
@@ -66,12 +73,13 @@ export type DeviceAdd =
 	| { kind: 'USB'; device: string; controller: UsbController };
 
 export type VmEditInput =
+	| { action: 'device-move'; id: number; deviceId: number; direction: 'up' | 'down' }
 	| { action: 'vm-update'; id: number; changes: Partial<VmGeneral> }
 	| { action: 'device-update'; id: number; deviceId: number; change: DeviceChange }
 	| { action: 'device-add'; id: number; device: DeviceAdd }
 	| { action: 'device-remove'; id: number; deviceId: number; confirm: string; deleteVolume: string | null };
 
-const ACTIONS = ['vm-update', 'device-update', 'device-add', 'device-remove'] as const;
+const ACTIONS = ['vm-update', 'device-update', 'device-move', 'device-add', 'device-remove'] as const;
 
 function oneOf<T extends string>(v: unknown, list: readonly T[], what: string): T {
 	if (typeof v !== 'string' || !list.includes(v as T)) throw new InputError(`Pick ${what} from the list.`);
@@ -97,7 +105,7 @@ const portOf = (v: unknown): number | null => (v === null ? null : whole(v, 'The
 
 /** The browser's JSON, every key checked: nothing the action does not name gets through. */
 export function parseVmEditInput(raw: unknown): VmEditInput {
-	const probe = asObject(raw, ['action', 'id', 'deviceId', 'changes', 'change', 'device', 'confirm', 'deleteVolume']);
+	const probe = asObject(raw, ['action', 'id', 'deviceId', 'changes', 'change', 'device', 'confirm', 'deleteVolume', 'direction']);
 	const action = oneOf(probe.action, ACTIONS, 'an action');
 	const id = whole(probe.id, 'Which virtual machine?');
 	if (id < 0) throw new InputError('Which virtual machine?');
@@ -114,7 +122,13 @@ export function parseVmEditInput(raw: unknown): VmEditInput {
 			if (c.bootloader !== undefined) changes.bootloader = oneOf(c.bootloader, VM_BOOTLOADERS, 'the boot type');
 			if (c.cpuMode !== undefined) changes.cpuMode = oneOf(c.cpuMode, EDIT_CPU_MODES, 'the CPU mode');
 			if (c.time !== undefined) changes.time = oneOf(c.time, VM_TIMES, 'the clock');
+			if (c.cpuset !== undefined) changes.cpuset = str(c.cpuset, 'The host cores');
+			if (c.pinVcpus !== undefined) changes.pinVcpus = flag(c.pinVcpus, 'CPU pinning');
 			return { action, id, changes: changes as Partial<VmGeneral> };
+		}
+		case 'device-move': {
+			only(['deviceId', 'direction']);
+			return { action, id, deviceId: whole(probe.deviceId, 'Which device?'), direction: oneOf(probe.direction, ['up', 'down'] as const, 'a direction') };
 		}
 		case 'device-update': {
 			only(['deviceId', 'change']);
@@ -262,6 +276,13 @@ export function toEditDevice(d: RawDevice): EditDevice {
 	}
 }
 
+/** The settings with the requested changes applied; the host cores are written the way TrueNAS keeps them, so "1,0" and "0-1" are the same set. */
+export function applyChanges(now: VmGeneral, changes: Partial<VmGeneral>): VmGeneral {
+	const next = { ...now, ...changes } as VmGeneral;
+	if (changes.cpuset !== undefined) next.cpuset = normalizeCpuset(changes.cpuset) ?? changes.cpuset;
+	return next;
+}
+
 export function generalOf(vm: VmRow): VmGeneral {
 	return {
 		name: vm.name,
@@ -276,7 +297,9 @@ export function generalOf(vm: VmRow): VmGeneral {
 		cpuMode: (EDIT_CPU_MODES as readonly string[]).includes(vm.cpuMode) ? (vm.cpuMode as VmGeneral['cpuMode']) : 'CUSTOM',
 		time: vm.time,
 		autostart: vm.autostart,
-		shutdownTimeout: vm.shutdownTimeout
+		shutdownTimeout: vm.shutdownTimeout,
+		cpuset: normalizeCpuset(vm.cpuset ?? '') ?? vm.cpuset ?? '',
+		pinVcpus: vm.pinVcpus
 	};
 }
 
@@ -287,7 +310,7 @@ export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawD
 		general: generalOf(vm),
 		devices: raw.filter((d) => d.vm === vm.id).map(toEditDevice).sort((a, b) => a.order - b.order || a.id - b.id),
 		names: vms.filter((v) => v.id !== vm.id).map((v) => v.name),
-		host: { maxVcpus: host.maxVcpus, availableMemory: host.availableMemory, supported: host.supported },
+		host: { maxVcpus: host.maxVcpus, availableMemory: host.availableMemory, supported: host.supported, cores: host.cores },
 		nics,
 		binds,
 		passthrough,
@@ -300,7 +323,7 @@ export function toEditState(vm: VmRow, vms: readonly VmRow[], raw: readonly RawD
 /** What the checks read fresh from TrueNAS. */
 export interface VmEditContext {
 	vms: readonly VmRow[] | null;
-	host: Pick<VmHost, 'maxVcpus' | 'supported'>;
+	host: Pick<VmHost, 'maxVcpus' | 'supported' | 'cores'>;
 	devices: readonly RawDevice[] | null;
 	nicChoices: readonly string[] | null;
 	bindChoices: readonly string[] | null;
@@ -325,12 +348,23 @@ export function vmEditBlocked(input: VmEditInput, ctx: VmEditContext): string | 
 	switch (input.action) {
 		case 'vm-update': {
 			const now = generalOf(vm);
-			const next = { ...now, ...input.changes } as VmGeneral;
+			const next = applyChanges(now, input.changes);
 			const diff = generalChanges(now, next);
 			if (!Object.keys(diff).length) return 'Nothing to change.';
-			const own = generalProblems(next, ctx.host.maxVcpus);
+			// A set of cores is checked against the server's own core count, which must be known.
+			if (diff.cpuset && ctx.host.cores === null) return 'The number of cores in this server could not be read, so the host cores are not changed.';
+			const own = generalProblems(next, ctx.host.maxVcpus, ctx.host.cores);
 			if (own[0]) return own[0];
 			if (diff.name && ctx.vms.some((v) => v.id !== vm.id && v.name.toLowerCase() === next.name.toLowerCase())) return `A virtual machine named ${next.name} exists already.`;
+			return null;
+		}
+		case 'device-move': {
+			if (ctx.devices === null) return 'The devices could not be read, so nothing is changed.';
+			const mine = ctx.devices.filter((d) => d.vm === vm.id).map(toEditDevice);
+			const dev = mine.find((d) => d.id === input.deviceId);
+			if (!dev) return 'That device is gone. Reload the list.';
+			if (!isBootKind(dev.kind)) return 'Only a disk, a CD-ROM or a network card takes part in the boot order.';
+			if (!canMove(mine, dev.id, input.direction)) return `That device is already ${input.direction === 'up' ? 'first' : 'last'} in the boot order.`;
 			return null;
 		}
 		case 'device-update': {
@@ -466,6 +500,7 @@ export function withPassword(input: VmEditInput, password: string): VmEditInput 
 	return input;
 }
 
+const BOOT_WORD = { DISK: 'disk', CDROM: 'CD-ROM', NIC: 'network card' } as const;
 const KIND_WORD = { NIC: 'network card', CDROM: 'CD-ROM', DISPLAY: 'display', DISK: 'disk', PCI: 'PCI device', USB: 'USB device' } as const;
 
 /** Sends what `vmEditBlocked` allowed, each call in exactly the shape described at the top. */
@@ -475,7 +510,7 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 	switch (input.action) {
 		case 'vm-update': {
 			const now = generalOf(vm);
-			const diff = generalChanges(now, { ...now, ...input.changes } as VmGeneral);
+			const diff = generalChanges(now, applyChanges(now, input.changes));
 			const body: Record<string, unknown> = {};
 			if (diff.name !== undefined) body.name = diff.name;
 			if (diff.description !== undefined) body.description = diff.description;
@@ -490,8 +525,30 @@ export async function runVmEdit(writer: Writer, actor: Actor, input: VmEditInput
 			if (diff.time !== undefined) body.time = diff.time;
 			if (diff.autostart !== undefined) body.autostart = diff.autostart;
 			if (diff.shutdownTimeout !== undefined) body.shutdown_timeout = diff.shutdownTimeout;
+			// The cores go as TrueNAS keeps them (sorted, runs joined); an empty set is `null`: no limit.
+			if (diff.cpuset !== undefined) body.cpuset = diff.cpuset === '' ? null : diff.cpuset;
+			if (diff.pinVcpus !== undefined) body.pin_vcpus = diff.pinVcpus;
 			// The audit names the settings, never a description's text.
 			await writer.run(actor, 'vm.update', [vm.id, body], `change virtual machine ${vm.name} (${describeChanges(diff)})`);
+			return { done: input.action, appliesAtNextStart: running };
+		}
+		case 'device-move': {
+			const mine = ctx.devices!.filter((d) => d.vm === vm.id).map(toEditDevice);
+			const dev = mine.find((d) => d.id === input.deviceId)!;
+			const steps = moveInBootOrder(mine, dev.id, input.direction);
+			const word = BOOT_WORD[dev.kind as 'DISK' | 'CDROM' | 'NIC'];
+			let done = 0;
+			for (const step of steps) {
+				const who = mine.find((d) => d.id === step.id)!;
+				// Exactly this shape: one order number and nothing else.
+				try {
+					await writer.run(actor, 'vm.device.update', [step.id, { order: step.order }], `move the ${word} ${input.direction} in the boot order of virtual machine ${vm.name} (the ${(KIND_WORD as Record<string, string>)[who.kind] ?? 'device'} gets order number ${step.order})`);
+				} catch (err) {
+					if (done === 0) throw err;
+					throw new Error(`${(err as Error).message} (${done} of ${steps.length} order numbers were already changed, so the boot order may be in between: open the list again and move the device once more.)`);
+				}
+				done++;
+			}
 			return { done: input.action, appliesAtNextStart: running };
 		}
 		case 'device-update': {

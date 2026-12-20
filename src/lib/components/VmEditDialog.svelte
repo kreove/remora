@@ -7,6 +7,9 @@
 		DISPLAY_RESOLUTIONS,
 		DISPLAY_TYPES,
 		EDIT_CPU_MODES,
+		canMove,
+		isBootKind,
+		normalizeCpuset,
 		displayProblems,
 		generalChanges,
 		generalProblems,
@@ -38,17 +41,17 @@
 	let changed = $state(false);
 
 	// --- general ---
-	let g = $state({ name: '', description: '', vcpus: '', cores: '', threads: '', memAmount: '', memUnit: 'GiB' as 'MiB' | 'GiB', bootloader: 'UEFI' as VmGeneral['bootloader'], secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL' as EditCpuMode, time: 'LOCAL' as VmGeneral['time'], autostart: false, shutdownTimeout: '' });
+	let g = $state({ name: '', description: '', vcpus: '', cores: '', threads: '', memAmount: '', memUnit: 'GiB' as 'MiB' | 'GiB', bootloader: 'UEFI' as VmGeneral['bootloader'], secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL' as EditCpuMode, time: 'LOCAL' as VmGeneral['time'], autostart: false, shutdownTimeout: '', cpuset: '', pinVcpus: false });
 	const num = (s: string) => (/^\s*\d+\s*$/.test(s) ? Number(s) : NaN);
 	const memoryMiB = $derived.by(() => {
 		const n = Number(g.memAmount.replace(',', '.'));
 		return !Number.isFinite(n) || n <= 0 ? NaN : Math.round(g.memUnit === 'GiB' ? n * 1024 : n);
 	});
-	const next = $derived<VmGeneral>({ name: g.name.trim(), description: g.description.trim(), vcpus: num(g.vcpus), cores: num(g.cores), threads: num(g.threads), memoryMiB, bootloader: g.bootloader, secureBoot: g.secureBoot, tpm: g.tpm, cpuMode: g.cpuMode, time: g.time, autostart: g.autostart, shutdownTimeout: num(g.shutdownTimeout) });
+	const next = $derived<VmGeneral>({ name: g.name.trim(), description: g.description.trim(), vcpus: num(g.vcpus), cores: num(g.cores), threads: num(g.threads), memoryMiB, bootloader: g.bootloader, secureBoot: g.secureBoot, tpm: g.tpm, cpuMode: g.cpuMode, time: g.time, autostart: g.autostart, shutdownTimeout: num(g.shutdownTimeout), cpuset: normalizeCpuset(g.cpuset) ?? g.cpuset.trim(), pinVcpus: g.pinVcpus });
 	const diff = $derived(st ? generalChanges(st.general, next) : {});
 	const generalProblem = $derived.by(() => {
 		if (!st || !Object.keys(diff).length) return null;
-		const own = generalProblems(next, st.host.maxVcpus);
+		const own = generalProblems(next, st.host.maxVcpus, st.host.cores);
 		if (own[0]) return own[0];
 		if (diff.name && st.names.some((n) => n.toLowerCase() === next.name.toLowerCase())) return `A virtual machine named ${next.name} exists already.`;
 		return null;
@@ -56,7 +59,7 @@
 
 	function fillGeneral(s: VmEditState) {
 		const m = s.general.memoryMiB;
-		g = { name: s.general.name, description: s.general.description, vcpus: String(s.general.vcpus), cores: String(s.general.cores), threads: String(s.general.threads), memAmount: m % 1024 === 0 ? String(m / 1024) : String(m), memUnit: m % 1024 === 0 ? 'GiB' : 'MiB', bootloader: s.general.bootloader, secureBoot: s.general.secureBoot, tpm: s.general.tpm, cpuMode: s.general.cpuMode, time: s.general.time, autostart: s.general.autostart, shutdownTimeout: String(s.general.shutdownTimeout) };
+		g = { name: s.general.name, description: s.general.description, vcpus: String(s.general.vcpus), cores: String(s.general.cores), threads: String(s.general.threads), memAmount: m % 1024 === 0 ? String(m / 1024) : String(m), memUnit: m % 1024 === 0 ? 'GiB' : 'MiB', bootloader: s.general.bootloader, secureBoot: s.general.secureBoot, tpm: s.general.tpm, cpuMode: s.general.cpuMode, time: s.general.time, autostart: s.general.autostart, shutdownTimeout: String(s.general.shutdownTimeout), cpuset: s.general.cpuset, pinVcpus: s.general.pinVcpus };
 	}
 
 	async function load() {
@@ -95,6 +98,11 @@
 	}
 
 	// --- devices ---
+	async function move(deviceId: number, direction: 'up' | 'down') {
+		if (busy) return;
+		await send({ action: 'device-move', deviceId, direction }, 'Boot order changed.');
+	}
+
 	type Panel = { kind: 'edit'; id: number } | { kind: 'remove'; id: number } | { kind: 'add'; what: 'DISK' | 'NIC' | 'CDROM' | 'DISPLAY' | 'PCI' | 'USB' } | null;
 	let panel = $state<Panel>(null);
 	const stopped = $derived(st?.state === 'STOPPED');
@@ -364,7 +372,7 @@
 <dialog bind:this={dialog} oncancel={(e) => (e.preventDefault(), close())} aria-labelledby="vme-title">
 	<div class="body">
 		<h2 id="vme-title">Edit {vm.name}</h2>
-		<p class="muted small">Settings are saved to TrueNAS one change at a time. {#if st && st.state !== 'STOPPED'}This machine is {st.state === 'RUNNING' ? 'running' : st.state.toLowerCase()}: settings and device changes only apply the next time it starts, and devices can only be added or removed while it is stopped.{:else}Devices can be added and removed while it is stopped.{/if} CPU pinning, boot order and machine type are for TrueNAS.</p>
+		<p class="muted small">Settings are saved to TrueNAS one change at a time. {#if st && st.state !== 'STOPPED'}This machine is {st.state === 'RUNNING' ? 'running' : st.state.toLowerCase()}: settings and device changes only apply the next time it starts, and devices can only be added or removed while it is stopped.{:else}Devices can be added and removed while it is stopped.{/if} NUMA sets, extra command-line arguments and the machine type are for TrueNAS.</p>
 		{#if loadError}<p class="error" role="alert">Could not read this machine: {loadError}</p>{/if}
 		{#if notice}<p class="ok small" role="status">{notice}</p>{/if}
 
@@ -397,6 +405,11 @@
 					<label>Clock <select bind:value={g.time}><option value="LOCAL">Local time</option><option value="UTC">UTC</option></select></label>
 					<label>Wait for shutdown (seconds) <input type="text" inputmode="numeric" bind:value={g.shutdownTimeout} autocomplete="off" /></label>
 				</div>
+				<div class="grid">
+					<label>Host cores <span class="muted">(optional)</span> <input type="text" bind:value={g.cpuset} placeholder="for example 0-3 or 2,4,6,8" autocomplete="off" spellcheck="false" /></label>
+					<label class="check pin"><input type="checkbox" bind:checked={g.pinVcpus} /> Pin each virtual CPU to a core of its own</label>
+				</div>
+				<p class="muted small hint">With host cores listed, the machine runs only on those cores; with pinning on as well, each virtual CPU keeps to one of them (list exactly as many cores as the machine has virtual CPUs). Leave it empty and unticked to let the host choose. It applies the next time the machine starts.</p>
 				<label class="check"><input type="checkbox" bind:checked={g.secureBoot} disabled={g.bootloader !== 'UEFI'} /> Secure boot (UEFI only)</label>
 				<label class="check"><input type="checkbox" bind:checked={g.tpm} /> Virtual TPM</label>
 				<label class="check"><input type="checkbox" bind:checked={g.autostart} /> Start when the server boots</label>
@@ -426,6 +439,7 @@
 
 			<section class="sec">
 				<h3>Devices</h3>
+				<p class="muted small">The list is in boot order: the guest tries a disk, CD-ROM or network card from the top down. Use the arrows to change it; it applies the next time the machine starts.</p>
 				{#if !st.devices.length}<p class="muted small">No device is attached.</p>{/if}
 				<ul class="devs">
 					{#each st.devices as d (d.id)}
@@ -434,6 +448,10 @@
 								<span class="small">{label(d)}</span>
 								{#if d.kind !== 'OTHER'}
 									<span class="acts">
+										{#if isBootKind(d.kind)}
+											<button type="button" class="link" disabled={busy || !canMove(st.devices, d.id, 'up')} aria-label="Boot earlier: {label(d)}" title="Boot earlier" onclick={() => move(d.id, 'up')}>↑</button>
+											<button type="button" class="link" disabled={busy || !canMove(st.devices, d.id, 'down')} aria-label="Boot later: {label(d)}" title="Boot later" onclick={() => move(d.id, 'down')}>↓</button>
+										{/if}
 										{#if d.kind !== 'DISK' && d.kind !== 'PCI' && d.kind !== 'USB'}<button type="button" class="link" disabled={busy} onclick={() => open({ kind: 'edit', id: d.id })}>Change…</button>{/if}
 										<button type="button" class="link" disabled={busy || !stopped} title={stopped ? '' : 'Stop the machine first'} onclick={() => open({ kind: 'remove', id: d.id })}>Remove…</button>
 									</span>

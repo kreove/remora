@@ -1,7 +1,7 @@
 /**
  * GET  /api/vms/edit?id=<vm id>   admins: what the edit dialog needs, read fresh (the VM's settings, its devices without any password or MAC address,
  *                                 the names in use, the host's limits, the attachments and display addresses TrueNAS offers)
- * POST /api/vms/edit {action: vm-update | device-update | device-add | device-remove, id, …}   admins only
+ * POST /api/vms/edit {action: vm-update | device-update | device-move | device-add | device-remove, id, …}   admins only
  *
  * One change per request, checked again against a fresh read (see server/vm-edit.ts).
  */

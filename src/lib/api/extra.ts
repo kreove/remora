@@ -202,11 +202,13 @@ export interface ExtraMethods {
 				time: 'LOCAL' | 'UTC';
 				autostart: boolean;
 				shutdown_timeout: number;
+				cpuset: string | null;
+				pin_vcpus: boolean;
 			}>
 		];
 		result: { id: number };
 	};
-	'vm.device.update': { params: [number, { attributes: Record<string, unknown> }]; result: { id: number } };
+	'vm.device.update': { params: [number, { attributes: Record<string, unknown> } | { order: number }]; result: { id: number } };
 	'vm.device.delete': { params: [number, { force: false; raw_file: false; zvol: false }]; result: boolean };
 	'vm.device.create': {
 		params: [

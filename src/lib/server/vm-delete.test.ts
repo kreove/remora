@@ -11,7 +11,7 @@ import type { DatasetDetail } from '../datasets.ts';
 import type { VmRow } from '../vms.ts';
 
 const GIB = 1024 ** 3;
-const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, time: 'LOCAL', hasDisplay: true, devices: [], ...over });
+const vm = (over: Partial<VmRow> = {}): VmRow => ({ id: 3, name: 'web', description: '', state: 'STOPPED', domainState: null, pid: null, vcpus: 2, cores: 1, threads: 1, memory: 2 * GIB, minMemory: null, memoryInUse: null, autostart: false, uefi: true, secureBoot: false, tpm: false, cpuMode: 'HOST-MODEL', cpuModel: null, machineType: null, shutdownTimeout: 90, cpuset: null, pinVcpus: false, time: 'LOCAL', hasDisplay: true, devices: [], ...over });
 const dev = (id: number, attributes: Record<string, unknown>, over: Partial<RawDevice> = {}): RawDevice => ({ id, vm: 3, order: 1000 + id, attributes, ...over });
 const disk = dev(14, { dtype: 'DISK', type: 'VIRTIO', path: '/dev/zvol/tank/vms/web_disk' });
 const vol = (over: Partial<DatasetDetail> = {}) => ({ name: 'tank/vms/web_disk', type: 'VOLUME', locked: false, snapshots: 0, children: 0, attachments: [], available: 50 * GIB, ...over }) as unknown as DatasetDetail;

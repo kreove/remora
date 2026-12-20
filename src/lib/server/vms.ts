@@ -94,13 +94,15 @@ export function toVm(raw: unknown, devices: VmDevice[], memoryInUse: number | nu
 		cpuModel: text(r.cpu_model),
 		machineType: text(r.machine_type),
 		shutdownTimeout: num(r.shutdown_timeout) ?? 90,
+		cpuset: text(r.cpuset),
+		pinVcpus: r.pin_vcpus === true,
 		time: r.time === 'UTC' ? 'UTC' : 'LOCAL',
 		hasDisplay: r.display_available === true || devices.some((d) => d.kind === 'DISPLAY'),
 		devices: devices.sort((a, b) => a.order - b.order || a.id - b.id)
 	};
 }
 
-export function toVms(facts: { vms: unknown; devices: unknown; memoryInUse: Map<number, number>; supported: unknown; details: unknown; availableMemory: unknown; maxVcpus: unknown; problems: string[]; now: number }): VmsResponse {
+export function toVms(facts: { vms: unknown; devices: unknown; memoryInUse: Map<number, number>; supported: unknown; details: unknown; availableMemory: unknown; maxVcpus: unknown; hostCores?: unknown; problems: string[]; now: number }): VmsResponse {
 	const byVm = new Map<number, VmDevice[]>();
 	for (const raw of arr(facts.devices)) {
 		const d = toDevice(raw);
@@ -109,7 +111,7 @@ export function toVms(facts: { vms: unknown; devices: unknown; memoryInUse: Map<
 	}
 	const details = obj(facts.details);
 	const supported = typeof details.supported === 'boolean' ? details.supported : facts.supported === true;
-	const host: VmHost = { supported, unsupportedReason: supported ? null : text(details.error), availableMemory: num(facts.availableMemory), maxVcpus: num(facts.maxVcpus) };
+	const host: VmHost = { supported, unsupportedReason: supported ? null : text(details.error), availableMemory: num(facts.availableMemory), maxVcpus: num(facts.maxVcpus), cores: num(facts.hostCores) };
 	const vms = facts.vms === null ? null : arr(facts.vms).flatMap((raw) => {
 		const id = num(obj(raw).id);
 		const row = toVm(raw, id === null ? [] : (byVm.get(id) ?? []), id === null ? null : (facts.memoryInUse.get(id) ?? null));

@@ -44,6 +44,10 @@ export interface VmRow {
 	cpuModel: string | null;
 	machineType: string | null;
 	shutdownTimeout: number;
+	/** Host cores the VM is limited to (Linux list form, "0-3"), or null for any core. */
+	cpuset: string | null;
+	/** Each virtual CPU is pinned to its own host core. */
+	pinVcpus: boolean;
 	/** The guest's clock: the host's time zone or UTC. */
 	time: 'LOCAL' | 'UTC';
 	/** Whether a display (VNC or SPICE) device exists. */
@@ -60,6 +64,8 @@ export interface VmHost {
 	availableMemory: number | null;
 	/** The most virtual CPUs one VM may have (null when unread). */
 	maxVcpus: number | null;
+	/** Logical CPUs of the server (the host cores a VM can be limited to are numbered 0 up to one less); null when unread. */
+	cores: number | null;
 }
 
 export interface VmNote {

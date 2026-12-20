@@ -1,7 +1,7 @@
 /**
  * Editing a virtual machine (user's OK 2026-12-16: "allow to edit vm settings": general settings, network card and CD-ROM, display, and adding and
  * removing devices). The shapes the dialog and the server share, and the pure rules. Settings TrueNAS keeps but Remora does not offer: CPU pinning,
- * NUMA sets, command-line arguments, machine type, hyper-V options, raw-disk devices, a disk's own settings, boot order. PCI and USB devices can be added and removed (never edited), see vm-passthrough.ts.
+ * NUMA sets, command-line arguments, machine type, hyper-V options, raw-disk devices, a disk's own settings. CPU pinning (host cores and one-to-one pinning) and the boot order (move a disk, CD-ROM or network card up or down) were added later. PCI and USB devices can be added and removed (never edited), see vm-passthrough.ts.
  * An edit to a running VM only takes effect at its next start.
  */
 import type { Passthrough } from './vm-passthrough.ts';
@@ -29,14 +29,66 @@ export interface VmGeneral {
 	time: VmTime;
 	autostart: boolean;
 	shutdownTimeout: number;
+	/** Host cores the VM may run on, in Linux's list form ("0-3,8"); empty: any core. */
+	cpuset: string;
+	/** Pin each virtual CPU to one of those host cores. */
+	pinVcpus: boolean;
 }
 
-export const GENERAL_KEYS = ['name', 'description', 'vcpus', 'cores', 'threads', 'memoryMiB', 'bootloader', 'secureBoot', 'tpm', 'cpuMode', 'time', 'autostart', 'shutdownTimeout'] as const satisfies ReadonlyArray<keyof VmGeneral>;
+export const GENERAL_KEYS = ['name', 'description', 'vcpus', 'cores', 'threads', 'memoryMiB', 'bootloader', 'secureBoot', 'tpm', 'cpuMode', 'time', 'autostart', 'shutdownTimeout', 'cpuset', 'pinVcpus'] as const satisfies ReadonlyArray<keyof VmGeneral>;
 
 /** What is wrong with the settings as a whole, without asking TrueNAS anything (the same rules as creating a VM). */
-export function generalProblems(g: VmGeneral, maxVcpus: number | null): string[] {
+export function generalProblems(g: VmGeneral, maxVcpus: number | null, hostCores: number | null = null): string[] {
 	const draft: VmCreateDraft = { ...g, cpuMode: g.cpuMode === 'CUSTOM' ? 'CUSTOM' : 'HOST-MODEL', disk: null, nic: null, cdrom: null };
-	return draftProblems(draft, maxVcpus);
+	const pin = pinProblem(g.cpuset, g.pinVcpus, g.vcpus * g.cores * g.threads, hostCores);
+	return [...draftProblems(draft, maxVcpus), ...(pin ? [pin] : [])];
+}
+
+// --- CPU pinning ---------------------------------------------------------------------------------------------------------------------------
+
+/** The most host cores a set may name (Linux's own limit is far above any machine this talks to). */
+export const MAX_HOST_CORE = 4095;
+
+/** The cores a set in Linux's list form names ("0-3,8" is 0, 1, 2, 3 and 8), or null when it is not a valid set. Empty text is the empty set. */
+export function parseCpuset(text: string): number[] | null {
+	const t = text.trim();
+	if (t === '') return [];
+	const out = new Set<number>();
+	for (const part of t.split(',')) {
+		const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(part.trim());
+		if (!m) return null;
+		const lo = Number(m[1]);
+		const hi = m[2] === undefined ? lo : Number(m[2]);
+		if (hi < lo || hi > MAX_HOST_CORE) return null;
+		for (let c = lo; c <= hi; c++) out.add(c);
+	}
+	return [...out].sort((a, b) => a - b);
+}
+
+/** A set written the way TrueNAS keeps it: sorted, runs joined ("0,1,2,3,8" becomes "0-3,8"). */
+export function normalizeCpuset(text: string): string | null {
+	const cores = parseCpuset(text);
+	if (cores === null) return null;
+	const runs: string[] = [];
+	for (let i = 0; i < cores.length; ) {
+		let j = i;
+		while (j + 1 < cores.length && cores[j + 1]! === cores[j]! + 1) j++;
+		runs.push(j > i ? `${cores[i]}-${cores[j]}` : String(cores[i]));
+		i = j + 1;
+	}
+	return runs.join(',');
+}
+
+/** Why the host cores and the pinning choice can't go ahead (null: fine). `virtualCpus` is CPUs times cores times threads. */
+export function pinProblem(cpuset: string, pin: boolean, virtualCpus: number, hostCores: number | null = null): string | null {
+	const cores = parseCpuset(cpuset);
+	if (cores === null) return 'Write the host cores as numbers and ranges, for example 0-3 or 2,4,6,8.';
+	// TrueNAS takes a core that does not exist (it only fails when the machine starts), so the check is here.
+	const last = cores[cores.length - 1];
+	if (hostCores !== null && last !== undefined && last >= hostCores) return `This server has ${hostCores} cores, numbered 0 to ${hostCores - 1}, so core ${last} does not exist.`;
+	if (pin && cores.length === 0) return 'To pin the virtual CPUs, say which host cores they go to.';
+	if (pin && Number.isFinite(virtualCpus) && cores.length !== virtualCpus) return `Pinning gives each of the ${virtualCpus} virtual CPUs a core of its own, so list exactly ${virtualCpus} host core${virtualCpus === 1 ? '' : 's'} (you listed ${cores.length}).`;
+	return null;
 }
 
 /** The settings that differ from what the VM has now, nothing else (so the call only names what changes). */
@@ -60,7 +112,9 @@ export const GENERAL_LABEL: Record<keyof VmGeneral, string> = {
 	cpuMode: 'CPU mode',
 	time: 'clock',
 	autostart: 'start at boot',
-	shutdownTimeout: 'shutdown wait'
+	shutdownTimeout: 'shutdown wait',
+	cpuset: 'host cores',
+	pinVcpus: 'CPU pinning'
 };
 
 // --- devices -------------------------------------------------------------------------------------------------------------------------------
@@ -106,7 +160,7 @@ export interface VmEditState {
 	general: VmGeneral;
 	devices: EditDevice[];
 	names: string[];
-	host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean };
+	host: { maxVcpus: number | null; availableMemory: number | null; supported: boolean; cores: number | null };
 	nics: string[] | null;
 	binds: string[] | null;
 	/** The PCI and USB devices the host offers (each part null when TrueNAS could not say). */
@@ -161,4 +215,53 @@ export const memoryMiBOf = (bytes: number): number => Math.round(bytes / MIB);
 export function describeChanges(c: Partial<VmGeneral>): string {
 	const keys = Object.keys(c) as Array<keyof VmGeneral>;
 	return keys.map((k) => GENERAL_LABEL[k]).join(', ');
+}
+
+// --- boot order ----------------------------------------------------------------------------------------------------------------------------
+
+/** The devices a guest can start from: the order among these is the boot order. A display, a PCI or a USB device has an order number too but takes no part in booting. */
+export const BOOT_KINDS = ['DISK', 'CDROM', 'NIC'] as const;
+export const isBootKind = (kind: string): boolean => (BOOT_KINDS as readonly string[]).includes(kind);
+
+export type MoveDirection = 'up' | 'down';
+
+/** The order TrueNAS gives a device with none of its own, and where a renumbering starts when no device has a lower one. */
+export const FIRST_ORDER = 1000;
+
+/**
+ * Moves one bootable device a step up (earlier) or down (later) among the bootable devices and says which order numbers must be written to make it so
+ * (an empty list: it cannot move that way). `devices` are all the VM's devices; the sequence is by order number and then id, as TrueNAS lists them.
+ * With every order number different the two devices simply exchange numbers (two writes). When some are equal (TrueNAS gives a CD-ROM and the first disk 1000 each,
+ * and the sequence between equals is then only by id), a swap would change nothing or leave a tie, so the whole sequence is numbered afresh from the lowest number,
+ * and only the devices whose number changes are written.
+ */
+export function moveInBootOrder(devices: ReadonlyArray<{ id: number; kind: string; order: number }>, id: number, direction: MoveDirection): Array<{ id: number; order: number }> {
+	const seq = [...devices].sort((a, b) => a.order - b.order || a.id - b.id);
+	const boot = seq.filter((d) => isBootKind(d.kind));
+	const at = boot.findIndex((d) => d.id === id);
+	if (at < 0) return [];
+	const other = boot[direction === 'up' ? at - 1 : at + 1];
+	if (!other) return [];
+	const a = seq.findIndex((d) => d.id === id);
+	const b = seq.findIndex((d) => d.id === other.id);
+	const after = [...seq];
+	[after[a], after[b]] = [after[b]!, after[a]!];
+	const orders = seq.map((d) => d.order);
+	if (new Set(orders).size === orders.length) {
+		return [
+			{ id: seq[a]!.id, order: seq[b]!.order },
+			{ id: seq[b]!.id, order: seq[a]!.order }
+		];
+	}
+	const base = Math.min(FIRST_ORDER, ...orders);
+	const out: Array<{ id: number; order: number }> = [];
+	after.forEach((d, i) => {
+		if (d.order !== base + i) out.push({ id: d.id, order: base + i });
+	});
+	return out;
+}
+
+/** Whether a device may move that way (for the buttons). */
+export function canMove(devices: ReadonlyArray<{ id: number; kind: string; order: number }>, id: number, direction: MoveDirection): boolean {
+	return moveInBootOrder(devices, id, direction).length > 0;
 }
