@@ -6,6 +6,7 @@
 	import { isFilesExport } from '#lib/shares-hide.ts';
 	import ShareEditor from '#lib/components/ShareEditor.svelte';
 	import SmbAclDialog from '#lib/components/SmbAclDialog.svelte';
+	import NfsOptionsDialog from '#lib/components/NfsOptionsDialog.svelte';
 	import SmbOptionsDialog from '#lib/components/SmbOptionsDialog.svelte';
 	import type { NfsShare, SmbShare } from '#lib/live.ts';
 	import { getViewer } from '#lib/viewer.ts';
@@ -21,6 +22,7 @@
 	let aclFor = $state<string | null>(null);
 	let aclDone = $state<string | null>(null);
 	let optionsFor = $state<string | null>(null);
+	let nfsOptionsFor = $state<number | null>(null);
 	let toggling = $state<number | null>(null);
 	let toggleError = $state<string | null>(null);
 
@@ -193,7 +195,7 @@
 				<span class="muted small clients" title={nfsClients(share)}>{nfsClients(share)}</span>
 				<span class="muted small">{mapping(share)}</span>
 				<span class="muted small comment">{share.comment || '–'}</span>
-				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button>{/if}</span>
+				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button>{#if !isFilesExport(share)} <button type="button" class="link" onclick={() => ((aclDone = null), (nfsOptionsFor = Number(share.id)))}>Access</button>{/if}{/if}</span>
 			</div>
 		{:else}
 			<div class="empty">No NFS shares{q ? ` match “${filter}”` : hideExports && exportCount ? ' besides the Files exports' : ''}.</div>
@@ -203,6 +205,9 @@
 
 {#if editing}
 	<ShareEditor {kind} share={editing.share} onclose={() => (editing = null)} />
+{/if}
+{#if nfsOptionsFor !== null}
+	<NfsOptionsDialog id={nfsOptionsFor} onclose={() => (nfsOptionsFor = null)} ondone={(text) => ((aclDone = text), (nfsOptionsFor = null))} />
 {/if}
 {#if optionsFor}
 	<SmbOptionsDialog share={optionsFor} onclose={() => (optionsFor = null)} ondone={(text) => ((aclDone = text), (optionsFor = null))} />

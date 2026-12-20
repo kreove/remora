@@ -188,6 +188,8 @@ import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
 import { toAddresses, toNfsSettings, toSmbSettings } from './share-settings.ts';
 import { toShareAcl, type ShareAclFacts } from './smb-acl.ts';
 import { toShareOptions } from './smb-share-options.ts';
+import { toNfsOptions, type NfsAccountFacts } from './nfs-share-options.ts';
+import type { NfsOptionsFacts } from '../nfs-share-options.ts';
 import type { ShareOptionsFacts } from '../smb-share-options.ts';
 import { toInterfaces, toSshSettings } from './ssh-settings.ts';
 import type { SshSettingsResponse } from '../ssh-settings.ts';
@@ -1240,6 +1242,19 @@ export class Hub {
 	 * One SMB share's own permission list and what the change rules decide on, all read fresh: the share names, the list (null when TrueNAS could not answer), and the users and groups a name can be looked up in.
 	 * A part that could not be read is null and stops the change.
 	 */
+	/** One NFS share's access options and the accounts a mapping may name, read fresh: 'unreadable' when the share list could not be read, null when there is no such share. */
+	async nfsShareOptions(id: number): Promise<{ facts: NfsOptionsFacts | null | 'unreadable'; accounts: NfsAccountFacts | null }> {
+		const client = this.#requireClient();
+		const [shares, accounts] = await Promise.all([rpc(client, 'sharing.nfs.query', nfsSharesQuery()).catch(() => null), this.accounts().catch(() => null)]);
+		const facts: NfsOptionsFacts | null | 'unreadable' = !Array.isArray(shares)
+			? 'unreadable'
+			: (() => {
+					const found = shares.find((x) => (x as { id?: unknown }).id === id);
+					return found ? (toNfsOptions(found) ?? 'unreadable') : null;
+				})();
+		return { facts, accounts: accounts ? { users: accounts.users.map((u) => ({ name: u.username, uid: u.uid })), groups: accounts.groups.map((g) => ({ name: g.name, gid: g.gid })) } : null };
+	}
+
 	/** One SMB share's access options, read fresh: 'unreadable' when the share list could not be read, null when there is no such share. */
 	async smbShareOptions(share: string): Promise<ShareOptionsFacts | null | 'unreadable'> {
 		const client = this.#requireClient();
