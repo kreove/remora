@@ -8,7 +8,8 @@
  *   2. a periodic snapshot task for the dataset (an existing enabled one for the same dataset and recursion is reused), 2 weeks of snapshots;
  *   3. `replication.create`: a PUSH over SSH, automatic after that snapshot task, target read-only, retention like the source;
  *   4. optionally the first snapshot and `replication.run`.
- * What it never does: replicate into a dataset that already exists (no `allow_from_scratch`), encrypted datasets, a pull, a netcat transport, a change to an existing replication,
+ * Optionally (user's request 2026-12-20) the copy on the target is encrypted with a passphrase the person types (`encryption: {passphrase, acceptNoRecovery}`): see `encryptionFields`.
+ * What it never does: replicate into a dataset that already exists (no `allow_from_scratch`), an encrypted source, a generated, hex or file key, a pull, a netcat transport, a change to an existing replication,
  * and no delete of anything it made (a failure part way says what exists, and a second try reuses it). Every step is its own audited write (`requested` first).
  */
 import { isDatasetName } from './snapshots.ts';
@@ -27,9 +28,11 @@ import {
 	REPLICATION_NAMING_SCHEMA,
 	replicationTaskName,
 	SNAPSHOT_RHYTHMS,
+	replicationEncryptionProblem,
 	sourceProblem,
 	targetNameProblem,
 	targetProblem,
+	type ReplicationEncryption,
 	type SshConnectionRow,
 	type SnapshotRhythm,
 	type SourceFacts,
@@ -53,9 +56,27 @@ export interface ReplicateInput {
 	confirm: string;
 	/** Null when none was given: only needed when the SSH connection does not exist yet. */
 	admin: AdminLogin | null;
+	/** Null: the copy is not encrypted. */
+	encryption: ReplicationEncryption | null;
 }
 
-const KEYS = ['target', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin'] as const;
+const KEYS = ['target', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin', 'encryption'] as const;
+
+/** The optional encryption choice of a push or pull: `{passphrase, acceptNoRecovery}` and nothing else. The passphrase is read here and goes nowhere but the one `replication.create`. */
+export function parseReplicationEncryption(raw: unknown): ReplicationEncryption | null {
+	if (raw === undefined || raw === null) return null;
+	const o = asObject(raw, ['passphrase', 'acceptNoRecovery']);
+	if (typeof o.passphrase !== 'string') throw new InputError('Type a passphrase for the encrypted copy.');
+	return { passphrase: o.passphrase, acceptNoRecovery: o.acceptNoRecovery === undefined ? false : bool(o.acceptNoRecovery, 'The no-recovery tick') };
+}
+
+/**
+ * What `replication.create` gets for an encrypted copy (and `encryption: false` alone for a plain one): a passphrase, never inherited, never a key file ('$TrueNAS' as the location: TrueNAS keeps the key in its own database,
+ * which its automatic runs need). The passphrase must also be passed to `Writer.run` as `redact` so no error text can carry it.
+ */
+export function encryptionFields(e: ReplicationEncryption | null) {
+	return e ? ({ encryption: true, encryption_inherit: false, encryption_key_format: 'PASSPHRASE', encryption_key: e.passphrase, encryption_key_location: '$TrueNAS' } as const) : ({ encryption: false } as const);
+}
 
 /** Strict: only these keys. The administrator's login is read here and goes nowhere but the one call. */
 export function parseReplicateInput(raw: unknown): ReplicateInput {
@@ -78,7 +99,8 @@ export function parseReplicateInput(raw: unknown): ReplicateInput {
 		runNow: bool(b.runNow, 'Run now'),
 		acceptUnverifiedCertificate: b.acceptUnverifiedCertificate === undefined ? false : bool(b.acceptUnverifiedCertificate, 'The certificate tick'),
 		confirm: typeof b.confirm === 'string' ? b.confirm.trim() : '',
-		admin: parseOptionalAdminLogin(b.admin)
+		admin: parseOptionalAdminLogin(b.admin),
+		encryption: parseReplicationEncryption(b.encryption)
 	};
 }
 
@@ -148,9 +170,11 @@ const hostOnly = (host: string): string => (/^\[.*\]/.test(host) ? host.replace(
 /** Why this must not go ahead (409), or null. Run before anything is asked of TrueNAS. */
 export async function replicateBlocked(ctx: ReplicateContext, input: ReplicateInput): Promise<string | null> {
 	if (input.confirm !== input.targetDataset) return `Type the target dataset, ${input.targetDataset}, to confirm.`;
+	const enc = replicationEncryptionProblem(input.encryption);
+	if (enc) return enc;
 	const src = sourceProblem(await ctx.source.dataset(input.sourceDataset));
 	if (src) return src;
-	const tgt = targetProblem(await ctx.target.facts(input.targetDataset), input.targetDataset);
+	const tgt = targetProblem(await ctx.target.facts(input.targetDataset), input.targetDataset, input.encryption !== null);
 	if (tgt) return tgt;
 	const names = await ctx.source.replicationNames();
 	if (names === null) return 'The replication tasks of this server could not be read, so Remora cannot tell whether this one exists already.';
@@ -290,11 +314,12 @@ export async function runReplicate(ctx: ReplicateContext, input: ReplicateInput)
 					retention_policy: 'SOURCE',
 					readonly: 'SET',
 					allow_from_scratch: false,
-					encryption: false,
+					...encryptionFields(input.encryption),
 					enabled: true
 				}
 			],
-			`create replication task ${input.sourceDataset} to ${where}:${input.targetDataset}`
+			`create replication task ${input.sourceDataset} to ${where}:${input.targetDataset}${input.encryption ? ' (encrypted with a passphrase)' : ''}`,
+			input.encryption ? [input.encryption.passphrase] : undefined
 		);
 		if (typeof result?.id !== 'number') throw new Error('TrueNAS did not say which replication task it made.');
 		replicationId = result.id;

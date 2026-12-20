@@ -20,11 +20,21 @@ const input = (over: Partial<ReplicateInput> = {}): ReplicateInput => ({
 	acceptUnverifiedCertificate: true,
 	confirm: 'tank/rk-scratch',
 	admin,
+	encryption: null,
 	...over
 });
 const body = (over: Record<string, unknown> = {}) => ({ ...input(), ...over });
 
 describe('parseReplicateInput', () => {
+	it('takes an optional encryption object with a passphrase and the tick, nothing else', () => {
+		expect(parseReplicateInput(body({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: true } })).encryption).toEqual({ passphrase: 'correct horse battery', acceptNoRecovery: true });
+		expect(parseReplicateInput(body({ encryption: { passphrase: 'correct horse battery' } })).encryption).toEqual({ passphrase: 'correct horse battery', acceptNoRecovery: false });
+		expect(parseReplicateInput(body({ encryption: null })).encryption).toBeNull();
+		expect(() => parseReplicateInput(body({ encryption: { passphrase: 'correct horse battery', keyFile: '/x' } }))).toThrow(/Not accepted here: keyFile/);
+		expect(() => parseReplicateInput(body({ encryption: { passphrase: 'correct horse battery', key: 'ab12', format: 'HEX' } }))).toThrow(/Not accepted here/);
+		expect(() => parseReplicateInput(body({ encryption: { acceptNoRecovery: true } }))).toThrow(/passphrase/);
+		expect(() => parseReplicateInput(body({ encryption: 'secret' }))).toThrow();
+	});
 	it('takes exactly the documented keys', () => {
 		expect(parseReplicateInput(body())).toEqual(input());
 		expect(() => parseReplicateInput(body({ allowFromScratch: true }))).toThrow(/Not accepted here: allowFromScratch/);
@@ -170,6 +180,40 @@ describe('against a fake TrueNAS', () => {
 		]);
 		expect(calls('pool.snapshot.create')[0]!.params).toEqual([{ dataset: 'minivault/remora-scratch', name: 'auto-2026-12-16_15-07', recursive: false }]);
 		expect(calls('replication.run')[0]!.params).toEqual([5]);
+	});
+
+	it('creates an encrypted copy with a passphrase: the key fields, never inherited, never a file, and the passphrase in no audit line', async () => {
+		const enc = { passphrase: 'correct horse battery', acceptNoRecovery: true };
+		await runReplicate(ctx, input({ encryption: enc }));
+		const p = (calls('replication.create')[0]!.params as Array<Record<string, unknown>>)[0]!;
+		expect(p).toMatchObject({ encryption: true, encryption_inherit: false, encryption_key_format: 'PASSPHRASE', encryption_key: enc.passphrase, encryption_key_location: '$TrueNAS', allow_from_scratch: false, readonly: 'SET' });
+		const created = audit.map((l) => l.replace(/^\[audit\] /, '')).filter((l) => l.includes('create replication task'));
+		expect(created).toHaveLength(2);
+		expect(created.join('\n')).toContain('(encrypted with a passphrase)');
+		expect(audit.join('\n')).not.toContain(enc.passphrase);
+	});
+	it('does not send a word of encryption but the off switch when none is chosen', async () => {
+		await runReplicate(ctx, input());
+		const p = (calls('replication.create')[0]!.params as Array<Record<string, unknown>>)[0]!;
+		expect(p.encryption).toBe(false);
+		for (const k of ['encryption_inherit', 'encryption_key', 'encryption_key_format', 'encryption_key_location']) expect(k in p).toBe(false);
+	});
+	it('scrubs the passphrase from a TrueNAS error, audits the failure and says what exists', async () => {
+		server.handlers.set('replication.create', () => {
+			throw new Error('bad key correct horse battery for the dataset');
+		});
+		const err = await runReplicate(ctx, input({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: true } })).catch((e: Error) => e);
+		expect(err).toBeInstanceOf(ReplicateStepFailed);
+		expect(String((err as Error).message)).not.toContain('correct horse battery');
+		expect(audit.join('\n')).not.toContain('correct horse battery');
+	});
+	it('refuses a short passphrase, a missing no-recovery tick and an encrypted parent before any call', async () => {
+		expect(await replicateBlocked(ctx, input({ encryption: { passphrase: 'short', acceptNoRecovery: true } }))).toMatch(/at least/);
+		expect(await replicateBlocked(ctx, input({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: false } }))).toMatch(/Tick the box/);
+		ctx.target.facts = async () => ({ connected: true, parentUsable: true, targetExists: false, sshRunning: true, parentEncrypted: true });
+		expect(await replicateBlocked(ctx, input({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: true } }))).toMatch(/encrypted already/);
+		expect(await replicateBlocked(ctx, input())).toBeNull();
+		expect(server.calls.filter((c) => c.method === 'replication.create')).toHaveLength(0);
 	});
 
 	it('never lets the administrator password reach the audit log, and audits every step', async () => {

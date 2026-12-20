@@ -78,6 +78,7 @@ export const POST: RequestHandler = async (event) => {
 						connected,
 						targetExists: target !== null,
 						parentUsable: parent !== null && parent.type === 'FILESYSTEM' && !parent.locked && !parent.edit_blocked,
+						parentEncrypted: parent?.encrypted === true,
 						sshRunning: ssh ? ssh.state === 'RUNNING' : null
 					};
 				}

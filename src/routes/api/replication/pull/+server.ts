@@ -58,7 +58,7 @@ export const POST: RequestHandler = async (event) => {
 				replicationNames: async () => (await hub.replication()).tasks?.map((t) => t.name) ?? null,
 				targetFacts: async (name) => {
 					const [target, parent] = await Promise.all([detail(hub, name), detail(hub, parentOf(name))]);
-					return { targetExists: target !== null, parentUsable: parent !== null && parent.type === 'FILESYSTEM' && !parent.locked && !parent.edit_blocked };
+					return { targetExists: target !== null, parentUsable: parent !== null && parent.type === 'FILESYSTEM' && !parent.locked && !parent.edit_blocked, parentEncrypted: parent?.encrypted === true };
 				}
 			},
 			source: {

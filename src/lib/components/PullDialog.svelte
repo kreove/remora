@@ -5,9 +5,10 @@
 	 * let this server's TrueNAS install its SSH key there; it is not sent when the SSH connection exists already.
 	 */
 	import { followsSchema, pullSchemaProblem, pullTargetProblem } from '#lib/replicate-pull.ts';
-	import { RHYTHM_LABELS, SNAPSHOT_RHYTHMS, type SnapshotRhythm } from '#lib/replicate.ts';
+	import { encryptionFormProblem, RHYTHM_LABELS, SNAPSHOT_RHYTHMS, type SnapshotRhythm } from '#lib/replicate.ts';
 	import { serverLink } from '#lib/servers.ts';
 	import { DEFAULT_NAMING_SCHEMA } from '#lib/snapshots.ts';
+	import ReplicationEncryptionFields from './ReplicationEncryptionFields.svelte';
 	import { postJson } from '#lib/write.ts';
 
 	interface SourceServer {
@@ -43,6 +44,10 @@
 	let username = $state('root');
 	let password = $state('');
 	let otp = $state('');
+	let encrypt = $state(false);
+	let passphrase = $state('');
+	let passphraseAgain = $state('');
+	let noRecovery = $state(false);
 	let busy = $state(false);
 	let message = $state<string | null>(null);
 	let done = $state<{ text: string; warning: string | null } | null>(null);
@@ -64,6 +69,8 @@
 		if (targetProblem) return targetProblem;
 		if (password && !username.trim()) return `Type the administrator's user name too.`;
 		if (chosen.pinned && !acceptCert) return 'Tick the box about the certificate.';
+		const enc = encryptionFormProblem({ enabled: encrypt, passphrase, again: passphraseAgain, accepted: noRecovery });
+		if (enc) return enc;
 		if (typed !== targetDataset.trim()) return `type ${targetDataset.trim()} to confirm`;
 		return null;
 	});
@@ -120,12 +127,15 @@
 			runNow,
 			...(chosen?.pinned ? { acceptUnverifiedCertificate: acceptCert } : {}),
 			confirm: typed,
+			...(encrypt ? { encryption: { passphrase, acceptNoRecovery: noRecovery } } : {}),
 			...(password ? { admin: { username: username.trim(), password, ...(otp.trim() ? { otp: otp.trim() } : {}) } } : {})
 		});
 		busy = false;
-		// The login is not kept past the request, here either.
+		// The login and the passphrase are not kept past the request, here either.
 		password = '';
 		otp = '';
+		passphrase = '';
+		passphraseAgain = '';
 		if (!result.ok) {
 			message = result.message;
 			return;
@@ -189,6 +199,7 @@
 				<select bind:value={rhythm}>{#each SNAPSHOT_RHYTHMS as r (r)}<option value={r}>{RHYTHM_LABELS[r]}</option>{/each}</select>
 			</label>
 			<label class="check"><input type="checkbox" bind:checked={runNow} /> Start the first copy now</label>
+			<ReplicationEncryptionFields where="on this server" bind:enabled={encrypt} bind:passphrase bind:again={passphraseAgain} bind:accepted={noRecovery} />
 
 			<fieldset>
 				<legend>An administrator of {chosen?.hostname ?? chosen?.name ?? 'the other server'}</legend>

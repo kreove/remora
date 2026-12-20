@@ -6,7 +6,7 @@
  *   1. an SSH connection from this server to the other (`ensureSshConnection`, shared with the push: the same `remora-to-<id>` connection serves both, an existing one is reused
  *      and no login is sent; otherwise the administrator login of the *other* server, typed for this one request, is sent once and never kept);
  *   2. `replication.create`: a PULL over SSH, automatic on an hourly, daily or weekly schedule, fetching the snapshots that follow one naming schema, the new dataset read-only,
- *      retention like the source, no encryption, never `allow_from_scratch`;
+ *      retention like the source, an optional passphrase-encrypted local copy (see `encryptionFields` in replicate.ts), never `allow_from_scratch`;
  *   3. optionally one `replication.run`.
  * Checks (all read fresh): the source exists, is an ordinary unlocked unencrypted filesystem, the other server's SSH runs, and **at least one of its snapshots follows the naming
  * schema** (else the pull would find nothing); the new local dataset does not exist and its parent is usable; the name is free. A pull needs no periodic snapshot task here, and
@@ -18,9 +18,9 @@ import { asObject, Blocked, bool } from './user-writes.ts';
 import { parseOptionalAdminLogin } from './power.ts';
 import type { AdminLogin } from './truenas/bootstrap-session.ts';
 import type { Actor, Writer } from './writer.ts';
-import { ensureSshConnection, ReplicateStepFailed, rhythmSchedule } from './replicate.ts';
+import { encryptionFields, ensureSshConnection, parseReplicationEncryption, ReplicateStepFailed, rhythmSchedule } from './replicate.ts';
 import { pullSchemaProblem, pullSourceProblem, pullTargetProblem, pullTaskName, type PullSourceFacts, type PullTargetFacts } from '../replicate-pull.ts';
-import { SNAPSHOT_RHYTHMS, type SnapshotRhythm, type SshConnectionRow } from '../replicate.ts';
+import { replicationEncryptionProblem, SNAPSHOT_RHYTHMS, type ReplicationEncryption, type SnapshotRhythm, type SshConnectionRow } from '../replicate.ts';
 import { DEFAULT_NAMING_SCHEMA } from '../snapshots.ts';
 import { validServerId } from '../servers.ts';
 
@@ -42,9 +42,11 @@ export interface PullInput {
 	confirm: string;
 	/** Null when none was given: only needed when the SSH connection does not exist yet. */
 	admin: AdminLogin | null;
+	/** Null: the local copy is not encrypted. */
+	encryption: ReplicationEncryption | null;
 }
 
-const KEYS = ['source', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'namingSchema', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin'] as const;
+const KEYS = ['source', 'sourceDataset', 'targetDataset', 'recursive', 'rhythm', 'namingSchema', 'runNow', 'acceptUnverifiedCertificate', 'confirm', 'admin', 'encryption'] as const;
 
 /** Strict: only these keys. The administrator's login is read here and goes nowhere but the one call. */
 export function parsePullInput(raw: unknown): PullInput {
@@ -69,7 +71,8 @@ export function parsePullInput(raw: unknown): PullInput {
 		runNow: bool(b.runNow, 'Run now'),
 		acceptUnverifiedCertificate: b.acceptUnverifiedCertificate === undefined ? false : bool(b.acceptUnverifiedCertificate, 'The certificate tick'),
 		confirm: typeof b.confirm === 'string' ? b.confirm.trim() : '',
-		admin: parseOptionalAdminLogin(b.admin)
+		admin: parseOptionalAdminLogin(b.admin),
+		encryption: parseReplicationEncryption(b.encryption)
 	};
 }
 
@@ -109,12 +112,14 @@ export interface PullResult {
 /** Why this must not go ahead (409), or null. Run before anything is asked of TrueNAS. */
 export async function pullBlocked(ctx: PullContext, input: PullInput): Promise<string | null> {
 	if (input.confirm !== input.targetDataset) return `Type the new dataset, ${input.targetDataset}, to confirm.`;
+	const enc = replicationEncryptionProblem(input.encryption);
+	if (enc) return enc;
 	const src = await ctx.source.facts(input.sourceDataset);
 	const sp = pullSourceProblem(src, input.sourceDataset);
 	if (sp) return sp;
 	const schema = pullSchemaProblem(input.namingSchema, src.snapshotNames);
 	if (schema) return schema;
-	const tp = pullTargetProblem(input.targetDataset, await ctx.local.targetFacts(input.targetDataset));
+	const tp = pullTargetProblem(input.targetDataset, await ctx.local.targetFacts(input.targetDataset), input.encryption !== null);
 	if (tp) return tp;
 	const names = await ctx.local.replicationNames();
 	if (names === null) return 'The replication tasks of this server could not be read, so Remora cannot tell whether this one exists already.';
@@ -157,11 +162,12 @@ export async function runPull(ctx: PullContext, input: PullInput): Promise<PullR
 					retention_policy: 'SOURCE',
 					readonly: 'SET',
 					allow_from_scratch: false,
-					encryption: false,
+					...encryptionFields(input.encryption),
 					enabled: true
 				}
 			],
-			`create replication task ${name} (pull from ${where})`
+			`create replication task ${name} (pull from ${where})${input.encryption ? ' (encrypted with a passphrase)' : ''}`,
+			input.encryption ? [input.encryption.passphrase] : undefined
 		);
 		if (typeof result?.id !== 'number') throw new Error('TrueNAS did not say which replication task it made.');
 		replicationId = result.id;

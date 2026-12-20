@@ -23,6 +23,7 @@ const input = (over: Partial<PullInput> = {}): PullInput => ({
 	acceptUnverifiedCertificate: true,
 	confirm: 'tank/pulled',
 	admin,
+	encryption: null,
 	...over
 });
 const body = (over: Record<string, unknown> = {}) => ({ ...input(), ...over });
@@ -191,6 +192,27 @@ describe('against a fake TrueNAS', () => {
 		expect(server.calls.filter((c) => /snapshot(task)?\./.test(c.method))).toEqual([]);
 	});
 
+	it('creates an encrypted local copy with a passphrase, and keeps the passphrase out of the audit log', async () => {
+		const enc = { passphrase: 'correct horse battery', acceptNoRecovery: true };
+		await runPull(ctx, input({ encryption: enc }));
+		const p = (calls('replication.create')[0]!.params as Array<Record<string, unknown>>)[0]!;
+		expect(p).toMatchObject({ direction: 'PULL', encryption: true, encryption_inherit: false, encryption_key_format: 'PASSPHRASE', encryption_key: enc.passphrase, encryption_key_location: '$TrueNAS', allow_from_scratch: false });
+		expect(audit.join('\n')).toContain('(encrypted with a passphrase)');
+		expect(audit.join('\n')).not.toContain(enc.passphrase);
+	});
+	it('sends only the off switch when no encryption is chosen', async () => {
+		await runPull(ctx, input());
+		const p = (calls('replication.create')[0]!.params as Array<Record<string, unknown>>)[0]!;
+		expect(p.encryption).toBe(false);
+		expect('encryption_key' in p).toBe(false);
+	});
+	it('refuses a weak passphrase, a missing tick and an encrypted parent before any call', async () => {
+		expect(await pullBlocked(ctx, input({ encryption: { passphrase: 'short', acceptNoRecovery: true } }))).toMatch(/at least/);
+		expect(await pullBlocked(ctx, input({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: false } }))).toMatch(/Tick the box/);
+		ctx.local.targetFacts = async () => ({ parentUsable: true, targetExists: false, parentEncrypted: true });
+		expect(await pullBlocked(ctx, input({ encryption: { passphrase: 'correct horse battery', acceptNoRecovery: true } }))).toMatch(/encrypted already/);
+		expect(calls('replication.create')).toHaveLength(0);
+	});
 	it('never lets the administrator password reach the audit log, and audits every step', async () => {
 		await runPull(ctx, input());
 		expect(audit.join('\n')).not.toContain(PASSWORD);

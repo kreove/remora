@@ -68,13 +68,16 @@ export function pullSchemaProblem(schema: string, names: readonly string[] | nul
 export interface PullTargetFacts {
 	parentUsable: boolean;
 	targetExists: boolean;
+	/** The parent dataset is encrypted (a new dataset below it is encrypted by inheritance). Absent: not known to be. */
+	parentEncrypted?: boolean;
 }
 
-export function pullTargetProblem(name: string, f: PullTargetFacts | null): string | null {
+export function pullTargetProblem(name: string, f: PullTargetFacts | null, encrypt = false): string | null {
 	const p = targetNameProblem(name);
 	if (p) return p;
 	if (!f) return null;
 	if (f.targetExists) return `${name} exists already on this server. Pick a name that does not: pulling into data that is already there needs the "start over from scratch" option, which Remora never uses.`;
 	if (!f.parentUsable) return `${parentOf(name)} does not exist on this server, or cannot hold a new dataset.`;
+	if (encrypt && f.parentEncrypted) return `${parentOf(name)} is encrypted already, so the copy below it is encrypted by inheritance. Leave encryption off, or pick a parent that is not encrypted.`;
 	return null;
 }

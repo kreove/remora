@@ -3,6 +3,7 @@
  * TrueNAS server to another one Remora has registered. Pure; nothing secret is here (the administrator login for the target is handled in server/replicate.ts).
  */
 import { isProtectedDataset } from './datasets.ts';
+import { passphraseProblem } from './encryption.ts';
 
 /** How often the new snapshot task takes a snapshot (and so how often the replication runs after it). */
 export const SNAPSHOT_RHYTHMS = ['hourly', 'daily', 'weekly'] as const;
@@ -64,22 +65,48 @@ export function sourceProblem(f: SourceFacts): string | null {
 	return null;
 }
 
+/**
+ * An encrypted copy (user's request 2026-12-20: "encrypted replication"): the new dataset on the target (a push) or here (a pull) is encrypted with a passphrase the person types. Never a generated or
+ * hex key, never a key file. TrueNAS keeps the passphrase itself, on the server that runs the task (it needs it for every automatic run); Remora never stores it.
+ */
+export interface ReplicationEncryption {
+	passphrase: string;
+	/** The person ticked that nothing can bring the data back without the passphrase. */
+	acceptNoRecovery: boolean;
+}
+
+/** Said next to the passphrase and on the tick. */
+export const REPLICATION_KEY_NOTE =
+	'TrueNAS keeps this passphrase on the server that runs the task, because every automatic run needs it. Nobody can get the data back without the passphrase: not Remora, not TrueNAS, not iXsystems.';
+
+/** Why the encryption choice can't go ahead (null: fine, or none chosen). */
+export function replicationEncryptionProblem(e: ReplicationEncryption | null): string | null {
+	if (!e) return null;
+	const p = passphraseProblem(e.passphrase);
+	if (p) return p;
+	if (!e.acceptNoRecovery) return 'Tick the box that nothing can bring the data back without the passphrase.';
+	return null;
+}
+
 export interface TargetFacts {
 	connected: boolean;
 	/** The parent dataset exists and is an ordinary unlocked filesystem or a pool on the target. */
 	parentUsable: boolean;
 	/** The target dataset already exists. */
 	targetExists: boolean;
+	/** The parent dataset is encrypted (a new dataset below it is encrypted by inheritance). Absent: not known to be. */
+	parentEncrypted?: boolean;
 	/** The target's SSH service is running (TrueNAS replicates over SSH). */
 	sshRunning: boolean | null;
 }
 
 /** Why nothing can be pushed there, or null. */
-export function targetProblem(f: TargetFacts, targetName: string): string | null {
+export function targetProblem(f: TargetFacts, targetName: string, encrypt = false): string | null {
 	if (!f.connected) return 'Remora is not connected to that server right now.';
 	if (f.sshRunning === false) return 'The SSH service is not running on that server. Start it (System page there) and try again.';
 	if (f.targetExists) return `${targetName} already exists on that server. Pick a name that does not: replicating into data that is already there needs the "start over from scratch" option, which Remora never uses.`;
 	if (!f.parentUsable) return `${parentOf(targetName)} does not exist on that server, or cannot hold a new dataset.`;
+	if (encrypt && f.parentEncrypted) return `${parentOf(targetName)} is encrypted already, so the copy below it is encrypted by inheritance. Leave encryption off, or pick a parent that is not encrypted.`;
 	return null;
 }
 
@@ -88,4 +115,14 @@ export function firstSnapshotName(now: number): string {
 	const d = new Date(now);
 	const p = (n: number) => String(n).padStart(2, '0');
 	return `auto-${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}_${p(d.getUTCHours())}-${p(d.getUTCMinutes())}`;
+}
+
+/** What the dialogs check before offering the button for an encrypted copy (the server checks the same rules again). Null when fine or when encryption is off. */
+export function encryptionFormProblem(f: { enabled: boolean; passphrase: string; again: string; accepted: boolean }): string | null {
+	if (!f.enabled) return null;
+	const p = passphraseProblem(f.passphrase);
+	if (p) return p;
+	if (f.passphrase !== f.again) return 'The two passphrases are not the same.';
+	if (!f.accepted) return 'Tick the box that nothing can bring the data back without the passphrase.';
+	return null;
 }

@@ -365,7 +365,12 @@ export interface ReplicationPullParam {
 	retention_policy: 'SOURCE';
 	readonly: 'SET';
 	allow_from_scratch: false;
-	encryption: false;
+	/** Off, or on with a passphrase: TrueNAS then encrypts the new dataset and keeps the passphrase for the automatic runs. */
+	encryption: false | true;
+	encryption_inherit?: false;
+	encryption_key_format?: 'PASSPHRASE';
+	encryption_key?: string;
+	encryption_key_location?: '$TrueNAS';
 	enabled: true;
 }
 
@@ -384,6 +389,10 @@ export interface ReplicationCreateParam {
 	retention_policy: 'SOURCE';
 	readonly: 'SET';
 	allow_from_scratch: false;
-	encryption: false;
+	encryption: false | true;
+	encryption_inherit?: false;
+	encryption_key_format?: 'PASSPHRASE';
+	encryption_key?: string;
+	encryption_key_location?: '$TrueNAS';
 	enabled: true;
 }
