@@ -6,6 +6,7 @@
 	import { isFilesExport } from '#lib/shares-hide.ts';
 	import ShareEditor from '#lib/components/ShareEditor.svelte';
 	import SmbAclDialog from '#lib/components/SmbAclDialog.svelte';
+	import SmbOptionsDialog from '#lib/components/SmbOptionsDialog.svelte';
 	import type { NfsShare, SmbShare } from '#lib/live.ts';
 	import { getViewer } from '#lib/viewer.ts';
 	import { postJson } from '#lib/write.ts';
@@ -19,6 +20,7 @@
 	let editing = $state<{ share: SmbShare | NfsShare | null } | null>(null);
 	let aclFor = $state<string | null>(null);
 	let aclDone = $state<string | null>(null);
+	let optionsFor = $state<string | null>(null);
 	let toggling = $state<number | null>(null);
 	let toggleError = $state<string | null>(null);
 
@@ -156,7 +158,7 @@
 				<span>{share.readonly ? 'read-only' : 'read/write'}</span>
 				<span class="muted small">{hostsAllow(share)}</span>
 				<span class="muted small comment">{share.comment || '–'}</span>
-				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button> <button type="button" class="link" onclick={() => ((aclDone = null), (aclFor = String(share.name)))}>Permissions</button>{/if}</span>
+				<span class="actions">{#if canWrite}<button type="button" class="link" onclick={() => (editing = { share })}>Edit</button> <button type="button" class="link" onclick={() => ((aclDone = null), (aclFor = String(share.name)))}>Permissions</button> <button type="button" class="link" onclick={() => ((aclDone = null), (optionsFor = String(share.name)))}>Access</button>{/if}</span>
 			</div>
 		{:else}
 			<div class="empty">No SMB shares{q ? ` match “${filter}”` : ''}.</div>
@@ -201,6 +203,9 @@
 
 {#if editing}
 	<ShareEditor {kind} share={editing.share} onclose={() => (editing = null)} />
+{/if}
+{#if optionsFor}
+	<SmbOptionsDialog share={optionsFor} onclose={() => (optionsFor = null)} ondone={(text) => ((aclDone = text), (optionsFor = null))} />
 {/if}
 {#if aclFor}
 	<SmbAclDialog share={aclFor} onclose={() => (aclFor = null)} ondone={(text) => ((aclDone = text), (aclFor = null))} />

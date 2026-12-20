@@ -187,6 +187,8 @@ import { toDatasetDetail } from './datasets.ts';
 import { toBootPool, toDisks, toZfsPools } from './zfs.ts';
 import { toAddresses, toNfsSettings, toSmbSettings } from './share-settings.ts';
 import { toShareAcl, type ShareAclFacts } from './smb-acl.ts';
+import { toShareOptions } from './smb-share-options.ts';
+import type { ShareOptionsFacts } from '../smb-share-options.ts';
 import { toInterfaces, toSshSettings } from './ssh-settings.ts';
 import type { SshSettingsResponse } from '../ssh-settings.ts';
 import type { ShareSettingsResponse } from '../share-settings.ts';
@@ -1238,6 +1240,15 @@ export class Hub {
 	 * One SMB share's own permission list and what the change rules decide on, all read fresh: the share names, the list (null when TrueNAS could not answer), and the users and groups a name can be looked up in.
 	 * A part that could not be read is null and stops the change.
 	 */
+	/** One SMB share's access options, read fresh: 'unreadable' when the share list could not be read, null when there is no such share. */
+	async smbShareOptions(share: string): Promise<ShareOptionsFacts | null | 'unreadable'> {
+		const client = this.#requireClient();
+		const shares = await rpc(client, 'sharing.smb.query', smbSharesQuery()).catch(() => null);
+		if (!Array.isArray(shares)) return 'unreadable';
+		const found = shares.find((x) => (x as { name?: unknown }).name === share);
+		return found ? (toShareOptions(found) ?? 'unreadable') : null;
+	}
+
 	async smbShareAclFacts(share: string): Promise<ShareAclFacts> {
 		const client = this.#requireClient();
 		const [shares, acl, accounts] = await Promise.all([
