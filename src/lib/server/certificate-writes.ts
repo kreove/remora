@@ -156,6 +156,12 @@ export interface IssueResult {
 	name: string;
 }
 
+/**
+ * Which authenticator proves which name. Each name is keyed `DNS:<name>`, as TrueNAS lists a signing request's alternative names: it refuses a key it
+ * can't find there ("not specified in the CSR"), and a plain name is only found when it is the common name, so plain keys fail for a second name.
+ */
+const dnsMapping = (domains: readonly string[], authenticator: number): Record<string, number> => Object.fromEntries(domains.map((d) => [`DNS:${d}`, authenticator]));
+
 /** A DNS challenge waits for the record to spread: allow a few minutes. */
 const ACME_TIMEOUT_MS = 6 * 60_000;
 const CSR_TIMEOUT_MS = 60_000;
@@ -183,7 +189,7 @@ export async function runIssue(writer: Writer, actor: Actor, input: IssueInput, 
 				writer.run(
 					actor,
 					'certificate.create',
-					[{ create_type: 'CERTIFICATE_CREATE_ACME', name: input.name, csr_id: csrId, tos: true, acme_directory_uri: input.directory, dns_mapping: Object.fromEntries(input.domains.map((d) => [d, input.authenticator])) }],
+					[{ create_type: 'CERTIFICATE_CREATE_ACME', name: input.name, csr_id: csrId, tos: true, acme_directory_uri: input.directory, dns_mapping: dnsMapping(input.domains, input.authenticator) }],
 					`certificate ${input.name} for ${names} from ${staging ? "Let's Encrypt (test directory)" : 'an ACME service'} using DNS authenticator ${input.authenticator}`
 				),
 			waiter,

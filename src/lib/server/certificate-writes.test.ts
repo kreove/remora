@@ -177,7 +177,7 @@ describe('certificate writes against a fake TrueNAS', () => {
 		const creates = server.calls.filter((c) => c.method === 'certificate.create');
 		expect(creates.map((c) => c.params)).toEqual([
 			[{ create_type: 'CERTIFICATE_CREATE_CSR', name: 'fresh-request', common: 'file03.ad.doman.dk', san: ['file03.ad.doman.dk', 'nas.doman.dk'], key_type: 'RSA', key_length: 2048, digest_algorithm: 'SHA256' }],
-			[{ create_type: 'CERTIFICATE_CREATE_ACME', name: 'fresh', csr_id: 11, tos: true, acme_directory_uri: PROD, dns_mapping: { 'file03.ad.doman.dk': 7, 'nas.doman.dk': 7 } }]
+			[{ create_type: 'CERTIFICATE_CREATE_ACME', name: 'fresh', csr_id: 11, tos: true, acme_directory_uri: PROD, dns_mapping: { 'DNS:file03.ad.doman.dk': 7, 'DNS:nas.doman.dk': 7 } }]
 		]);
 		expect(server.calls.some((c) => c.method === 'certificate.delete')).toBe(false);
 		const targets = audit.filter((a) => a.outcome === 'requested').map((a) => a.target);
